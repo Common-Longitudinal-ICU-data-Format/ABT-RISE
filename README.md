@@ -41,7 +41,7 @@ Patients on invasive mechanical ventilation (IMV) at any point during a hospital
 
 - `output_phi/` — site-internal intermediate parquet files (in `.gitignore`, do not share).
 - `output_to_share/` — everything safe to send to the coordinating center:
-  - `consort.{json,png}`, `assessment_quality.csv`, `sat_sbt_assessment_category_name_counts.csv`, `sat_standard/`, `sbt_both_stabilities/` (from Python).
+  - `consort_*.{json,png}`, `data_element_audit_*.csv`, `flowsheet_charting_matrix_*.csv`, `sat_sbt_assessment_category_name_counts.csv`, `sat_standard/`, `sbt_both_stabilities/` (from Python).
   - `tables/`, `figures/{a2,a3,a4,a5,a6}/`, `models/{a2,a3,a4,a5,a6}/`, `diagnostics/` (from R).
   - All R output filenames are auto-prefixed with `site_name` (e.g. `RUSH_table1.csv`).
 
@@ -133,8 +133,12 @@ That single source() runs all four analysis scripts in order:
 │   ├── ABTRISE_345_outcomes_c.R     # R: construct validity (A3, A4, A5, SA)
 │   ├── ABTRISE_06_benchmarking_c.R  # R: hospital benchmarking (A6)
 │   ├── ABTRISE_run_all.R             # R orchestrator
-│   ├── helper.py                     # shared Python utilities
+│   ├── helper/                       # support modules (cohort rules, CONSORT, parameters)
 │   └── extra/                        # auxiliary notebooks
+├── config/abtrise_params.yaml        # all analysis parameters (one file)
+├── docs/DECISION_LOG.md              # decisions and Excel-to-code deviations
+├── docs/variable_crosswalk.csv       # Excel rows -> code file and line
+├── tests/                            # uv run pytest
 ├── clif_config_template.json         # config template (copy to clif_config.json)
 ├── run_all.sh                        # pipeline runner (macOS/Linux)
 ├── run_all.ps1                       # pipeline runner (Windows)

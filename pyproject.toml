@@ -5,9 +5,16 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "clifpy>=2.1.0",
+    "clifpy>=3.0.1",
+    "duckdb>=1.4,<2",
     "marimo>=0.20.2",
     "polars>=1.38.1",
+    "pyyaml>=6.0.3",
     "scikit-learn>=1.8.0",
     "upsetplot>=0.9",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
 ]

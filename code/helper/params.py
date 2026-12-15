@@ -1,0 +1,105 @@
+"""Load config/abtrise_params.yaml (analysis parameters) and clif_config.json (site).
+
+Parameters are read with a dotted key, e.g. P("section.key"). Always
+pass a literal string: code/helper/sync_docs.py finds these calls to write the
+"used at" comments in the YAML file.
+"""
+import copy
+import json
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+PARAMS_PATH = ROOT / "config" / "abtrise_params.yaml"
+CONFIG_PATH = ROOT / "clif_config.json"
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader that rejects a key written twice (YAML would keep the last one)."""
+
+
+def _mapping(loader, node, deep=False):
+    keys = [loader.construct_object(k, deep=deep) for k, _ in node.value]
+    dupes = {k for k in keys if keys.count(k) > 1}
+    if dupes:
+        raise ValueError(f"Duplicate key(s) in YAML, line {node.start_mark.line + 1}: {sorted(dupes)}")
+    return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+
+_UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+
+
+class Params:
+    def __init__(self, values: dict):
+        self.values = values
+
+    def __call__(self, key: str):
+        node = self.values
+        for part in key.split("."):
+            if not isinstance(node, dict) or part not in node:
+                raise KeyError(f"Parameter '{key}' is not in {PARAMS_PATH.name}")
+            node = node[part]
+        return node
+
+    def replace(self, **changes) -> "Params":
+        """Copy with changed values; write the key with __ for the dot (tests)."""
+        values = copy.deepcopy(self.values)
+        for key, value in changes.items():
+            *parents, leaf = key.split("__")
+            node = values
+            for part in parents:
+                node = node[part]
+            if leaf not in node:
+                raise KeyError(key)
+            node[leaf] = value
+        return Params(values)
+
+
+def validate(p: Params) -> None:
+    """Stop early on values that would silently give a wrong cohort."""
+    problems = []
+    start, end = p("night_window.start_hour"), p("night_window.end_hour")
+    if not (12 <= start <= 23 and 0 <= end <= 12):
+        problems.append("night_window: start_hour must be 12-23 and end_hour 0-12")
+    window_hours = 24 - start + end
+    for key in ("sat.eligibility_hours", "sbt.eligibility_hours"):
+        if p(key) > window_hours:
+            problems.append(f"{key} is longer than the night window ({window_hours} h)")
+    if p("cohort.study_start_year") > p("cohort.study_end_year"):
+        problems.append("cohort: study_start_year is after study_end_year")
+    for key in ("cohort.min_icu_stay_hours", "cohort.trach_exclusion_hours",
+                "imv.intubation_stable_min", "imv.extubation_stable_min"):
+        if p(key) < 0:
+            problems.append(f"{key} must not be negative")
+    agents = all_medications(p)
+    if len(agents) != len(set(agents)):
+        problems.append("medications: an agent is listed in more than one group")
+    for key in ("medications.nee_weights", "medications.preferred_units"):
+        unknown = set(p(key)) - set(agents)
+        if unknown:
+            problems.append(f"{key}: {sorted(unknown)} not in any medication group")
+    no_unit = set(p("medications.nee_weights")) - set(p("medications.preferred_units"))
+    if no_unit:
+        problems.append(f"medications: NEE agents without a preferred unit: {sorted(no_unit)}")
+    if problems:
+        raise ValueError("Invalid parameters:\n  - " + "\n  - ".join(problems))
+
+
+def all_medications(p: Params) -> list[str]:
+    return (p("medications.vasoactives") + p("medications.paralytics")
+            + p("medications.sedatives") + p("medications.opioids"))
+
+
+def load_params(path: Path = PARAMS_PATH) -> Params:
+    with open(path, encoding="utf-8") as f:
+        p = Params(yaml.load(f, Loader=_UniqueKeyLoader))
+    validate(p)
+    return p
+
+
+def load_site_config(path: Path = CONFIG_PATH) -> dict:
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found. Copy clif_config_template.json and edit it.")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)

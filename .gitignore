@@ -1,5 +1,7 @@
 # Data files
 *.csv
+!docs/*.csv
+~$*
 *.parquet
 clif_config.json
 output/
@@ -8,3 +10,9 @@ output_to_share/
 
 *.pyc
 *.py.json
+
+# Local working area (never commit)
+scratchpad/
+
+# Plan and handoff workbooks (kept local for now)
+docs/*.xlsx

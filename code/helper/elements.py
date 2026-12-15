@@ -1,0 +1,96 @@
+"""Which CLIF data elements a site has, and one vocabulary for all sites.
+
+Loading itself is done with the clifpy table classes in the notebooks. These helpers
+answer two questions around that call: which of the wanted columns exist (clifpy stops
+on a column that is not in the file), and what the loaded values should be called.
+"""
+from pathlib import Path
+
+import polars as pl
+
+from helper.params import Params
+
+CATEGORY = {
+    "vitals": ("vital_category", "vital_value"),
+    "labs": ("lab_category", "lab_value_numeric"),
+    "medication_admin_continuous": ("med_category", "med_dose"),
+    "patient_assessments": ("assessment_category", "numerical_value"),
+}
+STANDARD_COLUMNS = {
+    "location_category", "device_category", "mode_category", "mar_action_category",
+    *(category for category, _ in CATEGORY.values()),
+}
+
+
+def _scan(table: str, cfg: dict) -> pl.LazyFrame:
+    path = Path(cfg["data_directory"]) / f"clif_{table}.{cfg['filetype']}"
+    return pl.scan_parquet(path) if cfg["filetype"] == "parquet" else pl.scan_csv(path)
+
+
+def _standard(column: str, p: Params) -> pl.Expr:
+    """Lower case, with CLIF 3.0 names mapped to the names used in this pipeline."""
+    return (pl.col(column).cast(pl.Utf8).str.strip_chars().str.to_lowercase()
+            .replace(p("vocabulary").get(column, {})))
+
+
+def columns_at_site(table: str, cfg: dict, p: Params) -> list[str]:
+    """Columns from the YAML that the site file has. A missing required column is an error."""
+    spec, present = p("clif_tables")[table], _scan(table, cfg).collect_schema().names()
+    missing = [c for c in spec["required"] if c not in present]
+    if missing:
+        raise ValueError(f"clif_{table}: required column(s) missing: {missing}")
+    return [c for c in spec["required"] + spec["optional"] if c in present]
+
+
+def names_at_site(table: str, wanted: list[str], cfg: dict, p: Params) -> list[str]:
+    """Site spellings of the wanted categories (clifpy filters are case-sensitive)."""
+    column = CATEGORY[table][0]
+    raw = _scan(table, cfg).select(pl.col(column).cast(pl.Utf8)).unique().collect()
+    found = raw.filter(_standard(column, p).is_in(wanted))[column].to_list()
+    return found or ["none of the wanted categories"]  # keeps the filter valid, matches no row
+
+
+def standardize(df: pl.DataFrame, table: str, p: Params, audit: list, wanted: list[str] = ()) -> pl.DataFrame:
+    """Add missing optional columns as null, apply the vocabulary, and log availability."""
+    spec = p("clif_tables")[table]
+    absent = [c for c in spec["required"] + spec["optional"] if c not in df.columns]
+    df = df.with_columns(
+        pl.lit(None).cast(
+            pl.Boolean if c == "tracheostomy" else pl.Float64 if c.endswith(("_set", "_obs", "_value")) and c not in ("categorical_value", "text_value")
+            else pl.Utf8).alias(c)
+        for c in absent
+    )
+    df = df.with_columns(_standard(c, p).alias(c) for c in df.columns if c in STANDARD_COLUMNS)
+    df = df.with_columns(pl.col(pl.Datetime).dt.cast_time_unit("us"))
+
+    for c in spec["required"] + spec["optional"]:
+        n = df.height - df[c].null_count()
+        audit.append({
+            "table": table, "element": c, "level": "column",
+            "requirement": "required" if c in spec["required"] else "optional",
+            "status": "column missing" if c in absent else "ok" if n else "all null",
+            "n_rows": n, "pct_of_rows": round(100 * n / df.height, 1) if df.height else None,
+        })
+    if wanted:
+        category, value = CATEGORY[table]
+        found = {r[category]: r for r in df.group_by(category).agg(
+            pl.len().alias("n_rows"), pl.col("hospitalization_id").n_unique().alias("n_hospitalizations"),
+            pl.col(value).min().alias("min"), pl.col(value).median().alias("median"), pl.col(value).max().alias("max"),
+        ).iter_rows(named=True)}
+        for name in wanted:
+            row = {k: v for k, v in found.get(name, {"n_rows": 0}).items() if k != category}
+            audit.append({"table": table, "element": name, "level": "category", "requirement": "expected",
+                          "status": "ok" if row["n_rows"] else "not charted at site", **row})
+    return df
+
+
+AUDIT_SCHEMA = {
+    "table": pl.Utf8, "element": pl.Utf8, "level": pl.Utf8, "requirement": pl.Utf8, "status": pl.Utf8,
+    "n_rows": pl.Int64, "pct_of_rows": pl.Float64, "n_hospitalizations": pl.Int64,
+    "min": pl.Float64, "median": pl.Float64, "max": pl.Float64,
+}
+
+
+def site_wall_clock(df: pl.DataFrame) -> pl.DataFrame:
+    """Drop the zone but keep site local time. Use only when writing a file."""
+    return df.with_columns(pl.col(pl.Datetime("us", "*")).dt.replace_time_zone(None))

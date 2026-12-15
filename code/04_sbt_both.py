@@ -19,7 +19,7 @@ def _():
     import json
     from pathlib import Path
     from tqdm import tqdm
-    from helper import plot_consort, plot_upset
+    from helper.plots import plot_consort, plot_upset
 
     # Read site-specific config (site name, paths, etc.)
     _config_path = Path(__file__).parent.parent / "clif_config.json"
