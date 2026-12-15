@@ -474,11 +474,25 @@ def _(DATA_DIR, Path, TIMEZONE, cohort, cohort_elig, df, failure_flags_df, pl, s
 
     # Step 1: ALL days — base columns from cohort_elig
     _gt_cols = ["sbt_screen_pass_fail", "sbt_screen_performed", "sbt_delivery_pass_fail", "sbt_delivery_performed"]
+    _raw_cols = [f"{c}_raw" for c in _gt_cols]
     _base_cols = _gt_cols + ["eligible_event"]
     _all_days = (
-        cohort_elig.select(["hosp_id_icu_day"] + _base_cols)
+        cohort_elig.select(["hosp_id_icu_day", "recorded_dttm"] + _base_cols + _raw_cols)
         .group_by("hosp_id_icu_day")
-        .agg([pl.col(c).max().alias(c) for c in _base_cols])
+        .agg(
+            [pl.col(c).max().alias(c) for c in _base_cols]
+            + [
+                pl.col(c).sort_by("recorded_dttm").drop_nulls().first().alias(c)
+                for c in _raw_cols
+            ]
+            + [
+                pl.col("recorded_dttm")
+                .filter(pl.col(c).is_not_null())
+                .n_unique()
+                .alias(c.removesuffix("_raw") + "_count")
+                for c in _raw_cols
+            ]
+        )
     )
 
     # --- Vent-day filter ---
@@ -547,14 +561,12 @@ def _(DATA_DIR, Path, TIMEZONE, cohort, cohort_elig, df, failure_flags_df, pl, s
         (~pl.col("is_eligible")).alias("no_6h_window"),
     )
 
-    # Build the ground truth: a day counts as "delivered" if ANY of the 4 EHR
-    # flowsheet columns is charted (non-null), AND the day was eligible
+    # Screening documentation is retained above for QC but does not establish delivery.
+    # Any charted delivery value counts, including a documented fail/no value.
     df_grouped = df_grouped.with_columns(
         pl.when(
             (
-                pl.col("sbt_screen_pass_fail").is_not_null()
-                | pl.col("sbt_screen_performed").is_not_null()
-                | pl.col("sbt_delivery_pass_fail").is_not_null()
+                pl.col("sbt_delivery_pass_fail").is_not_null()
                 | pl.col("sbt_delivery_performed").is_not_null()
             )
             & (pl.col("eligible_event") == 1)
