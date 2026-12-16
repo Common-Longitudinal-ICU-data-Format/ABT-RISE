@@ -1,6 +1,6 @@
 # ABT-RISE decision log (analysis plan v8 rework)
 
-Scope so far: step 01, the cohort. Steps 02-05 are not reworked yet.
+Scope so far: step 01 (cohort) and step 02 (wide table). Steps 03-05 are not reworked yet.
 
 The Excel files are the reference: `ABTRISE_engineer_handoff_v8.xlsx` (IDs such as P8, 1.18, C1)
 and `SBTSAP_Analysis_Plan_v8.xlsx`. The code follows them unless a deviation is listed in section 1.
@@ -65,6 +65,31 @@ without ventilator days.
 | D-14 | Support scripts are in `code/helper/` | Study team |
 | D-15 | Every run writes `medication_units_<site>.csv`: incoming units, target unit and resulting unit per medication | Study team; unit check at each site |
 | D-16 | No target unit for sedatives, opioids and paralytics | The Excel gives none (P10) and only uses given or not given, dose above 0 (P16-P18, P41, 1.8, 1.10, 1.22). Their dose columns can hold mixed units, so amounts must not be compared or averaged. |
+| D-17 | Sedation, paralytic and NEE summaries (P16-P19) are calculated after the doses are carried forward | The old order looked only at the drugs charted at that minute. A paralytic looked stopped as soon as another drug was charted, and sedation looked as if it never stopped. |
+| D-18 | A stop is dose 0. When a stop and a dose share a time (bag or rate change), the dose is kept. | The old code averaged the two, which halved the dose. This happens 296,822 times in the demo data. |
+| D-19 | Ventilator settings are carried forward only while the device stays the same, pressure support and tidal volume only while the mode also stays the same | The old code carried old pressure support into other modes. CPAP with no charted pressure support must fail as an SBT (1.12), so a missing value must stay missing. |
+| D-20 | The wide table has no eligibility and no own ventilator-day rule. `is_vent_day` and `vent_day` come from `cohort_days.parquet`. | One definition, in step 01 |
+| D-21 | When a flowsheet field has both yes and no at the same time, yes counts; the last text is kept | The Excel gives no rule. Does not occur in the demo data. |
+| D-22 | MAP and the SOFA labs are in the wide table as charted, not carried forward | Study team asked for all data elements; SOFA itself is calculated by clifpy |
+
+### Effect of D-17 to D-19 on the ventilator nights
+
+Rows charted 22:00-05:00 on ventilator days, at the 1,572,838 times found in both versions.
+
+| Condition | Old rows | New rows | Nights changed (of 77,918) |
+|---|---|---|---|
+| On a sedative or opioid | 1,366,787 | 1,063,652 | 20,797 |
+| On a paralytic | 19,915 | 83,449 | 3,659 |
+| NEE above 0.2 | 92,187 | 192,824 | 8,123 |
+| Pressure support above 8 | 397,503 | 231,924 | 9,763 |
+| Controlled mode or pressure support above 8 | 1,130,577 | 1,114,187 | 1,520 |
+
+Two limits to know about:
+
+- Doses charted before the ICU stay are not used, as the Excel says (P13). An infusion already running
+  at ICU arrival appears with its first charting in the ICU. This touches 192 ventilator days.
+- 9 ventilator days have no rows in the wide table because nothing is charted after midnight. Steps 03
+  and 04 must start from `cohort_days.parquet` so these days are not lost.
 
 ## 4. Keeping this up to date
 

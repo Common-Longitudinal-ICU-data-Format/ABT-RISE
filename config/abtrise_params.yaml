@@ -15,7 +15,7 @@
 
 meta:
   # Stamped on export_metadata.json (3.3). Same version string as the R scripts.
-  # used at: code/01_cohort.py:L315,L321; code/helper/cohort_tables.py:L128
+  # used at: code/01_cohort.py:L313,L319; code/helper/cohort_tables.py:L128
   definitions_version: "2026-12-08"
   # CLIF version the site tables follow; passed to clifpy.
   # used at: code/01_cohort.py:L36; code/helper/cohort_tables.py:L126
@@ -34,7 +34,7 @@ cohort:
   # used at: code/helper/cohort.py:L63; code/helper/params.py:L69
   study_end_year: 2024
   # Sites with shifted dates skip the calendar filter (compared in lower case).
-  # used at: code/01_cohort.py:L310; code/helper/cohort.py:L65
+  # used at: code/01_cohort.py:L308; code/helper/cohort.py:L65
   date_filter_exempt_sites: [mimic]
   # Consecutive ADT rows in these locations are merged into one ICU block.
   # used at: code/helper/cohort.py:L22
@@ -117,18 +117,18 @@ death:
 # -----------------------------------------------------------------------------
 medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
-  # used at: code/helper/params.py:L91
+  # used at: code/helper/params.py:L91; code/helper/wide.py:L86
   sedatives: [propofol, lorazepam, midazolam]
-  # used at: code/helper/params.py:L91
+  # used at: code/helper/params.py:L91; code/helper/wide.py:L86
   opioids: [fentanyl, morphine, hydromorphone]
-  # used at: code/helper/params.py:L90
+  # used at: code/helper/params.py:L90; code/helper/wide.py:L92
   paralytics: [cisatracurium, vecuronium, rocuronium]
   # used at: code/helper/params.py:L90
   vasoactives: [norepinephrine, epinephrine, phenylephrine, angiotensin, vasopressin, dopamine, dobutamine, milrinone, isoproterenol]
   # Target units, needed where the dose itself is used (NEE, SOFA). Sedatives, opioids
   # and paralytics are not listed: the plan only asks whether the dose is above 0, so
   # they stay in clifpy base units, which can differ between rows. Do not compare doses.
-  # used at: code/01_cohort.py:L185; code/helper/cohort_tables.py:L48; code/helper/params.py:L78,L82
+  # used at: code/01_cohort.py:L183; code/helper/cohort_tables.py:L48; code/helper/params.py:L78,L82
   preferred_units:
     norepinephrine: mcg/kg/min
     epinephrine: mcg/kg/min
@@ -141,7 +141,7 @@ medications:
     isoproterenol: mcg/kg/min
   # Norepinephrine equivalents, weight per unit above (Goradia 2021).
   # angiotensin 0.01 = 10 per mcg/kg/min, because the dose is in ng/kg/min (C4).
-  # used at: code/helper/cohort_tables.py:L22; code/helper/params.py:L78,L82
+  # used at: code/helper/cohort_tables.py:L22; code/helper/params.py:L78,L82; code/helper/wide.py:L87
   nee_weights:
     norepinephrine: 1.0
     epinephrine: 1.0
@@ -154,11 +154,11 @@ medications:
   null_failed_nee_conversions: true
   # Weight used for dose conversion, in order: latest at or before the dose,
   # then the earliest weight of the same hospitalization.
-  # used at: code/01_cohort.py:L186
+  # used at: code/01_cohort.py:L184
   weight_fallbacks: [asof, same_hosp_earliest]
-  # mar_action_category value for a stopped infusion. When a stop and another
-  # row share a timestamp (bag or rate change), the stop row is ignored.
-  # used at: NOT WIRED YET
+  # mar_action_category value for a stopped infusion: the dose is set to 0. When another
+  # row with a dose shares the time (bag or rate change), that dose is kept.
+  # used at: code/helper/wide.py:L54
   stop_action: stop
 
 # -----------------------------------------------------------------------------
@@ -166,17 +166,17 @@ medications:
 # -----------------------------------------------------------------------------
 vitals:
   # Vitals placed in the wide file.
-  # used at: code/01_cohort.py:L119
+  # used at: code/01_cohort.py:L119; code/02_wide_dataset.py:L41,L42
   wide_categories: [spo2, map]
   # Vitals used once per hospitalization (latest value) and for dose weights.
-  # used at: code/01_cohort.py:L119,L184; code/helper/cohort.py:L421
+  # used at: code/01_cohort.py:L119,L182; code/helper/cohort.py:L421
   weight_category: weight_kg
   # used at: code/01_cohort.py:L119; code/helper/cohort.py:L422
   height_category: height_cm
 
 labs:
   # SOFA labs placed in the wide file as charted.
-  # used at: code/01_cohort.py:L138
+  # used at: code/01_cohort.py:L136; code/02_wide_dataset.py:L48
   wide_categories: [creatinine, platelet_count, po2_arterial, bilirubin_total]
 
 # -----------------------------------------------------------------------------
@@ -184,7 +184,7 @@ labs:
 # -----------------------------------------------------------------------------
 assessments:
   # The eight SAT/SBT flowsheet fields.
-  # used at: code/01_cohort.py:L217; code/helper/cohort_tables.py:L64,L90,L108
+  # used at: code/01_cohort.py:L215; code/helper/cohort_tables.py:L64,L90,L108; code/helper/wide.py:L36
   flowsheet_categories:
     - sat_screen_pass_fail
     - sat_screen_performed
@@ -195,7 +195,7 @@ assessments:
     - sbt_delivery_pass_fail
     - sbt_delivery_performed
   # Numeric scores placed in the wide file.
-  # used at: code/01_cohort.py:L217
+  # used at: code/01_cohort.py:L215; code/02_wide_dataset.py:L72,L74
   score_categories: [rass, gcs_total]
   # Charted text starting with one of these words maps to 1 / 0
   # ("no - hemodynamics" is 0). Anything else stays unmapped; raw text is kept.
@@ -214,10 +214,10 @@ assessments:
 # -----------------------------------------------------------------------------
 comorbidity:
   # diagnosis_code_format kept for the Charlson index.
-  # used at: code/01_cohort.py:L244
+  # used at: code/01_cohort.py:L242
   cci_code_format: ICD10CM
   # true = mild form of a condition is not counted when the severe form is present.
-  # used at: code/01_cohort.py:L248
+  # used at: code/01_cohort.py:L246
   cci_hierarchy: true
 
 # -----------------------------------------------------------------------------
@@ -247,16 +247,22 @@ night_window:
 wide:
   # Ventilator columns: text columns keep the last value, numbers the mean, when
   # several rows share a timestamp.
-  # used at: NOT WIRED YET
+  # used at: code/02_wide_dataset.py:L29; code/helper/wide.py:L26
   resp_text_columns: [device_category, mode_category, device_name, mode_name]
-  # used at: NOT WIRED YET
+  # used at: code/02_wide_dataset.py:L29; code/helper/wide.py:L26
   resp_numeric_columns: [fio2_set, peep_set, resp_rate_set, pressure_support_set, lpm_set, tidal_volume_set, resp_rate_obs]
-  # Columns carried forward within a hospitalization until the next charted value.
+  # Carried forward within a hospitalization until the next charted value.
   # Flowsheet fields, map and labs are never carried forward.
-  # used at: NOT WIRED YET
-  forward_fill_columns: [device_category, mode_category, fio2_set, peep_set, resp_rate_set, pressure_support_set, lpm_set, tidal_volume_set, resp_rate_obs, spo2, rass, gcs_total]
+  # used at: code/helper/wide.py:L70
+  forward_fill_columns: [device_category, spo2, rass, gcs_total]
+  # Carried forward only while the device stays the same.
+  # used at: code/helper/wide.py:L77
+  forward_fill_same_device: [mode_category, fio2_set, peep_set, resp_rate_set, lpm_set, resp_rate_obs]
+  # Carried forward only while device and mode stay the same.
+  # used at: code/helper/wide.py:L79
+  forward_fill_same_mode: [pressure_support_set, tidal_volume_set]
   # Carry medication doses forward until the next charted dose or stop.
-  # used at: NOT WIRED YET
+  # used at: code/helper/wide.py:L71
   forward_fill_medications: true
 
 # -----------------------------------------------------------------------------
@@ -323,7 +329,7 @@ cleaning:
   # true = clifpy apply_outlier_handling() sets values outside the CLIF standard
   # ranges to null (vitals, labs, ventilator settings, doses). The v8 plan does not
   # ask for it, so it is off. OPEN QUESTION for the study team.
-  # used at: code/01_cohort.py:L86,L124,L143,L180
+  # used at: code/01_cohort.py:L86,L124,L141,L178
   clifpy_outlier_ranges: false
 
 # -----------------------------------------------------------------------------

@@ -111,7 +111,7 @@ That single source() runs all four analysis scripts in order:
 | # | Script | Language | Description |
 |---|---|---|---|
 | 1 | `code/01_cohort.py` | Python | Load CLIF tables via clifpy, build IMV cohort, write `output_phi/cohort.parquet` + helper tables. |
-| 2 | `code/02_wide_dataset.py` | Python | Join cohort + vitals + meds + assessments into hourly wide dataset. |
+| 2 | `code/02_wide_dataset.py` | Python | Join ventilator, vitals, labs, medications and assessments into one table, one row per charted time. |
 | 3 | `code/03_sat.py` | Python | Apply SAT rule (standard variant), produce day-level SAT table + Table 1. |
 | 4 | `code/04_sbt_both.py` | Python | Apply SBT rule (both stability variants), produce day-level SBT table + Table 1. |
 | 5 | `code/05_analysis_dataset.py` | Python | Assemble `file1_person_period.parquet` and `file2_hospitalization_level.parquet`. |
@@ -123,7 +123,7 @@ That single source() runs all four analysis scripts in order:
 .
 ├── code/
 │   ├── 01_cohort.py                  # Step 1: IMV cohort
-│   ├── 02_wide_dataset.py            # Step 2: hourly wide dataset
+│   ├── 02_wide_dataset.py            # Step 2: wide dataset, one row per charted time
 │   ├── 03_sat.py                     # Step 3: SAT detection
 │   ├── 04_sbt_both.py                # Step 4: SBT detection
 │   ├── 05_analysis_dataset.py        # Step 5: person-period + hosp-level files

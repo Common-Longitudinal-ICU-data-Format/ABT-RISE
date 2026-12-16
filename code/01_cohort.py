@@ -114,7 +114,7 @@ def _(CLIF_COHORT, P, PHI, SOURCE, cfg, clifpy, cohort_ids, columns_at_site, mem
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, pl, rules, site_wall_clock, standardize):
+def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, rules, site_wall_clock, standardize):
     # Vitals (P9, IN6)
     _wanted = P("vitals.wide_categories") + [P("vitals.weight_category"), P("vitals.height_category")]
     _table = clifpy.Vitals.from_file(
@@ -125,8 +125,6 @@ def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_si
         clifpy.apply_outlier_handling(_table)
     vitals = standardize(_table.data, "vitals", P, audit, _wanted)
     site_wall_clock(vitals).write_parquet(PHI / "vitals_cohort.parquet")
-    # Step 02 still reads the SpO2-only file.
-    site_wall_clock(vitals.filter(pl.col("vital_category") == "spo2")).write_parquet(PHI / "vitals_spo2_cohort.parquet")
     body = rules.body_size(vitals, P)
     print(f"Vitals: {vitals.height:,} rows")
     return body, vitals
