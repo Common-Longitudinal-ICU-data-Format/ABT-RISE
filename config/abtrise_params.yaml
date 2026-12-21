@@ -15,7 +15,7 @@
 
 meta:
   # Stamped on export_metadata.json (3.3). Same version string as the R scripts.
-  # used at: code/01_cohort.py:L313,L319; code/helper/cohort_tables.py:L128
+  # used at: code/01_cohort.py:L313,L319; code/03_sat.py:L146; code/04_sbt_both.py:L98; code/helper/cohort_tables.py:L128
   definitions_version: "2026-12-08"
   # CLIF version the site tables follow; passed to clifpy.
   # used at: code/01_cohort.py:L36; code/helper/cohort_tables.py:L126
@@ -60,7 +60,7 @@ cohort:
 # -----------------------------------------------------------------------------
 imv:
   # device_category value that means invasive mechanical ventilation.
-  # used at: code/helper/cohort.py:L100,L142,L143,L230,L313
+  # used at: code/helper/cohort.py:L100,L142,L143,L230,L313; code/helper/sat.py:L24
   imv_device: imv
   # device_category value that means trach collar.
   # used at: code/helper/cohort.py:L96,L135
@@ -106,7 +106,7 @@ extubation_qc:
 # -----------------------------------------------------------------------------
 death:
   # discharge_category value that means died in hospital (lower case).
-  # used at: code/helper/cohort.py:L399
+  # used at: code/helper/cohort.py:L399; code/helper/trials.py:L103
   expired_category: expired
   # A death this many hours or less after discharge counts as in-hospital.
   # used at: code/helper/cohort.py:L401
@@ -117,11 +117,11 @@ death:
 # -----------------------------------------------------------------------------
 medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
-  # used at: code/helper/params.py:L91; code/helper/wide.py:L86
+  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L35; code/helper/analysis_files.py:L77; code/helper/params.py:L91; code/helper/sat.py:L33,L73; code/helper/trials.py:L85; code/helper/wide.py:L86
   sedatives: [propofol, lorazepam, midazolam]
-  # used at: code/helper/params.py:L91; code/helper/wide.py:L86
+  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L35; code/helper/analysis_files.py:L77; code/helper/params.py:L91; code/helper/sat.py:L33,L74; code/helper/trials.py:L85; code/helper/wide.py:L86
   opioids: [fentanyl, morphine, hydromorphone]
-  # used at: code/helper/params.py:L90; code/helper/wide.py:L92
+  # used at: code/03_sat.py:L59; code/04_sbt_both.py:L57; code/helper/params.py:L90; code/helper/sat.py:L37; code/helper/wide.py:L92
   paralytics: [cisatracurium, vecuronium, rocuronium]
   # used at: code/helper/params.py:L90
   vasoactives: [norepinephrine, epinephrine, phenylephrine, angiotensin, vasopressin, dopamine, dobutamine, milrinone, isoproterenol]
@@ -266,64 +266,90 @@ wide:
   forward_fill_medications: true
 
 # -----------------------------------------------------------------------------
-# 10. SAT (plan values; step 03 is not reworked yet)
+# 10. SAT (P26, P27, 1.8, 1.10, 1.11)
 # -----------------------------------------------------------------------------
 sat:
   # Continuous eligible time needed inside the night window, hours. Study team,
   # 2026-12-15: 5 h (DEV-09). The v8 Excel says 6 h and will be updated.
-  # used at: NOT WIRED YET (only checked in code/helper/params.py:L66)
+  # used at: code/03_sat.py:L70; code/helper/params.py:L66
   eligibility_hours: 5
   # Sedation must stay off this long on IMV, minutes.
-  # used at: NOT WIRED YET
+  # used at: code/helper/sat.py:L61
   delivery_off_min: 30
-  # Interruption must start after the eligibility threshold time.
-  # used at: NOT WIRED YET
+  # true = the drugs must stop at or after the time the eligible hours are reached (C6).
+  # false = any stop on the eligible calendar day.
+  # used at: code/helper/sat.py:L55
   delivery_after_threshold: true
 
 # -----------------------------------------------------------------------------
-# 11. SBT (plan values; step 04 is not reworked yet)
+# 11. SBT (P28, P29, P31, 1.9, 1.12, 1.13, C7)
 # -----------------------------------------------------------------------------
 sbt:
-  # used at: NOT WIRED YET (only checked in code/helper/params.py:L66)
+  # Continuous eligible time needed inside the night window, hours. Study team,
+  # 2026-12-15: 5 h (DEV-09). The v8 Excel says 6 h and will be updated.
+  # used at: code/helper/params.py:L66; code/helper/sbt.py:L79
   eligibility_hours: 5
   # Hemodynamic and respiratory stability. A missing value passes.
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L39
   nee_max: 0.2
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L32
   fio2_max: 0.5
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L33
   peep_max: 8
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L34
   spo2_min: 88
   # Eligible only from a controlled mode, or pressure support above this (C7).
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L44
   controlled_modes: [assist control-volume control, pressure control, pressure-regulated volume control, simv]
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L45
   eligibility_ps_above: 8
-  # Low-support settings that count as a trial.
-  # used at: NOT WIRED YET
+  # Low support that counts as a trial: this mode, with pressure support and PEEP at or
+  # below the limits. CPAP = the same mode with pressure support charted as 0.
+  # used at: code/helper/sbt.py:L52,L59
+  ps_cpap_mode: pressure support/cpap
+  # Before the switch, skip rows in that mode with no pressure support charted and use the
+  # last known support (DEV-10, study team 2026-12-18). false = the Excel rule (C7): the row just before.
+  # used at: code/helper/sbt.py:L103
+  skip_blank_ps_before_switch: true
+  # used at: code/helper/sbt.py:L52
   delivery_ps_max: 8
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L51
   delivery_peep_max: 8
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L51
   delivery_cpap_max: 8
+  # device_category or mode_name values that mean T-piece (lower case).
+  # used at: code/helper/sbt.py:L50
+  t_piece_names: [t-piece, tpiece, t piece, t_piece]
   # Minutes on low support: primary and sensitivity definitions.
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L25
   delivery_min_primary: 2
-  # used at: NOT WIRED YET
+  # used at: code/helper/sbt.py:L26
   delivery_min_sensitivity: 5
 
 # -----------------------------------------------------------------------------
-# 12. AWAKENING (plan values; not built yet)
+# 12. AWAKENING after the first primary SAT of the day (1.23-1.25)
 # -----------------------------------------------------------------------------
 awakening:
-  # used at: NOT WIRED YET
+  # Awake = a charted RASS at or above this value.
+  # used at: code/helper/sat.py:L113
   rass_min: 0
-  # used at: NOT WIRED YET
+  # Hours after the interruption for awakening_4h.
+  # used at: code/helper/sat.py:L125
   window_hours: 4
 
 # -----------------------------------------------------------------------------
-# 13. IMPOSSIBLE VALUES
+# 13. ANALYSIS FILES for R: File 1 and File 2 (1.1-1.26, 2.1-2.22)
+# -----------------------------------------------------------------------------
+analysis_files:
+  # Ventilator-free days are counted up to this day (2.12, VFD_28).
+  # used at: code/helper/analysis_files.py:L94
+  vfd_days: 28
+  # Hours after intubation for SOFA_24h, FiO2_24h, PEEP_24h, vaso_24h and sedation_24h (2.19).
+  # used at: code/05_analysis_dataset.py:L47; code/helper/analysis_files.py:L76
+  first_hours: 24
+
+# -----------------------------------------------------------------------------
+# 14. IMPOSSIBLE VALUES
 # -----------------------------------------------------------------------------
 cleaning:
   # true = clifpy apply_outlier_handling() sets values outside the CLIF standard
@@ -333,7 +359,7 @@ cleaning:
   clifpy_outlier_ranges: false
 
 # -----------------------------------------------------------------------------
-# 14. SOURCE COLUMNS: what is read from each CLIF table
+# 15. SOURCE COLUMNS: what is read from each CLIF table
 # -----------------------------------------------------------------------------
 # A missing REQUIRED column stops the run. A missing OPTIONAL column is added as
 # null and reported in output_to_share/data_element_audit_<site>.csv. Only these
@@ -369,7 +395,7 @@ clif_tables:
     optional: []
 
 # -----------------------------------------------------------------------------
-# 15. VOCABULARY: CLIF 3.0 value -> the name used in this pipeline
+# 16. VOCABULARY: CLIF 3.0 value -> the name used in this pipeline
 # -----------------------------------------------------------------------------
 # Categories are lower-cased first; CLIF 2.1 names then match as they are. The
 # clifpy 3.0.1 waterfall still matches the 2.1 names, so 3.0 names are mapped back.

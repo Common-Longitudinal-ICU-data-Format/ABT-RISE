@@ -1,0 +1,141 @@
+"""SBT rules: eligible day, delivery, CONSORT.
+
+Crosswalk: P28, P29, P31, 1.9, 1.12, 1.13 and fix C7. Polars in, polars out.
+The wide table carries device, mode and settings forward, so every row shows the support at that time.
+"""
+import polars as pl
+
+from helper import consort
+from helper.params import Params
+from helper.sat import on_imv, paralytic_on
+from helper.trials import DAY, ID, TIME, any_in_night, held_in_night, minutes, spells
+
+NOT_ELIGIBLE = {
+    "paralytic": "Paralytic during the night",
+    "resp_unstable": "FiO2, PEEP and SpO2 not within the limits long enough",
+    "hemo_unstable": "Vasopressor dose (NEE) not within the limit long enough",
+    "no_controlled_mode": "Not on a controlled mode or high pressure support long enough",
+    "too_short": "Each condition held long enough, but not all at the same time",
+}
+NOT_DELIVERED = {
+    "no_switch": "Never on low support after the patient became eligible",
+    "not_from_high": "Low support, but not right after a controlled mode or high pressure support",
+    "not_held": "Switched, but not long enough",
+}
+DELIVERY = {"SBT_delivery_2min_primary": "sbt.delivery_min_primary",
+            "SBT_delivery_5min_secondary": "sbt.delivery_min_sensitivity"}
+
+
+# -- what the ventilator and the patient are doing on a row ------------------------
+def respiratory_stable(p: Params) -> pl.Expr:
+    """P28. A value that is not charted passes."""
+    return ((pl.col("fio2_set") <= p("sbt.fio2_max")).fill_null(True)
+            & (pl.col("peep_set") <= p("sbt.peep_max")).fill_null(True)
+            & (pl.col("spo2") >= p("sbt.spo2_min")).fill_null(True))
+
+
+def hemodynamic_stable(p: Params) -> pl.Expr:
+    """P28. No vasopressor charted passes."""
+    return (pl.col("nee") <= p("sbt.nee_max")).fill_null(True)
+
+
+def full_support(p: Params) -> pl.Expr:
+    """C7: on IMV in a controlled mode, or with pressure support above the SBT level."""
+    return on_imv(p) & (pl.col("mode_category").is_in(p("sbt.controlled_modes")).fill_null(False)
+                        | (pl.col("pressure_support_set") > p("sbt.eligibility_ps_above")).fill_null(False))
+
+
+def low_support(p: Params) -> pl.Expr:
+    """P31: PS with PEEP, CPAP (pressure support charted as 0) or T-piece. Missing PS or PEEP fails."""
+    ps, peep, t_piece = pl.col("pressure_support_set"), pl.col("peep_set"), p("sbt.t_piece_names")
+    peep_max = pl.when(ps == 0).then(p("sbt.delivery_cpap_max")).otherwise(p("sbt.delivery_peep_max"))
+    supported = (pl.col("mode_category") == p("sbt.ps_cpap_mode")) & (ps <= p("sbt.delivery_ps_max")) & (peep <= peep_max)
+    return ((on_imv(p) & (supported.fill_null(False) | pl.col("mode_name").is_in(t_piece).fill_null(False)))
+            | pl.col("device_category").is_in(t_piece).fill_null(False))
+
+
+def blank_support(p: Params) -> pl.Expr:
+    """On IMV in the PS/CPAP mode with no pressure support charted: the level of support is unknown."""
+    return on_imv(p) & (pl.col("mode_category") == p("sbt.ps_cpap_mode")).fill_null(False) & pl.col("pressure_support_set").is_null()
+
+
+def conditions(p: Params) -> dict[str, pl.Expr]:
+    """What must hold, by the name of the flag that is set when it does not."""
+    return {"resp_unstable": respiratory_stable(p), "hemo_unstable": hemodynamic_stable(p), "no_controlled_mode": full_support(p)}
+
+
+def eligible_state(p: Params) -> pl.Expr:
+    """1.9: every condition at the same time, on IMV and without a paralytic."""
+    return pl.all_horizontal(on_imv(p), ~paralytic_on(p), *conditions(p).values())
+
+
+# -- day flags ---------------------------------------------------------------------
+def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
+    """P29, 3.2. Adds eligible_time, is_eligible, the failure flags and the first reason.
+
+    A failure flag means that the condition, even on its own, did not hold for the needed hours
+    in a row. has_paralytics means any paralytic in the night. Null off ventilator days.
+    """
+    hours = p("sbt.eligibility_hours")
+    out = days.join(held_in_night(spells(wide, eligible_state(p)), days, hours), on=DAY, how="left")
+    out = out.join(any_in_night(wide, days, has_paralytics=paralytic_on(p)), on=DAY, how="left")
+    for name, condition in conditions(p).items():
+        alone = held_in_night(spells(wide, condition), days, hours)
+        out = out.with_columns(pl.when("is_vent_day").then(~pl.col(DAY).is_in(alone[DAY].implode())).alias(name))
+    out = out.with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"))
+    why = pl.when(~pl.col("is_vent_day")).then(pl.lit("not_vent_day")).when("is_eligible").then(None)
+    why = why.when("has_paralytics").then(pl.lit("paralytic"))
+    for name in conditions(p):
+        why = why.when(name).then(pl.lit(name))
+    return out.with_columns(
+        (~pl.col("is_eligible")).alias("no_6h_window"),  # the Excel name (3.2); the hours are in the YAML
+        why.otherwise(pl.lit("too_short")).alias("eligibility_failure_reason"))
+
+
+def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
+    """1.12, 1.13: the first switch to low support that lasts. Flags are null on days that are not eligible.
+
+    The switch must be charted at or after eligible_time, before midnight and not after the first
+    ICU ventilation ends, and the support just before it must be full support (C7). With
+    sbt.skip_blank_ps_before_switch, rows with blank support are skipped and the last known support counts (DEV-10).
+    """
+    high = full_support(p).fill_null(False)
+    if p("sbt.skip_blank_ps_before_switch"):
+        high = pl.when(~blank_support(p)).then(high)  # null, so the last known support carries over
+    before = wide.sort(ID, "recorded_dttm").select(
+        ID, TIME.alias("start"), high.forward_fill().shift(1).over(ID).fill_null(False).alias("_from_high"))
+    midnight = (pl.col("icu_day_date") + pl.duration(days=1)).cast(pl.Datetime("us"))
+    low = (
+        days.filter("is_eligible").select(ID, DAY, "icu_day_date", "eligible_time", "episode_end")
+        .join(spells(wide, low_support(p)).join(before, on=[ID, "start"]), on=ID)
+        .filter(pl.col("start") >= pl.col("eligible_time"), pl.col("start") < midnight,
+                (pl.col("start") <= pl.col("episode_end")).fill_null(True))
+    )
+    switch, out = low.filter("_from_high"), days
+    for name, key in DELIVERY.items():
+        held = switch.filter(pl.col("end") - pl.col("start") >= minutes(p(key)))
+        done = pl.col(f"{name}_time").is_not_null()
+        out = out.join(held.group_by(DAY).agg(pl.col("start").min().alias(f"{name}_time")), on=DAY, how="left").with_columns(
+            pl.when("is_eligible").then(done.cast(pl.Int8)).alias(name),
+            pl.when(~pl.col("is_eligible") | done).then(None)
+            .when(pl.col(DAY).is_in(switch[DAY].implode())).then(pl.lit("not_held"))
+            .when(pl.col(DAY).is_in(low[DAY].implode())).then(pl.lit("not_from_high"))
+            .otherwise(pl.lit("no_switch")).alias(f"{name}_failure"))
+    return out
+
+
+def consort_nodes(days: pl.DataFrame, day_box, p: Params) -> list[dict]:
+    """Ventilator days to eligible days to delivery; follows the steps of vent_day_nodes()."""
+    vent, eligible = days.filter("is_vent_day"), days.filter("is_eligible")
+    why = [consort.line(key, label, vent.filter(pl.col("eligibility_failure_reason") == key).height)
+           for key, label in NOT_ELIGIBLE.items()]
+    nodes = [
+        consort.exclusion("not_eligible", vent.height - eligible.height, why),
+        day_box("eligible", f"SBT-eligible days (conditions held {p('sbt.eligibility_hours')} h in a row)", eligible)]
+    for (name, key), title in zip(DELIVERY.items(), ("Primary SBT", "Sensitivity SBT")):
+        nodes.append(consort.panel(
+            name, f"{title}: switched to low support for at least {p(key)} min",
+            consort.line("delivered", "Delivered", eligible.filter(pl.col(name) == 1).height, eligible.height),
+            *(consort.line(reason, label, eligible.filter(pl.col(f"{name}_failure") == reason).height, eligible.height)
+              for reason, label in NOT_DELIVERED.items())))
+    return nodes

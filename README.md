@@ -20,7 +20,7 @@ Version: CLIF 2.x
   - categories used: `norepinephrine`, `epinephrine`, `phenylephrine`, `angiotensin`, `vasopressin`, `dopamine`, `dobutamine`, `milrinone`, `isoproterenol`, `cisatracurium`, `vecuronium`, `rocuronium`, `fentanyl`, `propofol`, `lorazepam`, `midazolam`, `hydromorphone`, `morphine`
 - `patient_assessments` — `hospitalization_id`, `recorded_dttm`, `assessment_name`, `assessment_category`, `numerical_value`, `categorical_value`
   - categories used: `sat_screen_pass_fail`, `sat_screen_performed`, `sat_delivery_pass_fail`, `sat_delivery_performed`, `sbt_screen_pass_fail`, `sbt_screen_performed`, `sbt_delivery_pass_fail`, `sbt_delivery_performed`, `rass`, `gcs_total`
-  - SAT/SBT `*_raw` fields in the day-level and person-period outputs contain the first documented value each day as text, preferring `categorical_value` over `numerical_value`. Corresponding `*_count` fields contain the number of distinct non-null charting times that day.
+  - SAT/SBT `*_raw` fields in the day-level and person-period outputs contain the last documented value of each calendar day as text, preferring `categorical_value` over `numerical_value`. `*_delivery_pass_fail_count` is the number of non-blank entries that day.
 - `hospital_diagnosis` — `hospitalization_id`, `diagnosis_code` (used for Charlson/Elixhauser)
 
 ## Cohort identification
@@ -113,8 +113,8 @@ That single source() runs all four analysis scripts in order:
 | 1 | `code/01_cohort.py` | Python | Load CLIF tables via clifpy, build IMV cohort, write `output_phi/cohort.parquet` + helper tables. |
 | 2 | `code/02_wide_dataset.py` | Python | Join ventilator, vitals, labs, medications and assessments into one table, one row per charted time. |
 | 3 | `code/03_sat.py` | Python | Apply SAT rule (standard variant), produce day-level SAT table + Table 1. |
-| 4 | `code/04_sbt_both.py` | Python | Apply SBT rule (both stability variants), produce day-level SBT table + Table 1. |
-| 5 | `code/05_analysis_dataset.py` | Python | Assemble `file1_person_period.parquet` and `file2_hospitalization_level.parquet`. |
+| 4 | `code/04_sbt_both.py` | Python | Apply SBT rule (needs step 3), produce day-level SBT table, CONSORT + Table 1. |
+| 5 | `code/05_analysis_dataset.py` | Python | Build `file1_person_period.parquet` (one row per ventilator day, Excel 1.1-1.26) and `file2_hospitalization_level.parquet` (one row per hospitalization, Excel 2.1-2.22). Needs steps 03 and 04. |
 | 6 | `code/ABTRISE_run_all.R` | R | Orchestrator: runs setup, criterion validity (A2), outcomes (A3–A5, SA), and hospital benchmarking (A6). |
 
 ## Project structure

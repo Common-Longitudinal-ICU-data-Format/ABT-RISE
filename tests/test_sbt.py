@@ -1,0 +1,201 @@
+"""SBT rules on small made-up patients. No site data is read."""
+import sys
+from datetime import date, datetime
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
+from helper import cohort as cohort_rules  # noqa: E402
+from helper import consort  # noqa: E402
+from helper import sbt as rules  # noqa: E402
+from helper.params import load_params  # noqa: E402
+
+P = load_params()
+WHEN = pl.Datetime("us")
+COLUMNS = {"device_category": pl.Utf8, "mode_category": pl.Utf8, "mode_name": pl.Utf8, "pressure_support_set": pl.Float64,
+           "peep_set": pl.Float64, "fio2_set": pl.Float64, "spo2": pl.Float64, "nee": pl.Float64,
+           **{d: pl.Float64 for d in P("medications.paralytics")}}
+
+# What runs at a time. PS = pressure support with PEEP 5; a later key replaces an earlier one.
+OK = {"device_category": "imv", "peep_set": 5.0, "fio2_set": 0.4, "spo2": 96.0, "nee": 0.05}
+AC = {**OK, "mode_category": "assist control-volume control"}
+PS_MODE = {**OK, "mode_category": "pressure support/cpap"}
+PS5, PS8, PS9 = ({**PS_MODE, "pressure_support_set": x} for x in (5.0, 8.0, 9.0))
+NASAL = {"device_category": "nasal cannula"}
+
+
+def t(text):
+    """'1 22:00' is 22:00 on 1 January; the day under test is 2 January."""
+    day, clock = text.split()
+    return datetime(2020, 1, int(day), *map(int, clock.split(":")))
+
+
+def result(*rows, episode_end=None, vent_day=True, p=P):
+    """The finished day for one patient. Rows are (time, what runs from then on)."""
+    wide = pl.DataFrame([{"hospitalization_id": "H1", "recorded_dttm": t(when), **state} for when, state in rows],
+                        schema={"hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, **COLUMNS})
+    days = pl.DataFrame(
+        {"hospitalization_id": ["H1"], "hosp_id_icu_day": ["H1_day_2"], "icu_day_date": [date(2020, 1, 2)], "is_vent_day": [vent_day],
+         "night_start": [t("1 22:00")], "night_end": [t("2 05:00")], "episode_end": [t(episode_end) if episode_end else None]},
+        schema_overrides={"episode_end": WHEN})
+    return rules.delivery(wide, rules.eligibility(wide, days, p), p).row(0, named=True)
+
+
+def night(state):
+    return [("1 21:00", state), ("2 05:30", state)]
+
+
+def flags(out):
+    return out["SBT_delivery_2min_primary"], out["SBT_delivery_5min_secondary"]
+
+
+# -- eligibility ---------------------------------------------------------------
+@pytest.mark.parametrize("mode", P("sbt.controlled_modes"))
+def test_every_controlled_mode_is_eligible(mode):
+    out = result(*night({**OK, "mode_category": mode}))
+    assert out["is_eligible"] and out["eligible_time"] == t("2 03:00") and out["eligibility_failure_reason"] is None
+
+
+@pytest.mark.parametrize("state, reason", [
+    (PS9, None),
+    (PS8, "no_controlled_mode"),                                   # needs more than 8
+    (PS_MODE, "no_controlled_mode"),                               # pressure support not charted
+    ({**OK, "mode_category": "other"}, "no_controlled_mode"),
+    (OK, "no_controlled_mode"),                                    # mode not charted
+    ({**AC, "fio2_set": 0.5, "peep_set": 8.0, "spo2": 88.0, "nee": 0.2}, None),
+    ({**AC, "fio2_set": 0.51}, "resp_unstable"),
+    ({**AC, "peep_set": 8.1}, "resp_unstable"),
+    ({**AC, "spo2": 87.0}, "resp_unstable"),
+    ({**AC, "nee": 0.21}, "hemo_unstable"),
+    ({**AC, "fio2_set": None, "peep_set": None, "spo2": None, "nee": None}, None),   # missing passes
+    ({**AC, "rocuronium": 5.0}, "paralytic"),
+    ({**AC, "rocuronium": 5.0, "peep_set": 12.0}, "paralytic"),    # first reason in the listed order
+])
+def test_limits(state, reason):
+    out = result(*night(state))
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (reason is None, reason)
+
+
+@pytest.mark.parametrize("start, eligible", [("2 00:00", True), ("2 00:01", False)])
+def test_exactly_five_hours_is_enough(start, eligible):
+    assert result(("1 21:00", PS5), (start, AC), ("2 08:00", AC))["is_eligible"] is eligible
+
+
+@pytest.mark.parametrize("state, reason", [
+    (PS5, "no_controlled_mode"), ({**AC, "spo2": 80.0}, "resp_unstable"), ({**AC, "nee": 0.5}, "hemo_unstable")])
+def test_a_break_restarts_the_clock(state, reason):
+    out = result(("1 21:00", AC), ("2 01:00", state), ("2 01:10", AC), ("2 05:30", AC))
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, reason)
+
+
+def test_changing_between_controlled_and_high_pressure_support_is_not_a_break():
+    assert result(("1 21:00", AC), ("2 01:00", PS9), ("2 05:30", PS9))["is_eligible"]
+
+
+def test_each_condition_long_enough_but_not_together():
+    """PEEP is fine from 23:30, the mode until 04:15: more than 5 h each, but only 4 h 45 min together."""
+    out = result(("1 21:00", {**AC, "peep_set": 10.0}), ("1 23:30", AC), ("2 04:15", PS5), ("2 06:00", PS5))
+    assert out["eligibility_failure_reason"] == "too_short"
+    assert not out["resp_unstable"] and not out["no_controlled_mode"] and out["no_6h_window"]
+
+
+def test_days_that_are_not_ventilator_days():
+    out = result(*night(AC), vent_day=False)
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "not_vent_day")
+    assert flags(out) == (None, None) and out["resp_unstable"] is None
+
+
+# -- delivery ------------------------------------------------------------------
+@pytest.mark.parametrize("low, delivered, why", [
+    (PS5, 1, None), (PS8, 1, None),
+    ({**PS5, "peep_set": 8.0}, 1, None), ({**PS5, "peep_set": 8.1}, 0, "no_switch"), ({**PS5, "peep_set": None}, 0, "no_switch"),
+    ({**PS_MODE, "pressure_support_set": 0.0}, 1, None),           # CPAP 5
+    (PS_MODE, 0, "no_switch"),                                     # CPAP with no charted pressure support fails
+    ({**AC, "pressure_support_set": 5.0}, 0, "no_switch"),         # still a controlled mode
+    ({**OK, "mode_name": "t-piece"}, 1, None),
+    ({"device_category": "t-piece"}, 1, None),
+    (NASAL, 0, "no_switch"),                                       # extubated without a trial
+])
+def test_what_counts_as_low_support(low, delivered, why):
+    out = result(*night(AC), ("2 09:00", low), ("2 10:00", low))
+    assert (out["SBT_delivery_2min_primary"], out["SBT_delivery_2min_primary_failure"]) == (delivered, why)
+    assert out["SBT_delivery_2min_primary_time"] == (t("2 09:00") if delivered else None)
+
+
+@pytest.mark.parametrize("back, expected", [("2 09:01", (0, 0)), ("2 09:02", (1, 0)), ("2 09:04", (1, 0)), ("2 09:05", (1, 1))])
+def test_two_and_five_minutes(back, expected):
+    out = result(*night(AC), ("2 09:00", PS5), (back, AC))
+    assert flags(out) == expected
+    assert out["SBT_delivery_5min_secondary_failure"] == (None if expected[1] else "not_held")
+
+
+def test_later_switch_counts_when_the_first_was_too_short():
+    out = result(*night(AC), ("2 08:00", PS5), ("2 08:03", AC), ("2 10:00", PS5), ("2 11:00", PS5))
+    assert out["SBT_delivery_2min_primary_time"] == t("2 08:00") and out["SBT_delivery_5min_secondary_time"] == t("2 10:00")
+
+
+@pytest.mark.parametrize("before, delivered", [(PS9, 1), (PS_MODE, 1), ({**PS5, "peep_set": 10.0}, 0), ({**OK, "mode_category": "other"}, 0)])
+def test_the_row_before_must_be_full_support(before, delivered):
+    """C7: low pressure support with a high PEEP is not full support. A blank pressure support is skipped (DEV-10)."""
+    out = result(*night(AC), ("2 08:30", before), ("2 09:00", PS5), ("2 10:00", PS5))
+    assert out["SBT_delivery_2min_primary"] == delivered
+    assert out["SBT_delivery_2min_primary_failure"] == (None if delivered else "not_from_high")
+
+
+@pytest.mark.parametrize("before, delivered", [(AC, 1), (PS9, 1), ({**PS5, "peep_set": 10.0}, 0), ({**OK, "mode_category": "other"}, 0)])
+def test_blank_pressure_support_rows_are_skipped(before, delivered):
+    """DEV-10: what counts is the last support charted before the blank rows."""
+    out = result(*night(AC), ("2 08:00", before), ("2 08:20", PS_MODE), ("2 08:40", PS_MODE), ("2 09:00", PS5), ("2 10:00", PS5))
+    assert out["SBT_delivery_2min_primary"] == delivered
+    assert out["SBT_delivery_2min_primary_time"] == (t("2 09:00") if delivered else None)
+
+
+def test_blank_pressure_support_fails_with_the_excel_rule():
+    p = P.replace(sbt__skip_blank_ps_before_switch=False)
+    out = result(*night(AC), ("2 08:30", PS_MODE), ("2 09:00", PS5), ("2 10:00", PS5), p=p)
+    assert out["SBT_delivery_2min_primary_failure"] == "not_from_high"
+
+
+def test_switch_at_the_moment_of_eligibility_counts():
+    out = result(("1 21:00", AC), ("2 03:00", PS5), ("2 05:00", PS5))
+    assert out["is_eligible"] and out["SBT_delivery_2min_primary_time"] == t("2 03:00")
+
+
+def test_switch_before_midnight_may_finish_after_midnight():
+    assert flags(result(*night(AC), ("2 23:58", PS5), ("3 00:30", AC))) == (1, 1)
+
+
+def test_switch_on_the_next_calendar_day_belongs_to_that_day():
+    assert result(*night(AC), ("3 00:00", PS5), ("3 02:00", PS5))["SBT_delivery_2min_primary_failure"] == "no_switch"
+
+
+def test_switch_after_the_first_ventilation_ended_does_not_count():
+    rows = [*night(AC), ("2 08:00", NASAL), ("2 12:00", AC), ("2 14:00", PS5), ("2 16:00", PS5)]
+    assert result(*rows)["SBT_delivery_2min_primary"] == 1
+    assert result(*rows, episode_end="2 08:00")["SBT_delivery_2min_primary"] == 0
+
+
+def test_t_piece_that_ends_the_episode_still_counts():
+    """A T-piece charted as a device closes the IMV episode at the same moment."""
+    out = result(*night(AC), ("2 09:00", {"device_category": "t-piece"}), ("2 10:00", NASAL), episode_end="2 09:00")
+    assert flags(out) == (1, 1)
+
+
+# -- switches in the YAML, CONSORT --------------------------------------------------
+def test_hours_come_from_the_yaml():
+    rows = [("1 21:00", AC), ("2 03:30", PS5), ("2 06:00", PS5)]
+    assert result(*rows)["is_eligible"] and not result(*rows, p=P.replace(sbt__eligibility_hours=6))["is_eligible"]
+
+
+def test_consort_adds_up():
+    made = [result(*night(AC), ("2 09:00", PS5), ("2 10:00", AC)), result(*night(AC)), result(*night(PS5)),
+            result(*night({**AC, "nee": 1.0})), result(*night(AC), vent_day=False)]
+    days = pl.DataFrame(made, infer_schema_length=None).with_columns(
+        patient_id=pl.lit("P1"), day_status=pl.when("is_vent_day").then(pl.lit("vent_day")).otherwise(pl.lit("no_imv")))
+    nodes = rules.consort_nodes(days, cohort_rules.day_box, P)
+    doc = consort.diagram("sbt_days", "t", "S", [cohort_rules.day_box("vent_days", "v", days.filter("is_vent_day")), *nodes], {}, "v")
+    by_id = {n["id"]: [x["n"] for x in n["lines"]] for n in doc["nodes"]}
+    assert by_id["not_eligible"] == [2, 0, 0, 1, 1, 0]
+    assert by_id["eligible"][0] == 2 and by_id["SBT_delivery_2min_primary"] == [1, 1, 0, 0]
