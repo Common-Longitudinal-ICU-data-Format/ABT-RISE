@@ -226,7 +226,7 @@ comorbidity:
 night_window:
   # Local clock hours. The start is on the previous evening, the end on the day
   # itself: 22 and 5 = 22:00 to 05:00. The v8 plan text says 22:00 to 06:00;
-  # changed to 05:00 by the study team on 2026-12-15 (decision log D-02).
+  # changed to 05:00 by the study team on 2026-12-15 (decision log DEV-01).
   # used at: code/helper/cohort.py:L308; code/helper/params.py:L62
   start_hour: 22
   # used at: code/helper/cohort.py:L309; code/helper/params.py:L62

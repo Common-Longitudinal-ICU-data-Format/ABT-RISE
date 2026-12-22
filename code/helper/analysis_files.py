@@ -1,6 +1,6 @@
 """File 1 (one row per ventilator day) and File 2 (one row per hospitalization) for the R scripts.
 
-Crosswalk: 1.1-1.26 and 2.1-2.22. Polars in, polars out. Column names and order follow the Excel.
+Crosswalk: 1.1-1.26 and 2.1-2.22. Polars in, polars out. Column names follow the Excel; R reads them by name, so the order is not fixed.
 """
 import polars as pl
 
