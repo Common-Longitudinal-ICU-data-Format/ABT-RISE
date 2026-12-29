@@ -11,6 +11,7 @@ from helper import wide as rules  # noqa: E402
 from helper.params import all_medications, load_params  # noqa: E402
 
 P = load_params()
+UNCONVERTED = [n + rules.UNCONVERTED for n in P("medications.nee_weights")]
 
 
 def t(hour, minute=0):
@@ -22,7 +23,8 @@ def med_table(*rows):
     return pl.DataFrame(
         [("H1", *r) for r in rows], orient="row",
         schema={"hospitalization_id": pl.Utf8, "recorded_dttm": pl.Datetime("us"), "med_category": pl.Utf8,
-                "mar_action_category": pl.Utf8, "med_dose_converted": pl.Float64})
+                "mar_action_category": pl.Utf8, "med_dose_converted": pl.Float64}).with_columns(
+        pl.col("med_dose_converted").alias("med_dose"))
 
 
 def vent_table(*rows):
@@ -32,14 +34,14 @@ def vent_table(*rows):
         schema={"hospitalization_id": pl.Utf8, "recorded_dttm": pl.Datetime("us"), "device_category": pl.Utf8,
                 "mode_category": pl.Utf8, "pressure_support_set": pl.Float64, "peep_set": pl.Float64})
     carried = (P("wide.forward_fill_columns") + P("wide.forward_fill_same_device")
-               + P("wide.forward_fill_same_mode") + all_medications(P))
+               + P("wide.forward_fill_same_mode") + all_medications(P) + UNCONVERTED)
     return frame.with_columns(pl.lit(None, pl.Float64).alias(c) for c in carried if c not in frame.columns)
 
 
 def running(*rows):
     """Doses carried forward and summed up, on an empty ventilator table."""
     wide = rules.doses(med_table(*rows), P)
-    empty = vent_table().drop(all_medications(P))
+    empty = vent_table().drop(all_medications(P) + UNCONVERTED)
     return rules.dose_summaries(rules.carry_forward(empty.join(wide, on=rules.KEY, how="full", coalesce=True), P), P)
 
 
@@ -77,6 +79,20 @@ def test_nee_adds_every_running_vasopressor():
     assert out["nee"].to_list()[1:] == pytest.approx([0.1, 0.2, 0.4])  # 20 ng/kg/min x 0.01 = 0.2
 
 
+def test_a_vasopressor_dose_without_a_usable_unit_is_flagged_until_the_next_dose():
+    """DEV-14. A failed conversion is null in med_dose_converted; the charted dose is in med_dose."""
+    meds = med_table((t(1), "norepinephrine", "start", 0.1), (t(2), "norepinephrine", "start", None),
+                     (t(3), "propofol", "start", 20.0), (t(4), "norepinephrine", "start", 0.1),
+                     (t(5), "norepinephrine", "start", None), (t(6), "norepinephrine", "stop", None),
+                     (t(7), "norepinephrine", "start", None), (t(8), "norepinephrine", None, None))
+    meds = meds.with_columns(pl.Series("med_dose", [0.1, 9.0, 20.0, 0.1, 9.0, None, 9.0, 0.0]))
+    empty = vent_table().drop(all_medications(P) + UNCONVERTED)
+    joined = empty.join(rules.doses(meds, P), on=rules.KEY, how="full", coalesce=True)
+    out = rules.dose_summaries(rules.carry_forward(joined, P), P)
+    assert out["nee_unconverted"].to_list() == [False, True, True, False, True, False, True, False]
+    assert out["nee"][7] == 0.0
+
+
 def test_settings_do_not_cross_a_device_or_mode_change():
     out = rules.carry_forward(vent_table(
         (t(1), "imv", "pressure support/cpap", 12.0, 5.0), (t(2), None, None, None, None),
@@ -106,7 +122,14 @@ def test_flowsheets_keep_text_and_missing_names_become_null():
     assert out["sbt_screen_performed"].null_count() == 2
 
 
-def test_only_the_index_icu_stay_is_kept():
-    cohort = pl.DataFrame({"hospitalization_id": ["H1"], "first_icu_start": [t(2)], "first_icu_end": [t(4)]})
-    rows = med_table(*((t(h), "propofol", "start", 1.0) for h in range(1, 6))).rename({"recorded_dttm": "admin_dttm"})
-    assert rules.in_index_icu(rows, cohort, "admin_dttm")["recorded_dttm"].to_list() == [t(2), t(3), t(4)]
+@pytest.mark.parametrize("intubation, outcome, kept", [
+    (3, 4, [3, 4, 5]),        # ventilated inside the ICU stay: the ICU stay
+    (2, 4, [2, 3, 4, 5]),     # intubated before the ICU
+    (4, 6, [3, 4, 5, 6]),     # outcome after the ICU
+    (1, 7, [1, 2, 3, 4, 5, 6, 7]),
+])
+def test_the_icu_stay_and_the_followed_ventilation_are_kept(intubation, outcome, kept):
+    cohort = pl.DataFrame({"hospitalization_id": ["H1"], "first_icu_start": [t(3)], "first_icu_end": [t(5)],
+                           "intubation_time": [t(intubation)], "imv_outcome_time": [t(outcome)]})
+    rows = med_table(*((t(h), "propofol", "start", 1.0) for h in range(0, 9))).rename({"recorded_dttm": "admin_dttm"})
+    assert rules.in_followed_time(rows, cohort, "admin_dttm")["recorded_dttm"].to_list() == [t(h) for h in kept]

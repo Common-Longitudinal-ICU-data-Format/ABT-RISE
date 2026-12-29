@@ -8,15 +8,21 @@ from helper.params import Params, all_medications
 
 ID = "hospitalization_id"
 KEY = [ID, "recorded_dttm"]
+UNCONVERTED = "_unconverted"
 
 
-def in_index_icu(rows: pl.DataFrame, cohort: pl.DataFrame, time: str = "recorded_dttm") -> pl.DataFrame:
-    """Rows charted during the index ICU stay, with the time column named recorded_dttm."""
+def in_followed_time(rows: pl.DataFrame, cohort: pl.DataFrame, time: str = "recorded_dttm") -> pl.DataFrame:
+    """Rows charted during the index ICU stay or the followed ventilation, with the time column named recorded_dttm.
+
+    The two always overlap, so this is one period without a gap: from the earlier start to
+    the later end. It covers the same days as cohort_days.parquet.
+    """
+    period = cohort.select(
+        ID, pl.min_horizontal("first_icu_start", "intubation_time").alias("_from"),
+        pl.max_horizontal("first_icu_end", "imv_outcome_time").alias("_to"))
     return (
-        rows.rename({time: "recorded_dttm"})
-        .join(cohort.select(ID, "first_icu_start", "first_icu_end"), on=ID)
-        .filter(pl.col("recorded_dttm").is_between("first_icu_start", "first_icu_end"))
-        .drop("first_icu_start", "first_icu_end")
+        rows.rename({time: "recorded_dttm"}).join(period, on=ID)
+        .filter(pl.col("recorded_dttm").is_between("_from", "_to")).drop("_from", "_to")
     )
 
 
@@ -48,17 +54,26 @@ def flowsheets(rows: pl.DataFrame, p: Params) -> pl.DataFrame:
 def doses(meds: pl.DataFrame, p: Params) -> pl.DataFrame:
     """P13-P15. One dose column per medication.
 
-    A stop is dose 0. A bag or rate change is charted as a stop and a start at the same
-    time; the running dose is kept, not the average with the 0 of the stop.
+    A stop, or a charted dose of 0, is dose 0. A bag or rate change is charted as a stop and a start at the same
+    time; the running dose is kept, not the average with the 0 of the stop. For the
+    NEE agents, <name>_unconverted is true when the only dose at that time has no usable unit.
     """
-    stopped = pl.col("mar_action_category") == p("medications.stop_action")
+    stopped = (pl.col("mar_action_category") == p("medications.stop_action")).fill_null(False) | (pl.col("med_dose") == 0).fill_null(False)
     meds = meds.with_columns(pl.when(stopped).then(0.0).otherwise("med_dose_converted").alias("_dose"))
 
     def dose(n):
         d = pl.col("_dose").filter(pl.col("med_category") == n)
         return pl.coalesce(d.filter(d > 0).mean(), d.max()).alias(n)
 
-    return meds.group_by(KEY).agg(dose(n) for n in all_medications(p))
+    def unconverted(n):
+        """True: a dose above 0 without a converted value. False: a usable dose or a stop. Null: not charted."""
+        mine = pl.col("med_category") == n
+        usable = pl.col("_dose").filter(mine).is_not_null().any()
+        failed = ((pl.col("med_dose") > 0) & pl.col("_dose").is_null()).filter(mine).any()
+        return pl.when(usable).then(False).when(failed).then(True).alias(f"{n}{UNCONVERTED}")
+
+    return meds.group_by(KEY).agg(
+        *(dose(n) for n in all_medications(p)), *(unconverted(n) for n in p("medications.nee_weights")))
 
 
 def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
@@ -69,7 +84,7 @@ def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """
     always = p("wide.forward_fill_columns")
     if p("wide.forward_fill_medications"):
-        always = always + all_medications(p)
+        always = always + all_medications(p) + [n + UNCONVERTED for n in p("medications.nee_weights")]
     return (
         wide.sort(KEY)
         .with_columns(pl.col(always).forward_fill().over(ID))
@@ -82,7 +97,10 @@ def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
 
 
 def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """P16-P19, C4. Call after carry_forward(), so every running infusion is seen on every row."""
+    """P16-P19, C4. Call after carry_forward(), so every running infusion is seen on every row.
+
+    nee_unconverted: a vasopressor is running at a dose that could not be converted, so nee is not known.
+    """
     sedatives, sedation = p("medications.sedatives"), p("medications.sedatives") + p("medications.opioids")
     weights = p("medications.nee_weights")
     return wide.with_columns(
@@ -92,4 +110,5 @@ def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
         pl.max_horizontal(p("medications.paralytics")).fill_null(0).alias("max_paralytics"),
         pl.when(pl.any_horizontal(pl.col(c).is_not_null() for c in weights))
         .then(pl.sum_horizontal(pl.col(c).fill_null(0) * w for c, w in weights.items())).alias("nee"),
-    )
+        pl.any_horizontal(pl.col(c + UNCONVERTED).fill_null(False) for c in weights).alias("nee_unconverted"),
+    ).drop(c + UNCONVERTED for c in weights)

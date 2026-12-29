@@ -48,13 +48,13 @@ def _(P, PHI, pl):
         pl.read_parquet(PHI / "cohort_days.parquet")
         .drop("first_icu_start", "first_icu_end")
         .join(cohort.select("hospitalization_id", "age_at_admission",
-                            pl.coalesce("extubation_time", "trach_transition_time").alias("episode_end")),
+                            pl.col("imv_outcome_time").alias("episode_end")),
               on="hospitalization_id", how="left")
     )
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "device_category", "mode_category", "mode_name",
-                 "pressure_support_set", "peep_set", "fio2_set", "spo2", "nee"] + P("medications.paralytics"))
+                 "pressure_support_set", "peep_set", "fio2_set", "spo2", "nee", "nee_unconverted"] + P("medications.paralytics"))
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])
@@ -100,7 +100,8 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
                f"Conditions between {P('night_window.start_hour'):02d}:00 and {P('night_window.end_hour'):02d}:00: invasive "
                f"ventilation, no paralytic, FiO2 up to {P('sbt.fio2_max')}, PEEP up to {P('sbt.peep_max')}, SpO2 at least "
                f"{P('sbt.spo2_min')}%, NEE up to {P('sbt.nee_max')} mcg/kg/min, and a controlled mode or pressure support "
-               f"above {P('sbt.eligibility_ps_above')}.",
+               f"above {P('sbt.eligibility_ps_above')} "
+               + ("for all of the hours." if P("sbt.mode_whole_time") else "at any time of the night before the hours are reached."),
                f"Low support: pressure support up to {P('sbt.delivery_ps_max')} with PEEP up to {P('sbt.delivery_peep_max')}, "
                f"CPAP up to {P('sbt.delivery_cpap_max')}, or T-piece."],
     )

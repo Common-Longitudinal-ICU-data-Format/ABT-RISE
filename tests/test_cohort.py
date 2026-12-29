@@ -34,11 +34,24 @@ def resp_table(*parts):
     return frame([r for part in parts for r in part], "recorded_dttm").with_columns(pl.col("lpm_set").cast(pl.Float64))
 
 
-def day_table(resp, icu_start, icu_end, p=P):
-    members = frame([{"hospitalization_id": "H1", "patient_id": "P1", "admission_dttm": icu_start,
-                      "first_icu_start": icu_start, "first_icu_end": icu_end}],
-                    "admission_dttm", "first_icu_start", "first_icu_end")
-    index = rules.index_episodes(rules.imv_episodes(resp, p), members, p)
+def follow(resp, stays, p=P, discharge=t(20), died=None, category="Home"):
+    """Cohort rows, CONSORT nodes and index episode for one patient with ICU stays [(in, out)]."""
+    adt = []
+    for start, stop in stays:
+        adt += [{"hospitalization_id": "H1", "location_category": "icu", "in_dttm": start, "out_dttm": stop},
+                {"hospitalization_id": "H1", "location_category": "ward", "in_dttm": stop, "out_dttm": discharge}]
+    adt = frame(adt, "in_dttm", "out_dttm")
+    hosp = frame([{"hospitalization_id": "H1", "patient_id": "P1", "age_at_admission": 60, "admission_dttm": t(1),
+                   "discharge_dttm": discharge, "discharge_category": category, "death_dttm": died}],
+                 "admission_dttm", "discharge_dttm", "death_dttm")
+    candidates, _ = rules.select_cohort(hosp, adt, resp, p, "TEST")
+    index = rules.index_episodes(rules.imv_episodes(resp, p), candidates, p)
+    members, nodes = rules.follow_ventilation(candidates, index, resp, adt, p)
+    return members, nodes, index
+
+
+def day_table(resp, icu_start, icu_end, p=P, **stay):
+    members, _, index = follow(resp, [(icu_start, icu_end)], p, **stay)
     vent = rules.first_episode(index, resp, members, p).drop("admission_dttm", strict=False)
     return vent, rules.icu_days(members.join(vent, on="hospitalization_id"), resp, p)
 
@@ -47,19 +60,32 @@ def status(days):
     return days.sort("icu_day")["day_status"].to_list()
 
 
-def test_midnight_admission_starts_on_day_two():
+def test_midnight_intubation_makes_a_vent_day_with_five_hours():
     resp = resp_table(hourly(t(1, 0), t(4, 12), "imv"), hourly(t(4, 12), t(5, 12), "nasal cannula"))
     _, days = day_table(resp, t(1, 0), t(5, 12))
-    assert status(days) == ["arrived_late", "vent_day", "vent_day", "vent_day", "not_ventilated"]
-    assert days.sort("icu_day")["vent_day"].to_list() == [None, 1, 2, 3, None]
+    assert status(days) == ["vent_day", "vent_day", "vent_day", "vent_day", "not_ventilated"]
 
 
-def test_night_must_be_fully_ventilated():
-    # Intubated 23:00 on day 1, extubated 03:00 on day 4: only day 3 is a whole night.
-    resp = resp_table(hourly(t(1, 8), t(1, 23), "nasal cannula"), hourly(t(1, 23), t(4, 3), "imv"),
-                      hourly(t(4, 3), t(5, 12), "nasal cannula"))
+@pytest.mark.parametrize("start, first", [(t(2, 0), "vent_day"), (t(2, 1), "intubated_in_night")])
+def test_five_ventilated_hours_after_intubation(start, first):
+    resp = resp_table(hourly(t(1, 8), start, "nasal cannula"), hourly(start, t(3, 12), "imv"))
+    _, days = day_table(resp, t(1, 8), t(5, 12), discharge=t(5, 12))
+    assert status(days)[1] == first
+
+
+@pytest.mark.parametrize("stop, last", [(t(4, 3), "vent_day"), (t(4, 2), "extubated_in_night")])
+def test_five_ventilated_hours_before_extubation(stop, last):
+    resp = resp_table(hourly(t(1, 8), stop, "imv"), hourly(stop, t(5, 12), "nasal cannula"))
     _, days = day_table(resp, t(1, 8), t(5, 12))
-    assert status(days) == ["arrived_late", "intubated_in_night", "vent_day", "extubated_in_night", "not_ventilated"]
+    assert status(days) == ["not_ventilated", "vent_day", "vent_day", last, "not_ventilated"]
+
+
+def test_nights_outside_the_icu_count():
+    # Ventilated in the ward from day 1, in the ICU only from day 3 to day 4.
+    resp = resp_table(hourly(t(1, 8), t(6, 12), "imv"), hourly(t(6, 12), t(7), "nasal cannula"))
+    _, days = day_table(resp, t(3, 8), t(4, 12))
+    assert days.sort("icu_day")["icu_day"].to_list() == [-1, 0, 1, 2, 3, 4]
+    assert status(days) == ["not_ventilated"] + ["vent_day"] * 5
 
 
 def test_reintubation_is_not_counted_so_days_have_no_gap():
@@ -67,14 +93,14 @@ def test_reintubation_is_not_counted_so_days_have_no_gap():
                       hourly(t(4, 12), t(6, 12), "imv"))
     vent, days = day_table(resp, t(1, 8), t(6, 12))
     assert vent["index_episode_num"].item() == 1
-    assert status(days) == ["arrived_late", "vent_day", "vent_day", "not_ventilated", "other_episode", "other_episode"]
+    assert status(days) == ["not_ventilated", "vent_day", "vent_day", "not_ventilated", "other_episode", "other_episode"]
 
 
 def test_tracheostomy_ends_the_first_ventilation():
     resp = resp_table(hourly(t(1, 8), t(3, 12), "imv"), hourly(t(3, 12), t(5, 12), "imv", trach=1))
     vent, days = day_table(resp, t(1, 8), t(5, 12))
     assert vent["extubation_flag"].item() == 0 and vent["extubation_target"].item() == "trach collar"
-    assert status(days) == ["arrived_late", "vent_day", "vent_day", "after_trach", "after_trach"]
+    assert status(days) == ["not_ventilated", "vent_day", "vent_day", "after_trach", "after_trach"]
     line = {x["id"]: x["n"] for x in rules.vent_day_nodes(days)[1]["lines"]}
     assert line["after_trach"] == 2
 
@@ -93,34 +119,61 @@ def test_a_gap_in_vent_days_stops_the_run():
         rules.check_consecutive(days)
 
 
-def pick(*stays, imv):
-    """Index ICU stay for stays [(in, out)] and IMV periods [(start, stop)]."""
-    hosp = frame([{"hospitalization_id": "H1", "patient_id": "P1", "age_at_admission": 60,
-                   "admission_dttm": t(1), "discharge_dttm": t(20)}], "admission_dttm", "discharge_dttm")
-    adt = []
-    for start, stop in stays:
-        adt += [{"hospitalization_id": "H1", "location_category": "icu", "in_dttm": start, "out_dttm": stop},
-                {"hospitalization_id": "H1", "location_category": "ward", "in_dttm": stop, "out_dttm": stop}]
-    resp = resp_table(*[hourly(a, b, "imv") for a, b in imv])
-    return rules.select_cohort(hosp, frame(adt, "in_dttm", "out_dttm"), resp, P, "TEST")
+def imv(*periods):
+    """IMV periods [(start, stop)], each followed by one nasal cannula row an hour long."""
+    return resp_table(*[part for a, b in periods for part in (hourly(a, b, "imv"), hourly(b, b.replace(minute=59), "nasal cannula"))])
 
 
-def test_index_icu_can_be_a_later_stay_if_it_holds_the_first_ventilation():
-    members, _ = pick((t(1), t(3)), (t(5), t(9)), imv=[(t(6), t(8))])
-    assert members["icu_rank"].to_list() == [2]
-
-
-def test_first_ventilation_in_an_earlier_short_stay_is_excluded_and_shown():
-    members, nodes = pick((t(1), t(1, 20)), (t(5), t(9)), imv=[(t(1, 2), t(1, 10)), (t(6), t(8))])
-    assert members.height == 0
+@pytest.mark.parametrize("icu_out, kept", [(t(2, 14), 1), (t(2, 13), 0)])
+def test_six_continuous_icu_hours_between_intubation_and_outcome(icu_out, kept):
+    members, nodes, _ = follow(imv((t(2, 2), t(3, 12))), [(t(2, 8), icu_out)])
+    assert members.height == kept
     lines = {x["id"]: x["n"] for n in nodes for x in n["lines"]}
-    assert lines["earlier_imv"] == 1
+    assert lines["short_icu_imv"] == 1 - kept
 
 
-def test_rules_can_be_switched_in_the_yaml():
-    resp = resp_table(hourly(t(1, 8), t(1, 23), "nasal cannula"), hourly(t(1, 23), t(3, 12), "imv"))
-    _, days = day_table(resp, t(1, 8), t(3, 12), P.replace(night_window__require_full_night_imv=False))
-    assert status(days) == ["arrived_late", "vent_day", "vent_day"]
+def test_two_short_icu_stays_do_not_add_up():
+    members, _, _ = follow(imv((t(2, 2), t(3, 12))), [(t(2, 8), t(2, 12)), (t(2, 20), t(3))])
+    assert members.height == 0
+
+
+def test_index_icu_is_the_first_stay_with_six_hours_of_the_ventilation():
+    members, _, _ = follow(imv((t(2, 2), t(4, 12))), [(t(2, 8), t(2, 12)), (t(3), t(5))])
+    assert members["icu_rank"].to_list() == [2]
+    assert members["icu_hours_ventilated"].item() == 36 and members["imv_hours_outside_icu"].item() == 58 - 40
+    assert members["intubation_location"].item() is None and members["imv_outcome_in_icu"].item() == 1
+
+
+def test_a_second_ventilation_does_not_replace_a_short_first_one():
+    members, _, _ = follow(imv((t(1, 2), t(1, 5)), (t(6), t(8))), [(t(1), t(1, 20)), (t(5), t(9))])
+    assert members.height == 0
+
+
+@pytest.mark.parametrize("after, stay, outcome, when", [
+    ("nasal cannula", {}, "extubated", t(3, 12)),
+    ("trach collar", {}, "tracheostomy", t(3, 12)),
+    (None, dict(discharge=t(3, 18), died=t(3, 17), category="Expired"), "died on ventilator", t(3, 17)),
+    (None, dict(discharge=t(3, 18), died=t(3), category="Expired"), "died on ventilator", t(3, 11)),
+    (None, dict(discharge=t(3, 18)), "discharged on ventilator", t(3, 18)),
+    (None, dict(discharge=t(9)), "end not charted", t(3, 11)),
+])
+def test_outcome_of_the_ventilation(after, stay, outcome, when):
+    parts = [hourly(t(2, 2), t(3, 12), "imv")] + ([hourly(t(3, 12), t(3, 15), after)] if after else [])
+    members, _, _ = follow(resp_table(*parts), [(t(2), t(3, 18))], **stay)
+    assert members["imv_outcome"].item() == outcome
+    assert members["imv_outcome_time"].item().replace(tzinfo=None) == when
+
+
+@pytest.mark.parametrize("after, count", [
+    ([], 1),
+    ([hourly(t(5), t(8), "trach collar", trach=1)], 1),                                              # off the ventilator
+    ([hourly(t(5), t(8), "imv", trach=1)], 1),                                                       # same ventilation goes on
+    ([hourly(t(5), t(6), "trach collar", trach=1), hourly(t(6), t(8), "imv", trach=1)], 2),          # back on the ventilator
+    ([hourly(t(5), t(6), "nasal cannula"), hourly(t(6), t(8), "imv")], 2),                           # reintubated
+])
+def test_going_back_on_the_ventilator_counts_also_after_a_tracheostomy(after, count):
+    resp = resp_table(hourly(t(2), t(5), "imv"), *after)
+    assert rules.count_episodes(resp, P, "n")["n"].item() == count
 
 
 def test_medication_units_lists_every_incoming_unit():

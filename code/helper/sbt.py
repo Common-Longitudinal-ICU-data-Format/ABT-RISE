@@ -14,11 +14,11 @@ NOT_ELIGIBLE = {
     "paralytic": "Paralytic during the night",
     "resp_unstable": "FiO2, PEEP and SpO2 not within the limits long enough",
     "hemo_unstable": "Vasopressor dose (NEE) not within the limit long enough",
-    "no_controlled_mode": "Not on a controlled mode or high pressure support long enough",
+    "no_controlled_mode": "No controlled mode or high pressure support when needed",
     "too_short": "Each condition held long enough, but not all at the same time",
 }
 NOT_DELIVERED = {
-    "no_switch": "Never on low support after the patient became eligible",
+    "no_switch": "No switch to low support after the patient became eligible",
     "not_from_high": "Low support, but not right after a controlled mode or high pressure support",
     "not_held": "Switched, but not long enough",
 }
@@ -35,8 +35,8 @@ def respiratory_stable(p: Params) -> pl.Expr:
 
 
 def hemodynamic_stable(p: Params) -> pl.Expr:
-    """P28. No vasopressor charted passes."""
-    return (pl.col("nee") <= p("sbt.nee_max")).fill_null(True)
+    """P28. No vasopressor charted passes. A dose that could not be converted fails (DEV-14)."""
+    return (pl.col("nee") <= p("sbt.nee_max")).fill_null(True) & ~pl.col("nee_unconverted").fill_null(False)
 
 
 def full_support(p: Params) -> pl.Expr:
@@ -60,12 +60,13 @@ def blank_support(p: Params) -> pl.Expr:
 
 
 def conditions(p: Params) -> dict[str, pl.Expr]:
-    """What must hold, by the name of the flag that is set when it does not."""
-    return {"resp_unstable": respiratory_stable(p), "hemo_unstable": hemodynamic_stable(p), "no_controlled_mode": full_support(p)}
+    """What must hold for all of the hours, by the name of the flag that is set when it does not."""
+    held = {"resp_unstable": respiratory_stable(p), "hemo_unstable": hemodynamic_stable(p)}
+    return {**held, "no_controlled_mode": full_support(p)} if p("sbt.mode_whole_time") else held
 
 
 def eligible_state(p: Params) -> pl.Expr:
-    """1.9: every condition at the same time, on IMV and without a paralytic."""
+    """1.9: every condition that must hold for all of the hours, on IMV and without a paralytic."""
     return pl.all_horizontal(on_imv(p), ~paralytic_on(p), *conditions(p).values())
 
 
@@ -73,8 +74,9 @@ def eligible_state(p: Params) -> pl.Expr:
 def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
     """P29, 3.2. Adds eligible_time, is_eligible, the failure flags and the first reason.
 
-    A failure flag means that the condition, even on its own, did not hold for the needed hours
-    in a row. has_paralytics means any paralytic in the night. Null off ventilator days.
+    The controlled mode or high pressure support is needed only at some time of the night before
+    the hours are reached (DEV-13), unless sbt.mode_whole_time is true. A failure flag means that
+    the condition, on its own, was not met. has_paralytics means any paralytic in the night. Null off ventilator days.
     """
     hours = p("sbt.eligibility_hours")
     out = days.join(held_in_night(spells(wide, eligible_state(p)), days, hours), on=DAY, how="left")
@@ -82,10 +84,17 @@ def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFra
     for name, condition in conditions(p).items():
         alone = held_in_night(spells(wide, condition), days, hours)
         out = out.with_columns(pl.when("is_vent_day").then(~pl.col(DAY).is_in(alone[DAY].implode())).alias(name))
+    if not p("sbt.mode_whole_time"):
+        until = pl.coalesce("eligible_time", "night_end")
+        seen = (out.filter("is_vent_day").select(ID, DAY, "night_start", until.alias("_until"))
+                .join(spells(wide, full_support(p)), on=ID)
+                .filter(pl.col("start") < pl.col("_until"), pl.col("end") > pl.col("night_start")))
+        out = out.with_columns(pl.when("is_vent_day").then(~pl.col(DAY).is_in(seen[DAY].implode())).alias("no_controlled_mode"))
+        out = out.with_columns(pl.when(~pl.col("no_controlled_mode")).then("eligible_time").alias("eligible_time"))
     out = out.with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"))
     why = pl.when(~pl.col("is_vent_day")).then(pl.lit("not_vent_day")).when("is_eligible").then(None)
     why = why.when("has_paralytics").then(pl.lit("paralytic"))
-    for name in conditions(p):
+    for name in ("resp_unstable", "hemo_unstable", "no_controlled_mode"):
         why = why.when(name).then(pl.lit(name))
     return out.with_columns(
         (~pl.col("is_eligible")).alias("no_6h_window"),  # the Excel name (3.2); the hours are in the YAML

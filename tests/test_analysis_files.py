@@ -46,14 +46,15 @@ def cohort(*hosps, **extra):
     return frame([{**base, "hospitalization_id": h, **extra.get(h, {})} for h in hosps])
 
 
-def build(sat_rows, sbt_rows, hosps=("H1",), first=None, p=P, **extra):
+def build(sat_rows, sbt_rows, hosps=("H1",), first=None, ventilated=4, p=P, **extra):
     sat, co = frame(sat_rows), cohort(*hosps, **extra)
     sbt = frame(sbt_rows).with_columns(pl.col("eligible_time").cast(pl.Datetime("us")))
     f1 = rules.file1(sat, sbt, co)
     first = first if first is not None else pl.DataFrame(
         {"hospitalization_id": list(hosps), **{c: [None] * len(hosps) for c in
                                                 ("SOFA_24h", "FiO2_24h", "PEEP_24h", "vaso_24h", "sedation_24h")}})
-    return f1, rules.file2(f1, co, sat, sbt, first, p)
+    days = pl.DataFrame({"hospitalization_id": list(hosps), "_ventilated_days": [ventilated] * len(hosps)}, schema_overrides={"_ventilated_days": pl.Int32})
+    return f1, rules.file2(f1, co, sat, sbt, first, days, p)
 
 
 # -- File 1 --------------------------------------------------------------------
@@ -105,21 +106,44 @@ def test_every_hospitalization_and_zero_when_never_eligible():
 
 
 @pytest.mark.parametrize("extra, vfd", [
-    ({}, 25),                                                     # 28 - 3.4 = 24.6
+    ({}, 24),                                                     # 28 - 4 calendar days on the ventilator
     ({"death_flag": 1, "days_to_death": 10.0}, 0),
     ({"extubation_flag": 0, "time_to_extubation": None}, 0),
-    ({"time_to_extubation": 28.0}, 0),
     ({"time_to_extubation": 28.5}, 0),
-    ({"time_to_extubation": 0.2}, 28),
 ])
 def test_ventilator_free_days(extra, vfd):
     _, f2 = build([sat_day()], [sbt_day()], H1=extra)
     assert f2["VFD_28"].item() == vfd
 
 
+D = datetime
+
+
+@pytest.mark.parametrize("episodes, last_imv, discharge, days", [
+    ([(D(2020, 1, 1, 12), D(2020, 1, 4, 9))], D(2020, 1, 4, 8), D(2020, 1, 9), 4),       # 1 to 4 January
+    ([(D(2020, 1, 1, 12), D(2020, 1, 1, 20))], D(2020, 1, 1, 19), D(2020, 1, 9), 1),     # same day
+    ([(D(2020, 1, 1, 12), D(2020, 1, 4, 0, 5))], D(2020, 1, 4), D(2020, 1, 9), 4),       # five minutes after midnight count
+    ([(D(2020, 1, 1, 12), D(2020, 1, 2, 9)), (D(2020, 1, 2, 20), D(2020, 1, 3, 9)),      # reintubated twice; 2 January counts once
+      (D(2020, 1, 10, 9), D(2020, 1, 11, 9))], D(2020, 1, 11, 8), D(2020, 1, 20), 5),
+    ([(D(2020, 1, 1, 12), D(2020, 1, 2, 9)), (D(2020, 1, 27, 9), D(2020, 2, 5))], D(2020, 2, 4), D(2020, 2, 9), 4),  # stops at day 28
+    ([(D(2020, 1, 1, 12), D(2020, 1, 2, 9)), (D(2020, 3, 1), D(2020, 3, 5))], D(2020, 3, 4), D(2020, 3, 9), 2),      # after day 28
+    ([(D(2019, 12, 28), D(2019, 12, 30)), (D(2020, 1, 1, 12), D(2020, 1, 2, 9))], D(2020, 1, 2, 8), D(2020, 1, 9), 2),  # before the followed one
+    ([(D(2020, 1, 1, 12), D(2020, 1, 2, 9)), (D(2020, 1, 5), None)], D(2020, 1, 6, 9), D(2020, 1, 20), 4),          # end not charted
+    ([(D(2020, 1, 1, 12), D(2020, 1, 2, 9)), (D(2020, 1, 5), None)], D(2020, 1, 6, 9), D(2020, 1, 6, 12), 26),      # left on the ventilator
+])
+def test_calendar_days_on_the_ventilator(episodes, last_imv, discharge, days):
+    """DEV-15."""
+    when = pl.Datetime("us")
+    ep = pl.DataFrame([("H1", a, b) for a, b in episodes], orient="row",
+                      schema={"hospitalization_id": pl.Utf8, "episode_start": when, "episode_end": when})
+    last = pl.DataFrame({"hospitalization_id": ["H1"], "_last_imv": [last_imv]})
+    who = pl.DataFrame({"hospitalization_id": ["H1"], "intubation_time": [INTUBATION], "discharge_dttm": [discharge]})
+    assert rules.ventilated_days(ep, last, who, P)["_ventilated_days"].item() == days
+
+
 def test_ventilator_free_days_horizon_from_the_yaml():
     _, f2 = build([sat_day()], [sbt_day()], p=P.replace(analysis_files__vfd_days=60))
-    assert f2["VFD_28"].item() == 57
+    assert f2["VFD_28"].item() == 56
 
 
 def test_hours_to_first_sbt_eligibility():

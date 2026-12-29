@@ -49,7 +49,7 @@ def _(P, PHI, pl):
         pl.read_parquet(PHI / "cohort_days.parquet")
         .drop("first_icu_start", "first_icu_end")
         .join(cohort.select("hospitalization_id", "age_at_admission",
-                            pl.coalesce("extubation_time", "trach_transition_time").alias("episode_end")),
+                            pl.col("imv_outcome_time").alias("episode_end")),
               on="hospitalization_id", how="left")
     )
     wide = pl.read_parquet(

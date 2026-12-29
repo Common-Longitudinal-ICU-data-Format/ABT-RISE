@@ -63,12 +63,12 @@ def validate(p: Params) -> None:
     if not (12 <= start <= 23 and 0 <= end <= 12):
         problems.append("night_window: start_hour must be 12-23 and end_hour 0-12")
     window_hours = 24 - start + end
-    for key in ("sat.eligibility_hours", "sbt.eligibility_hours"):
+    for key in ("sat.eligibility_hours", "sbt.eligibility_hours", "night_window.min_imv_hours"):
         if p(key) > window_hours:
             problems.append(f"{key} is longer than the night window ({window_hours} h)")
     if p("cohort.study_start_year") > p("cohort.study_end_year"):
         problems.append("cohort: study_start_year is after study_end_year")
-    for key in ("cohort.min_icu_stay_hours", "cohort.trach_exclusion_hours",
+    for key in ("cohort.min_icu_stay_hours", "cohort.min_icu_hours_ventilated", "cohort.trach_exclusion_hours",
                 "imv.intubation_stable_min", "imv.extubation_stable_min"):
         if p(key) < 0:
             problems.append(f"{key} must not be negative")

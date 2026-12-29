@@ -94,21 +94,14 @@ def awakening(wide: pl.DataFrame, days: pl.DataFrame, assessments: pl.DataFrame,
               p: Params) -> pl.DataFrame:
     """1.23-1.25, from the first primary interruption of the day (the anchor).
 
-    RASS is taken as charted, never carried forward (C8). Events: 1 = reached, 0 = follow-up
-    ended at extubation, tracheostomy or the last IMV record, 2 = died first. Death counts
-    only in hospital and when the first ventilation has no charted end.
+    RASS is taken as charted, never carried forward (C8). Follow-up ends at the outcome of
+    the first ICU ventilation (step 01). Events: 1 = reached, 2 = died on the ventilator
+    first, 0 = any other outcome first.
     """
-    last_imv = wide.filter(on_imv(p)).group_by(ID).agg(TIME.max().alias("_last_imv"))
-    death = cohort.select(ID, (pl.col("death_in_hosp") == 1).alias("_died"),
-                          pl.coalesce("death_dttm", "discharge_dttm").alias("_death"))
     anchored = (
         days.filter(pl.col("SAT_primary_delivery") == 1)
-        .select(ID, DAY, "episode_end", pl.col("SAT_primary_delivery_time").alias("_anchor"))
-        .join(last_imv, on=ID, how="left").join(death, on=ID, how="left")
-        .with_columns(
-            (pl.col("episode_end").is_null() & pl.col("_died")).alias("_died"),
-            # many sites store death as a date, so it can appear to precede the last record
-            pl.coalesce("episode_end", pl.when("_died").then(pl.max_horizontal("_death", "_last_imv")), "_last_imv").alias("_end"))
+        .select(ID, DAY, pl.col("episode_end").alias("_end"), pl.col("SAT_primary_delivery_time").alias("_anchor"))
+        .join(cohort.select(ID, (pl.col("imv_outcome") == "died on ventilator").alias("_died")), on=ID, how="left")
     )
     awake = assessments.filter((pl.col("assessment_category") == "rass") & (pl.col("numerical_value") >= p("awakening.rass_min")))
     restart = spells(wide, sedation_on(p))

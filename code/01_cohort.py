@@ -62,36 +62,46 @@ def _():
 
 
 @app.cell
-def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, rules, standardize):
+def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, pl, rules, standardize):
     # Who is in the study, and the index ICU stay (P1-P3)
     _hosp = clifpy.Hospitalization.from_file(columns=columns_at_site("hospitalization", cfg, P), **SOURCE)
     _adt = clifpy.Adt.from_file(columns=columns_at_site("adt", cfg, P), **SOURCE)
     _resp = clifpy.RespiratorySupport.from_file(columns=columns_at_site("respiratory_support", cfg, P), **SOURCE)
     adt = standardize(_adt.data, "adt", P, audit)
     resp_all = standardize(_resp.data, "respiratory_support", P, audit)
-    members, consort_nodes = rules.select_cohort(
+    _candidates, _nodes = rules.select_cohort(
         standardize(_hosp.data, "hospitalization", P, audit), adt, resp_all, P, SITE)
-    cohort_ids = members["hospitalization_id"].to_list()
-    print(f"Cohort: {members.height:,} hospitalizations")
-    return adt, cohort_ids, consort_nodes, members, resp_all
+    _patient = clifpy.Patient.from_file(columns=columns_at_site("patient", cfg, P), **SOURCE)
+    _candidates = _candidates.join(
+        rules.local_death_time(standardize(_patient.data, "patient", P, audit), cfg["timezone"]), on="patient_id", how="left")
 
-
-@app.cell
-def _(CLIF_COHORT, P, PHI, SOURCE, cfg, clifpy, cohort_ids, columns_at_site, members, pl, resp_all, rules, site_wall_clock):
-    # Ventilation episodes, intubation and extubation (P5-P8, P30)
+    # The first ICU ventilation, followed from intubation to its outcome (P5-P8, P30)
     _table = clifpy.RespiratorySupport.from_file(
-        columns=columns_at_site("respiratory_support", cfg, P), filters={"hospitalization_id": cohort_ids}, **SOURCE)
-    _table.data.write_parquet(CLIF_COHORT / "clif_respiratory_support.parquet")
-    _table.data = resp_all.filter(pl.col("hospitalization_id").is_in(cohort_ids))
+        columns=columns_at_site("respiratory_support", cfg, P),
+        filters={"hospitalization_id": _candidates["hospitalization_id"].to_list()}, **SOURCE)
+    resp_source = _table.data
+    _table.data = resp_all.filter(pl.col("hospitalization_id").is_in(_candidates["hospitalization_id"].to_list()))
     if P("cleaning.clifpy_outlier_ranges"):
         clifpy.apply_outlier_handling(_table)
     resp = _table.waterfall(bfill=P("imv.waterfall_bfill"), verbose=False).data
-    resp.write_parquet(PHI / "resp_waterfall_cohort.parquet")
-
     episodes = rules.imv_episodes(resp, P)
-    _index = rules.index_episodes(episodes, members, P)
+    index_episode = rules.index_episodes(episodes, _candidates, P)
+    members, _more = rules.follow_ventilation(_candidates, index_episode, resp, adt, P)
+    consort_nodes = _nodes + _more
+    cohort_ids = members["hospitalization_id"].to_list()
+    resp, episodes, index_episode, resp_source = (
+        x.filter(pl.col("hospitalization_id").is_in(cohort_ids)) for x in (resp, episodes, index_episode, resp_source))
+    print(f"Cohort: {members.height:,} hospitalizations")
+    return adt, cohort_ids, consort_nodes, episodes, index_episode, members, resp, resp_all, resp_source
+
+
+@app.cell
+def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_source, rules, site_wall_clock):
+    # Ventilation episodes, intubation and extubation (P5-P8, P30)
+    resp_source.write_parquet(CLIF_COHORT / "clif_respiratory_support.parquet")
+    resp.write_parquet(PHI / "resp_waterfall_cohort.parquet")
     site_wall_clock(
-        episodes.join(_index.select("hospitalization_id", "imv_episode_num", pl.lit(True).alias("is_index_episode")),
+        episodes.join(index_episode.select("hospitalization_id", "imv_episode_num", pl.lit(True).alias("is_index_episode")),
                       on=["hospitalization_id", "imv_episode_num"], how="left")
         .with_columns(pl.col("is_index_episode").fill_null(False))
     ).write_parquet(PHI / "imv_episodes.parquet")
@@ -100,7 +110,7 @@ def _(CLIF_COHORT, P, PHI, SOURCE, cfg, clifpy, cohort_ids, columns_at_site, mem
         .filter(pl.col("recorded_dttm").is_between(pl.col("first_icu_start"), pl.col("first_icu_end")))
     )
     ventilation = (
-        rules.first_episode(_index, resp, members, P)
+        rules.first_episode(index_episode, resp, members, P)
         .join(rules.count_episodes(resp, P, "mv_count_in_whole_hospitalization"), on="hospitalization_id", how="left")
         .join(rules.count_episodes(_in_index_icu, P, "mv_count_in_index_icu_stay"), on="hospitalization_id", how="left")
         .with_columns(pl.col("mv_count_in_whole_hospitalization", "mv_count_in_index_icu_stay").fill_null(1))
@@ -254,24 +264,17 @@ def _(P, SHARE, SITE, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, p
 def _(
     P,
     PHI,
-    SOURCE,
     adt,
-    audit,
     body,
-    cfg,
     charlson,
-    clifpy,
-    columns_at_site,
     members,
     pl,
     resp_all,
     rules,
     site_wall_clock,
-    standardize,
     ventilation,
 ):
     # One row per cohort hospitalization
-    _patient = clifpy.Patient.from_file(columns=columns_at_site("patient", cfg, P), **SOURCE)
     _n_resp = (
         resp_all.join(members.select("hospitalization_id", "first_icu_start", "first_icu_end"), on="hospitalization_id")
         .filter(pl.col("recorded_dttm").is_between(pl.col("first_icu_start"), pl.col("first_icu_end")))
@@ -280,7 +283,6 @@ def _(
     cohort = (
         members
         .join(_n_resp, on="hospitalization_id", how="left")
-        .join(rules.local_death_time(standardize(_patient.data, "patient", P, audit), cfg["timezone"]), on="patient_id", how="left")
         .join(ventilation, on="hospitalization_id", how="left")
         .join(body, on="hospitalization_id", how="left")
         .join(rules.icu_details(adt, members, P), on="hospitalization_id", how="left")

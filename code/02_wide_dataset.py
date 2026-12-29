@@ -7,6 +7,7 @@ app = marimo.App(width="full")
 @app.cell
 def _():
     # Step 02: one table with every data element side by side, one row per charted time.
+    # It covers the index ICU stay and the followed ventilation, also outside the ICU.
     # It only joins and carries values forward. Ventilator days come from step 01;
     # eligibility and delivery are decided in steps 03 and 04.
     # Rules are in helper/wide.py, lists and switches in config/abtrise_params.yaml.
@@ -18,7 +19,9 @@ def _():
 
     P = load_params()
     PHI = ROOT / "output_phi"
-    cohort = pl.read_parquet(PHI / "cohort.parquet", columns=["hospitalization_id", "first_icu_start", "first_icu_end"])
+    cohort = pl.read_parquet(
+        PHI / "cohort.parquet",
+        columns=["hospitalization_id", "first_icu_start", "first_icu_end", "intubation_time", "imv_outcome_time"])
     print(f"Cohort: {cohort.height:,} hospitalizations")
     return P, PHI, cohort, pl, rules, site_wall_clock
 
@@ -28,7 +31,7 @@ def _(P, PHI, cohort, pl, rules, site_wall_clock):
     # Ventilator (P21), already filled by the clifpy waterfall in step 01
     _columns = ["hospitalization_id", "recorded_dttm"] + P("wide.resp_text_columns") + P("wide.resp_numeric_columns")
     _resp = site_wall_clock(pl.read_parquet(PHI / "resp_waterfall_cohort.parquet", columns=_columns))
-    resp = rules.ventilator(rules.in_index_icu(_resp, cohort), P)
+    resp = rules.ventilator(rules.in_followed_time(_resp, cohort), P)
     print(f"Ventilator: {resp.height:,} times")
     return (resp,)
 
@@ -38,13 +41,13 @@ def _(P, PHI, cohort, pl, rules):
     # SpO2 and MAP (P20), SOFA labs
     _vitals = pl.read_parquet(PHI / "vitals_cohort.parquet")
     vitals = rules.measurements(
-        rules.in_index_icu(_vitals.filter(pl.col("vital_category").is_in(P("vitals.wide_categories"))), cohort),
+        rules.in_followed_time(_vitals.filter(pl.col("vital_category").is_in(P("vitals.wide_categories"))), cohort),
         "vital_category", "vital_value", P("vitals.wide_categories"))
     _labs = pl.read_parquet(
         PHI / "labs_cohort.parquet",
         columns=["hospitalization_id", "lab_result_dttm", "lab_category", "lab_value_numeric"])
     labs = rules.measurements(
-        rules.in_index_icu(_labs, cohort, "lab_result_dttm"),
+        rules.in_followed_time(_labs, cohort, "lab_result_dttm"),
         "lab_category", "lab_value_numeric", P("labs.wide_categories"))
     print(f"Vitals: {vitals.height:,} times; labs: {labs.height:,} times")
     return labs, vitals
@@ -55,8 +58,8 @@ def _(P, PHI, cohort, pl, rules):
     # Continuous medications (P13-P15)
     _meds = pl.read_parquet(
         PHI / "meds_cohort.parquet",
-        columns=["hospitalization_id", "admin_dttm", "med_category", "mar_action_category", "med_dose_converted"])
-    meds = rules.doses(rules.in_index_icu(_meds, cohort, "admin_dttm"), P)
+        columns=["hospitalization_id", "admin_dttm", "med_category", "mar_action_category", "med_dose", "med_dose_converted"])
+    meds = rules.doses(rules.in_followed_time(_meds, cohort, "admin_dttm"), P)
     print(f"Medications: {meds.height:,} times")
     return (meds,)
 
@@ -64,7 +67,7 @@ def _(P, PHI, cohort, pl, rules):
 @app.cell
 def _(P, PHI, cohort, pl, rules):
     # RASS and GCS (P23), SAT / SBT flowsheets as 1 / 0 and as charted text (P22)
-    _rows = rules.in_index_icu(
+    _rows = rules.in_followed_time(
         pl.read_parquet(
             PHI / "assessments_cohort.parquet",
             columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"]),
@@ -98,7 +101,7 @@ def _(P, PHI, cohort, flowsheets, labs, meds, pl, resp, rules, scores, vitals):
         .sort(rules.KEY)
     )
     assert not wide.select(rules.KEY).is_duplicated().any(), "one row per hospitalization and time"
-    assert wide["hosp_id_icu_day"].null_count() == 0, "every row must fall on an ICU day of step 01"
+    assert wide["hosp_id_icu_day"].null_count() == 0, "every row must fall on a day of step 01"
     wide.write_parquet(PHI / "wide_dataset.parquet")
 
     print(f"wide_dataset.parquet: {wide.height:,} rows x {wide.width} columns")

@@ -71,7 +71,7 @@ def first_hours(wide: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataF
     """2.19 without SOFA: the first hours after intubation, summarised like the prior-day columns.
 
     FiO2 and PEEP medians, vaso = NEE above 0, sedation = any sedative, opioid or paralytic (as 1.20d).
-    Only rows of the wide table count, so time before the ICU is not seen.
+    Only rows of the wide table count; it starts at the intubation or before.
     """
     hours = p("analysis_files.first_hours")
     drugs = p("medications.sedatives") + p("medications.opioids") + ["max_paralytics"]
@@ -88,8 +88,29 @@ def first_hours(wide: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataF
     )
 
 
+def ventilated_days(episodes: pl.DataFrame, last_imv: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
+    """2.12: calendar days with ventilation among the first vfd_days, day 1 = the day of intubation.
+
+    Counts the followed ventilation and every later one, also after a tracheostomy. A ventilation
+    without a charted end lasts until the last ventilator record, or through the last day when the
+    patient left the hospital on the ventilator (as imv.outcome_max_gap_hours).
+    """
+    first = pl.col("intubation_time").dt.date()
+    last = first + pl.duration(days=p("analysis_files.vfd_days") - 1)
+    left = pl.col("discharge_dttm") - pl.col("_last_imv") <= pl.duration(hours=p("imv.outcome_max_gap_hours"))
+    stop = pl.coalesce(pl.col("episode_end").dt.date(), pl.when(left).then(last), pl.col("_last_imv").dt.date())
+    return (
+        episodes.join(cohort.select(ID, "intubation_time", "discharge_dttm"), on=ID).join(last_imv, on=ID, how="left")
+        .filter(pl.col("episode_end").is_null() | (pl.col("episode_end") > pl.col("intubation_time")))
+        .select(ID, pl.max_horizontal(pl.col("episode_start").dt.date(), first).alias("_a"), pl.min_horizontal(stop, last).alias("_b"))
+        .filter(pl.col("_a") <= pl.col("_b"))
+        .select(ID, pl.date_ranges("_a", "_b").alias("_day")).explode("_day")
+        .group_by(ID).agg(pl.col("_day").n_unique().cast(pl.Int32).alias("_ventilated_days"))
+    )
+
+
 def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.DataFrame,
-          first: pl.DataFrame, p: Params) -> pl.DataFrame:
+          first: pl.DataFrame, ventilated: pl.DataFrame, p: Params) -> pl.DataFrame:
     """2.1-2.22: every hospitalization of the cohort, also those without a ventilator day (R drops them)."""
     vfd = p("analysis_files.vfd_days")
     per_hosp = f1.group_by(ID).agg(
@@ -107,7 +128,7 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
     extubated_by = (pl.col("extubation_flag") == 1) & (pl.col("time_to_extubation") <= vfd)
     hours_since_intubation = (pl.col("_first_sbt") - pl.col("intubation_time")).dt.total_seconds() / 3600
     return (
-        cohort.join(per_hosp, on=ID, how="left").join(first_sbt, on=ID, how="left").join(first, on=ID, how="left")
+        cohort.join(per_hosp, on=ID, how="left").join(first_sbt, on=ID, how="left").join(first, on=ID, how="left").join(ventilated, on=ID, how="left")
         .with_columns(pl.col(*FINAL).fill_null(0.0), pl.col("n_vent_days").fill_null(0).cast(pl.Int64))
         .select(
             ID, *HOSPITAL,
@@ -115,7 +136,7 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
             *FINAL, *MEANS, "n_vent_days", "mv_count_in_whole_hospitalization", "mv_count_in_index_icu_stay",
             (pl.col("first_icu_los_hours") / 24).alias("ICU_LOS"),
             "death_flag", "days_to_death", "extubation_flag", "time_to_extubation",
-            pl.when((pl.col("death_flag") == 0) & extubated_by).then((vfd - pl.col("time_to_extubation")).round(0))
+            pl.when((pl.col("death_flag") == 0) & extubated_by).then(vfd - pl.col("_ventilated_days"))
             .otherwise(0).cast(pl.Int32).alias("VFD_28"),
             *(pl.lit(v).alias(k) for k, v in flowsheet.items()),
             "death_in_hosp", "discharge_category",

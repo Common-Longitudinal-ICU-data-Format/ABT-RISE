@@ -14,12 +14,14 @@ def _():
     from clifpy.utils.sofa_polars import compute_sofa_polars
 
     from helper import analysis_files as rules
+    from helper import cohort as cohort_rules
+    from helper.elements import site_wall_clock
     from helper.params import ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return P, PHI, SHARE, SITE, cfg, compute_sofa_polars, pl, rules
+    return P, PHI, SHARE, SITE, cfg, cohort_rules, compute_sofa_polars, pl, rules, site_wall_clock
 
 
 @app.cell
@@ -57,9 +59,21 @@ def _(P, PHI, cfg, cohort, compute_sofa_polars, pl, rules, wide):
 
 
 @app.cell
-def _(P, PHI, cohort, first, pl, rules, sat_days, sbt_days):
+def _(P, PHI, cohort, cohort_rules, pl, rules, site_wall_clock):
+    # Calendar days on the ventilator for VFD_28 (2.12), over the whole hospital stay
+    _resp = site_wall_clock(pl.read_parquet(
+        PHI / "resp_waterfall_cohort.parquet",
+        columns=["hospitalization_id", "recorded_dttm", "device_category", "tracheostomy"]))
+    _last = (_resp.filter(pl.col("device_category") == P("imv.imv_device"))
+             .group_by("hospitalization_id").agg(pl.col("recorded_dttm").max().alias("_last_imv")))
+    ventilated = rules.ventilated_days(cohort_rules.all_episodes(_resp, P), _last, cohort, P)
+    return (ventilated,)
+
+
+@app.cell
+def _(P, PHI, cohort, first, pl, rules, sat_days, sbt_days, ventilated):
     file1 = rules.file1(sat_days, sbt_days, cohort)
-    file2 = rules.file2(file1, cohort, sat_days, sbt_days, first, P)
+    file2 = rules.file2(file1, cohort, sat_days, sbt_days, first, ventilated, P)
     assert file1.select(pl.struct("hospitalization_id", "vent_day").is_unique().all()).item(), "one row per ventilator day"
     assert file2["hospitalization_id"].is_unique().all() and file2.height == cohort.height, "one row per hospitalization"
     assert file1.height == sat_days["is_vent_day"].sum(), "every ventilator day is in File 1"

@@ -109,6 +109,14 @@ def test_stop_after_the_first_ventilation_ended_does_not_count():
     assert result(*rows, episode_end="2 08:00")["SAT_primary_delivery"] == 0
 
 
+def test_stop_after_the_last_ventilator_record_does_not_count():
+    """Death, discharge or an end that is not charted: the device stays IMV in the wide table."""
+    rows = [*NIGHT, ("2 14:00", "imv", OFF), ("2 16:00", "imv", OFF)]
+    assert result(*rows, episode_end="2 16:00")["SAT_primary_delivery"] == 1
+    assert result(*rows, episode_end="2 14:20")["SAT_primary_delivery"] == 0
+    assert result(*rows, episode_end="2 13:00")["SAT_primary_delivery"] == 0
+
+
 def test_stop_before_midnight_may_finish_after_midnight():
     assert result(*NIGHT, ("2 23:50", "imv", OFF), ("3 00:30", "imv", PROP))["SAT_primary_delivery"] == 1
 
@@ -145,15 +153,14 @@ def test_modified_includes_every_primary_day():
 
 
 # -- awakening -------------------------------------------------------------------
-def wake(rass, *, episode_end=None, died=None, rows=()):
+def wake(rass, *, episode_end="2 20:00", outcome="extubated", rows=()):
     """Sedation stops at 09:00; rass is a list of (time, score)."""
     wide = wide_table(*NIGHT, ("2 09:00", "imv", OFF), *(rows or [("2 20:00", "imv", OFF)]))
     days = day_table(episode_end).with_columns(
         pl.lit(1).alias("SAT_primary_delivery"), pl.lit(t("2 09:00"), WHEN).alias("SAT_primary_delivery_time"))
     scores = pl.DataFrame([("H1", t(a), "rass", float(b)) for a, b in rass], orient="row", schema={
         "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8, "numerical_value": pl.Float64})
-    cohort = pl.DataFrame({"hospitalization_id": ["H1"], "death_in_hosp": [int(died is not None)],
-                           "death_dttm": [t(died) if died else None], "discharge_dttm": [t("9 12:00")]}, schema_overrides={"death_dttm": WHEN})
+    cohort = pl.DataFrame({"hospitalization_id": ["H1"], "imv_outcome": [outcome]})
     return rules.awakening(wide, days, scores, cohort, P).row(0, named=True)
 
 
@@ -172,11 +179,11 @@ def test_follow_up_ends_at_extubation():
     assert (out["RASS0_event"], out["time_to_RASS0_h"]) == (0, 5.0)
 
 
-@pytest.mark.parametrize("died, hours", [("3 09:00", 24.0), ("2 00:00", 11.0)])
-def test_death_is_a_competing_event(died, hours):
-    """A death stored as a date (midnight) is moved to the last ventilator record."""
-    out = wake([], died=died)
-    assert (out["RASS0_event"], out["time_to_RASS0_h"]) == (2, hours)
+@pytest.mark.parametrize("outcome, event", [
+    ("died on ventilator", 2), ("extubated", 0), ("tracheostomy", 0), ("discharged on ventilator", 0), ("end not charted", 0)])
+def test_only_death_on_the_ventilator_is_a_competing_event(outcome, event):
+    out = wake([("3 10:00", 0)], episode_end="3 09:00", outcome=outcome)
+    assert (out["RASS0_event"], out["time_to_RASS0_h"]) == (event, 24.0)
 
 
 def test_time_to_restart():

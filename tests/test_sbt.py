@@ -15,7 +15,7 @@ from helper.params import load_params  # noqa: E402
 P = load_params()
 WHEN = pl.Datetime("us")
 COLUMNS = {"device_category": pl.Utf8, "mode_category": pl.Utf8, "mode_name": pl.Utf8, "pressure_support_set": pl.Float64,
-           "peep_set": pl.Float64, "fio2_set": pl.Float64, "spo2": pl.Float64, "nee": pl.Float64,
+           "peep_set": pl.Float64, "fio2_set": pl.Float64, "spo2": pl.Float64, "nee": pl.Float64, "nee_unconverted": pl.Boolean,
            **{d: pl.Float64 for d in P("medications.paralytics")}}
 
 # What runs at a time. PS = pressure support with PEEP 5; a later key replaces an earlier one.
@@ -69,6 +69,7 @@ def test_every_controlled_mode_is_eligible(mode):
     ({**AC, "peep_set": 8.1}, "resp_unstable"),
     ({**AC, "spo2": 87.0}, "resp_unstable"),
     ({**AC, "nee": 0.21}, "hemo_unstable"),
+    ({**AC, "nee_unconverted": True}, "hemo_unstable"),            # DEV-14
     ({**AC, "fio2_set": None, "peep_set": None, "spo2": None, "nee": None}, None),   # missing passes
     ({**AC, "rocuronium": 5.0}, "paralytic"),
     ({**AC, "rocuronium": 5.0, "peep_set": 12.0}, "paralytic"),    # first reason in the listed order
@@ -80,11 +81,11 @@ def test_limits(state, reason):
 
 @pytest.mark.parametrize("start, eligible", [("2 00:00", True), ("2 00:01", False)])
 def test_exactly_five_hours_is_enough(start, eligible):
-    assert result(("1 21:00", PS5), (start, AC), ("2 08:00", AC))["is_eligible"] is eligible
+    assert result(("1 21:00", {**AC, "peep_set": 12.0}), (start, AC), ("2 08:00", AC))["is_eligible"] is eligible
 
 
 @pytest.mark.parametrize("state, reason", [
-    (PS5, "no_controlled_mode"), ({**AC, "spo2": 80.0}, "resp_unstable"), ({**AC, "nee": 0.5}, "hemo_unstable")])
+    ({**AC, "spo2": 80.0}, "resp_unstable"), ({**AC, "nee": 0.5}, "hemo_unstable")])
 def test_a_break_restarts_the_clock(state, reason):
     out = result(("1 21:00", AC), ("2 01:00", state), ("2 01:10", AC), ("2 05:30", AC))
     assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, reason)
@@ -94,11 +95,32 @@ def test_changing_between_controlled_and_high_pressure_support_is_not_a_break():
     assert result(("1 21:00", AC), ("2 01:00", PS9), ("2 05:30", PS9))["is_eligible"]
 
 
+@pytest.mark.parametrize("rows, eligible", [
+    ([("1 21:00", AC), ("1 22:10", PS5)], True),                   # 10 minutes of the night are enough
+    ([("1 21:00", AC), ("1 22:00", PS5)], False),                  # only before the night
+    ([("1 21:00", PS5), ("2 02:50", AC), ("2 03:00", PS5)], True), # just before the 5-hour mark (03:00)
+    ([("1 21:00", PS5), ("2 03:00", AC)], False),                  # only from the mark on
+    ([("1 21:00", {**AC, "peep_set": 12.0}), ("1 23:00", PS5)], True),  # before the 5 hours started
+])
+def test_the_mode_is_needed_only_some_time_before_the_mark(rows, eligible):
+    """DEV-13."""
+    rows = [*rows, ("2 06:00", rows[-1][1])]
+    out = result(*rows)
+    assert (out["is_eligible"], out["no_controlled_mode"]) == (eligible, not eligible)
+    assert out["eligibility_failure_reason"] == (None if eligible else "no_controlled_mode")
+    assert not result(*rows, p=P.replace(sbt__mode_whole_time=True))["is_eligible"]
+
+
+def test_a_trial_that_starts_before_the_mark_is_not_a_delivery():
+    out = result(("1 21:00", AC), ("2 01:00", PS5), ("2 09:00", PS5))
+    assert out["is_eligible"] and out["SBT_delivery_2min_primary_failure"] == "no_switch"
+
+
 def test_each_condition_long_enough_but_not_together():
-    """PEEP is fine from 23:30, the mode until 04:15: more than 5 h each, but only 4 h 45 min together."""
-    out = result(("1 21:00", {**AC, "peep_set": 10.0}), ("1 23:30", AC), ("2 04:15", PS5), ("2 06:00", PS5))
+    """PEEP is fine from 23:30, NEE until 04:15: more than 5 h each, but only 4 h 45 min together."""
+    out = result(("1 21:00", {**AC, "peep_set": 10.0}), ("1 23:30", AC), ("2 04:15", {**AC, "nee": 0.5}), ("2 06:00", AC))
     assert out["eligibility_failure_reason"] == "too_short"
-    assert not out["resp_unstable"] and not out["no_controlled_mode"] and out["no_6h_window"]
+    assert not out["resp_unstable"] and not out["hemo_unstable"] and out["no_6h_window"]
 
 
 def test_days_that_are_not_ventilator_days():
@@ -185,7 +207,7 @@ def test_t_piece_that_ends_the_episode_still_counts():
 
 # -- switches in the YAML, CONSORT --------------------------------------------------
 def test_hours_come_from_the_yaml():
-    rows = [("1 21:00", AC), ("2 03:30", PS5), ("2 06:00", PS5)]
+    rows = [("1 21:00", AC), ("2 03:30", {**AC, "peep_set": 12.0}), ("2 06:00", PS5)]
     assert result(*rows)["is_eligible"] and not result(*rows, p=P.replace(sbt__eligibility_hours=6))["is_eligible"]
 
 
