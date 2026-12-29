@@ -69,8 +69,8 @@ def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, pl, rules, standardi
     _resp = clifpy.RespiratorySupport.from_file(columns=columns_at_site("respiratory_support", cfg, P), **SOURCE)
     adt = standardize(_adt.data, "adt", P, audit)
     resp_all = standardize(_resp.data, "respiratory_support", P, audit)
-    _candidates, _nodes = rules.select_cohort(
-        standardize(_hosp.data, "hospitalization", P, audit), adt, resp_all, P, SITE)
+    _stays = standardize(_hosp.data, "hospitalization", P, audit)
+    _candidates, _nodes = rules.select_cohort(_stays, adt, resp_all, P, SITE)
     _patient = clifpy.Patient.from_file(columns=columns_at_site("patient", cfg, P), **SOURCE)
     _candidates = _candidates.join(
         rules.local_death_time(standardize(_patient.data, "patient", P, audit), cfg["timezone"]), on="patient_id", how="left")
@@ -91,8 +91,11 @@ def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, pl, rules, standardi
     cohort_ids = members["hospitalization_id"].to_list()
     resp, episodes, index_episode, resp_source = (
         x.filter(pl.col("hospitalization_id").is_in(cohort_ids)) for x in (resp, episodes, index_episode, resp_source))
+    # Every hospitalization of these patients: an earlier one can give the weight for a dose (P9)
+    patient_stays = (_stays.filter(pl.col("patient_id").is_in(members["patient_id"].unique().implode()))
+                     .select("hospitalization_id", "patient_id", "admission_dttm"))
     print(f"Cohort: {members.height:,} hospitalizations")
-    return adt, cohort_ids, consort_nodes, episodes, index_episode, members, resp, resp_all, resp_source
+    return adt, cohort_ids, consort_nodes, episodes, index_episode, members, patient_stays, resp, resp_all, resp_source
 
 
 @app.cell
@@ -172,6 +175,7 @@ def _(
     columns_at_site,
     convert_dose_units_by_med_category,
     names_at_site,
+    patient_stays,
     pl,
     site_wall_clock,
     standardize,
@@ -187,11 +191,23 @@ def _(
     _table.data.write_parquet(CLIF_COHORT / "clif_medication_admin_continuous.parquet")
     if P("cleaning.clifpy_outlier_ranges"):
         clifpy.apply_outlier_handling(_table)
+    # Weights (P9): this hospitalization, and the other hospitalizations of the same patients
+    _weight = P("vitals.weight_category")
+    _other = clifpy.Vitals.from_file(
+        columns=columns_at_site("vitals", cfg, P),
+        filters={"hospitalization_id": sorted(set(patient_stays["hospitalization_id"]) - set(cohort_ids)) or ["none"],
+                 "vital_category": names_at_site("vitals", [_weight], cfg, P)}, **SOURCE)
+    if P("cleaning.clifpy_outlier_ranges"):
+        clifpy.apply_outlier_handling(_other)
+    _weights = pl.concat([vitals, standardize(_other.data, "vitals", P, [])], how="diagonal_relaxed").filter(
+        pl.col("vital_category") == _weight)
     _converted, _ = convert_dose_units_by_med_category(
         med_df=standardize(_table.data, "medication_admin_continuous", P, audit, _wanted),
-        vitals_df=vitals.filter(pl.col("vital_category") == P("vitals.weight_category")),
+        vitals_df=_weights,
         preferred_units=P("medications.preferred_units"),
         weight_fallbacks=tuple(P("medications.weight_fallbacks")),
+        hospitalization_df=patient_stays,
+        weight_max_staleness_days=P("medications.weight_max_age_days"),
         override=True,
     )
     _meds = tables.null_failed_doses(_converted, P)
@@ -199,6 +215,7 @@ def _(
     _counts = tables.conversion_counts(_meds)
     _counts.write_csv(SHARE / f"dose_conversion_counts_{SITE}.csv")
     tables.medication_units(_meds, P).write_csv(SHARE / f"medication_units_{SITE}.csv")
+    print("Weight used for the dose conversion:", dict(_meds["_weight_source"].fill_null("no weight found").value_counts().iter_rows()))
     print(f"Medications: {_meds.height:,} rows; not converted: {_meds.filter(pl.col('_convert_status') != 'success').height:,}")
     return
 

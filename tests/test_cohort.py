@@ -1,6 +1,6 @@
 """Cohort rules on small made-up patients. No site data is read."""
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -174,6 +174,37 @@ def test_outcome_of_the_ventilation(after, stay, outcome, when):
 def test_going_back_on_the_ventilator_counts_also_after_a_tracheostomy(after, count):
     resp = resp_table(hourly(t(2), t(5), "imv"), *after)
     assert rules.count_episodes(resp, P, "n")["n"].item() == count
+
+
+@pytest.mark.parametrize("weights, source, dose", [
+    ({"now": [(-30, 50.0), (-2, 80.0), (3, 90.0)], "before": [(-900, 40.0)]}, "asof", 0.1),           # latest before the dose
+    ({"now": [(3, 100.0), (9, 50.0)], "before": [(-900, 40.0)]}, "same_hosp_earliest", 0.08),         # charted after the dose
+    ({"now": [], "before": [(-2000, 50.0), (-900, 40.0)]}, "prior_hosp_latest", 0.2),                 # earlier stay, latest one
+    ({"now": [], "before": [(-24 * 366, 40.0)]}, None, None),                                         # more than a year old
+    ({"now": [], "before": []}, None, None),
+])
+def test_weight_for_the_dose_conversion(weights, source, dose):
+    """P9: 8 mcg/min of norepinephrine; the settings in the YAML, used by clifpy."""
+    from clifpy.utils.unit_converter import convert_dose_units_by_med_category
+    given = t(20)
+    rows = [{"hospitalization_id": stay, "recorded_dttm": given + timedelta(hours=h), "vital_category": "weight_kg", "vital_value": kg}
+            for stay, charted in weights.items() for h, kg in charted]
+    rows.append({"hospitalization_id": "someone else", "recorded_dttm": given, "vital_category": "weight_kg", "vital_value": 200.0})
+    meds = frame([{"hospitalization_id": "now", "admin_dttm": given, "med_category": "norepinephrine", "med_dose": 8.0,
+                   "med_dose_unit": "mcg/min"}], "admin_dttm")
+    stays = frame([{"hospitalization_id": "now", "patient_id": "P1", "admission_dttm": t(18)},
+                   {"hospitalization_id": "before", "patient_id": "P1", "admission_dttm": t(1) - timedelta(days=400)},
+                   {"hospitalization_id": "someone else", "patient_id": "P2", "admission_dttm": t(1)}], "admission_dttm")
+    out, _ = convert_dose_units_by_med_category(
+        med_df=meds, vitals_df=frame(rows, "recorded_dttm"), preferred_units={"norepinephrine": "mcg/kg/min"},
+        weight_fallbacks=tuple(P("medications.weight_fallbacks")), hospitalization_df=stays,
+        weight_max_staleness_days=P("medications.weight_max_age_days"), override=True)
+    row = out.row(0, named=True)
+    assert row["_weight_source"] == source
+    if source:
+        assert row["_convert_status"] == "success" and row["med_dose_converted"] == pytest.approx(dose)
+    else:
+        assert row["_convert_status"] != "success"
 
 
 def test_medication_units_lists_every_incoming_unit():
