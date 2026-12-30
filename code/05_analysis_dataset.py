@@ -6,7 +6,7 @@ app = marimo.App(width="full")
 
 @app.cell
 def _():
-    # Step 05: the two files the R scripts read, with the columns of both Excel files.
+    # Step 05: two analysis files and local recurrent IMV transition intervals.
     #   File 1 (1.1-1.26): one row per ventilator day, from the step 03 and 04 day files.
     #   File 2 (2.1-2.22): one row per hospitalization of the cohort, from File 1 and the cohort.
     # Rules are in helper/analysis_files.py, numbers in config/abtrise_params.yaml.
@@ -15,13 +15,12 @@ def _():
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
-    from helper.elements import site_wall_clock
     from helper.params import ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return P, PHI, SHARE, SITE, cfg, cohort_rules, compute_sofa_polars, pl, rules, site_wall_clock
+    return P, PHI, SHARE, SITE, cfg, cohort_rules, compute_sofa_polars, pl, rules
 
 
 @app.cell
@@ -59,21 +58,24 @@ def _(P, PHI, cfg, cohort, compute_sofa_polars, pl, rules, wide):
 
 
 @app.cell
-def _(P, PHI, cohort, cohort_rules, pl, rules, site_wall_clock):
-    # Calendar days on the ventilator for VFD_28 (2.12), over the whole hospital stay
-    _resp = site_wall_clock(pl.read_parquet(
+def _(P, PHI, cohort, cohort_rules, pl, rules):
+    # Final liberation and recurrent IMV transitions through day 28 (2.12).
+    if "intubation_time_instant" not in cohort.columns:
+        raise ValueError("Rebuild from step 01 to retain time zones for elapsed VFD-28")
+    _clock = cohort.select("hospitalization_id", "discharge_category",
+                           pl.col("^.*_instant$").name.map(lambda x: x.removesuffix("_instant")))
+    _resp = pl.read_parquet(
         PHI / "resp_waterfall_cohort.parquet",
-        columns=["hospitalization_id", "recorded_dttm", "device_category", "tracheostomy"]))
-    _last = (_resp.filter(pl.col("device_category") == P("imv.imv_device"))
-             .group_by("hospitalization_id").agg(pl.col("recorded_dttm").max().alias("_last_imv")))
-    ventilated = rules.ventilated_days(cohort_rules.all_episodes(_resp, P), _last, cohort, P)
-    return (ventilated,)
+        columns=["hospitalization_id", "recorded_dttm", "device_category", "tracheostomy"])
+    outcome, _states = rules.outcomes(cohort_rules.all_episodes(_resp, P), _clock, P)
+    _states.write_parquet(PHI / "analysis" / "imv_states.parquet")
+    return (outcome,)
 
 
 @app.cell
-def _(P, PHI, cohort, first, pl, rules, sat_days, sbt_days, ventilated):
+def _(P, PHI, cohort, first, outcome, pl, rules, sat_days, sbt_days):
     file1 = rules.file1(sat_days, sbt_days, cohort)
-    file2 = rules.file2(file1, cohort, sat_days, sbt_days, first, ventilated, P)
+    file2 = rules.file2(file1, cohort, sat_days, sbt_days, first, outcome, P)
     assert file1.select(pl.struct("hospitalization_id", "vent_day").is_unique().all()).item(), "one row per ventilator day"
     assert file2["hospitalization_id"].is_unique().all() and file2.height == cohort.height, "one row per hospitalization"
     assert file1.height == sat_days["is_vent_day"].sum(), "every ventilator day is in File 1"

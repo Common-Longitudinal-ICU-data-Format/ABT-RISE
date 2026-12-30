@@ -1152,7 +1152,7 @@ steps_f2 <- list(
       format(f2_post_zv, big.mark = ",")
     ),
     excl_txt  = sprintf(
-      "%s Hospitalizations Excluded\nZero algorithm-captured vent days\n(Fast-extubation survivors;\nmedian VFD = 28)",
+      "%s Hospitalizations Excluded\nZero algorithm-captured vent days",
       format(f2_n_zv_excl, big.mark = ",")
     ),
     split_txts = NULL
@@ -1173,7 +1173,7 @@ steps_f2 <- list(
     excl_txt   = NULL,
     split_txts = c(
       sprintf(
-        "Analysis 4\n(VFD-28 Two-Part Model)\n%s Hospitalizations\n(%s excluded:\nincomplete covariates)",
+        "Analysis 4\n(VFD-28 and Mortality)\n%s Hospitalizations\n(%s excluded:\nincomplete covariates)",
         format(f2_post_a4, big.mark = ","),
         format(f2_n_a4_excl, big.mark = ",")
       ),

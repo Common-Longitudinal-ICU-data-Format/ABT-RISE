@@ -14,9 +14,9 @@
 # =============================================================================
 
 meta:
-  # Stamped on export_metadata.json (3.3). Same version string as the R scripts.
-  # used at: code/01_cohort.py:L332,L338; code/03_sat.py:L146; code/04_sbt_both.py:L98; code/helper/cohort_tables.py:L128
-  definitions_version: "2026-12-08"
+  # Outcome definition version stamped on export_metadata.json (3.3).
+  # used at: code/01_cohort.py:L336,L342; code/03_sat.py:L146; code/04_sbt_both.py:L98; code/helper/cohort_tables.py:L128
+  definitions_version: "2026-12-30"
   # CLIF version the site tables follow; passed to clifpy.
   # used at: code/01_cohort.py:L36; code/helper/cohort_tables.py:L126
   clif_version: "2.1"
@@ -29,12 +29,12 @@ cohort:
   # used at: code/helper/cohort.py:L62
   min_age_years: 18
   # Calendar years: admission year must be in [start, end], discharge year <= end.
-  # used at: code/helper/cohort.py:L63; code/helper/params.py:L69
+  # used at: code/helper/cohort.py:L63; code/helper/params.py:L71
   study_start_year: 2018
-  # used at: code/helper/cohort.py:L63; code/helper/params.py:L69
+  # used at: code/helper/cohort.py:L63; code/helper/params.py:L71
   study_end_year: 2024
   # Sites with shifted dates skip the calendar filter (compared in lower case).
-  # used at: code/01_cohort.py:L327; code/helper/cohort.py:L65
+  # used at: code/01_cohort.py:L331; code/helper/cohort.py:L65
   date_filter_exempt_sites: [mimic]
   # Consecutive ADT rows in these locations are merged into one ICU block.
   # used at: code/helper/cohort.py:L22
@@ -45,10 +45,10 @@ cohort:
   # Continuous hours in one ICU stay between intubation and the outcome of that ventilation
   # (extubation, tracheostomy, death or discharge on the ventilator). Replaces the 24 h ICU
   # stay (study team, 2026-12-29; decision log DEV-11).
-  # used at: code/helper/cohort.py:L228; code/helper/params.py:L71
+  # used at: code/helper/cohort.py:L228; code/helper/params.py:L73
   min_icu_hours_ventilated: 6
   # Minimum length of a qualifying ICU block, hours. 0 = no minimum. The Excel (P1) says 24.
-  # used at: code/helper/cohort.py:L64; code/helper/params.py:L71
+  # used at: code/helper/cohort.py:L64; code/helper/params.py:L73
   min_icu_stay_hours: 0
   # Only matters when min_icu_stay_hours is above 0.
   # The index ICU stay can be any ICU stay of the hospitalization, but it must be the
@@ -58,7 +58,7 @@ cohort:
   # used at: code/helper/cohort.py:L109
   index_icu_has_first_imv: true
   # Exclude tracheostomy or trach collar charted this many hours from admission.
-  # used at: code/helper/cohort.py:L64; code/helper/params.py:L71
+  # used at: code/helper/cohort.py:L64; code/helper/params.py:L73
   trach_exclusion_hours: 24
 
 # -----------------------------------------------------------------------------
@@ -66,16 +66,16 @@ cohort:
 # -----------------------------------------------------------------------------
 imv:
   # device_category value that means invasive mechanical ventilation.
-  # used at: code/05_analysis_dataset.py:L67; code/helper/cohort.py:L100,L138,L139,L229,L288,L369; code/helper/sat.py:L24
+  # used at: code/helper/cohort.py:L100,L138,L139,L229,L288,L369; code/helper/sat.py:L24
   imv_device: imv
   # device_category value that means trach collar.
   # used at: code/helper/cohort.py:L96,L131
   trach_collar_device: trach collar
   # IMV must stay IMV this long to open an episode (intubation), minutes.
-  # used at: code/helper/cohort.py:L128; code/helper/params.py:L72
+  # used at: code/helper/cohort.py:L128; code/helper/params.py:L74
   intubation_stable_min: 15
   # Non-IMV must stay non-IMV this long to close an episode (extubation), minutes.
-  # used at: code/helper/cohort.py:L128; code/helper/params.py:L72
+  # used at: code/helper/cohort.py:L128; code/helper/params.py:L74
   extubation_stable_min: 30
   # true = follow the first episode in progress during the index ICU stay (study team,
   # 2026-12-15). false = first episode of the whole hospitalization.
@@ -87,7 +87,7 @@ imv:
   trach_is_transition: true
   # Died or discharged "on the ventilator" only when the last ventilator record is at most this
   # many hours before; otherwise the outcome is "end not charted" (decision log D-45).
-  # used at: code/helper/analysis_files.py:L100; code/helper/cohort.py:L239
+  # used at: code/helper/cohort.py:L239
   outcome_max_gap_hours: 24
   # Back-fill ventilator settings in the clifpy waterfall (false = forward only).
   # used at: code/01_cohort.py:L86
@@ -116,7 +116,7 @@ extubation_qc:
 # -----------------------------------------------------------------------------
 death:
   # discharge_category value that means died in hospital (lower case).
-  # used at: code/helper/cohort.py:L452,L459; code/helper/trials.py:L103
+  # used at: code/helper/analysis_files.py:L118; code/helper/cohort.py:L452,L459; code/helper/trials.py:L103
   expired_category: expired
   # A death this many hours or less after discharge counts as in-hospital.
   # used at: code/helper/cohort.py:L453
@@ -127,18 +127,18 @@ death:
 # -----------------------------------------------------------------------------
 medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
-  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L37; code/helper/analysis_files.py:L77; code/helper/params.py:L91; code/helper/sat.py:L33,L73; code/helper/trials.py:L85; code/helper/wide.py:L104
+  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L77; code/helper/params.py:L93; code/helper/sat.py:L33,L73; code/helper/trials.py:L85; code/helper/wide.py:L104
   sedatives: [propofol, lorazepam, midazolam]
-  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L37; code/helper/analysis_files.py:L77; code/helper/params.py:L91; code/helper/sat.py:L33,L74; code/helper/trials.py:L85; code/helper/wide.py:L104
+  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L77; code/helper/params.py:L93; code/helper/sat.py:L33,L74; code/helper/trials.py:L85; code/helper/wide.py:L104
   opioids: [fentanyl, morphine, hydromorphone]
-  # used at: code/03_sat.py:L59; code/04_sbt_both.py:L57; code/helper/params.py:L90; code/helper/sat.py:L37; code/helper/wide.py:L110
+  # used at: code/03_sat.py:L59; code/04_sbt_both.py:L57; code/helper/params.py:L92; code/helper/sat.py:L37; code/helper/wide.py:L110
   paralytics: [cisatracurium, vecuronium, rocuronium]
-  # used at: code/helper/params.py:L90
+  # used at: code/helper/params.py:L92
   vasoactives: [norepinephrine, epinephrine, phenylephrine, angiotensin, vasopressin, dopamine, dobutamine, milrinone, isoproterenol]
   # Target units, needed where the dose itself is used (NEE, SOFA). Sedatives, opioids
   # and paralytics are not listed: the plan only asks whether the dose is above 0, so
   # they stay in clifpy base units, which can differ between rows. Do not compare doses.
-  # used at: code/01_cohort.py:L207; code/helper/cohort_tables.py:L48; code/helper/params.py:L78,L82
+  # used at: code/01_cohort.py:L207; code/helper/cohort_tables.py:L48; code/helper/params.py:L80,L84
   preferred_units:
     norepinephrine: mcg/kg/min
     epinephrine: mcg/kg/min
@@ -151,7 +151,7 @@ medications:
     isoproterenol: mcg/kg/min
   # Norepinephrine equivalents, weight per unit above (Goradia 2021).
   # angiotensin 0.01 = 10 per mcg/kg/min, because the dose is in ng/kg/min (C4).
-  # used at: code/helper/cohort_tables.py:L22; code/helper/params.py:L78,L82; code/helper/wide.py:L76,L87,L105
+  # used at: code/helper/cohort_tables.py:L22; code/helper/params.py:L80,L84; code/helper/wide.py:L76,L87,L105
   nee_weights:
     norepinephrine: 1.0
     epinephrine: 1.0
@@ -241,14 +241,14 @@ night_window:
   # Local clock hours. The start is on the previous evening, the end on the day
   # itself: 22 and 5 = 22:00 to 05:00. The v8 plan text says 22:00 to 06:00;
   # changed to 05:00 by the study team on 2026-12-15 (decision log DEV-01).
-  # used at: code/helper/cohort.py:L364; code/helper/params.py:L62
+  # used at: code/helper/cohort.py:L364; code/helper/params.py:L64
   start_hour: 22
-  # used at: code/helper/cohort.py:L365; code/helper/params.py:L62
+  # used at: code/helper/cohort.py:L365; code/helper/params.py:L64
   end_hour: 5
   # A day is a ventilator day when the followed ventilation covers at least this many hours of
   # the window, in the ICU or not (study team, 2026-12-29; decision log DEV-02, DEV-03).
   # 0 = any IMV of that ventilation charted in the window.
-  # used at: code/helper/cohort.py:L376; code/helper/params.py:L66
+  # used at: code/helper/cohort.py:L376; code/helper/params.py:L68
   min_imv_hours: 5
 
 # -----------------------------------------------------------------------------
@@ -281,10 +281,10 @@ wide:
 sat:
   # Continuous eligible time needed inside the night window, hours. Study team,
   # 2026-12-15: 5 h (DEV-09). The v8 Excel says 6 h and will be updated.
-  # used at: code/03_sat.py:L70; code/helper/params.py:L66
+  # used at: code/03_sat.py:L70; code/helper/params.py:L68
   eligibility_hours: 5
   # Sedation must stay off this long on IMV, minutes.
-  # used at: code/helper/sat.py:L61
+  # used at: code/helper/analysis_files.py:L200; code/helper/sat.py:L61
   delivery_off_min: 30
   # true = the drugs must stop at or after the time the eligible hours are reached (C6).
   # false = any stop on the eligible calendar day.
@@ -297,7 +297,7 @@ sat:
 sbt:
   # Continuous eligible time needed inside the night window, hours. Study team,
   # 2026-12-15: 5 h (DEV-09). The v8 Excel says 6 h and will be updated.
-  # used at: code/helper/params.py:L66; code/helper/sbt.py:L81
+  # used at: code/helper/params.py:L68; code/helper/sbt.py:L81
   eligibility_hours: 5
   # Hemodynamic and respiratory stability. A missing value passes.
   # used at: code/helper/sbt.py:L39
@@ -355,12 +355,14 @@ awakening:
 # 13. ANALYSIS FILES for R: File 1 and File 2 (1.1-1.26, 2.1-2.22)
 # -----------------------------------------------------------------------------
 analysis_files:
-  # Ventilator-free days (2.12, VFD_28): calendar days without ventilation among this many
-  # days, day 1 = the day of intubation (DEV-15).
-  # used at: code/helper/analysis_files.py:L99,L115
+  # Final uninterrupted time off IMV by this elapsed day (2.12, DEV-15).
+  # used at: code/helper/analysis_files.py:L119,L192; code/helper/params.py:L62
   vfd_days: 28
+  # Compare exact duration before rounding to hundredths of a day (Compass V10-25).
+  # used at: code/helper/analysis_files.py:L120; code/helper/params.py:L62
+  minimum_free_hours: 48
   # Hours after intubation for SOFA_24h, FiO2_24h, PEEP_24h, vaso_24h and sedation_24h (2.19).
-  # used at: code/05_analysis_dataset.py:L49; code/helper/analysis_files.py:L76
+  # used at: code/05_analysis_dataset.py:L48; code/helper/analysis_files.py:L76
   first_hours: 24
 
 # -----------------------------------------------------------------------------

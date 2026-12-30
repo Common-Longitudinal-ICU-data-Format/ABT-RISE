@@ -6,6 +6,8 @@ Awakening & Breathing Trial Rule-based ICU Signature from EHR.
 
 ABT-RISE validates a rule-based algorithm that identifies Spontaneous Awakening Trials (SAT) and Spontaneous Breathing Trials (SBT) from routine EHR data, against nurse-charted flowsheet documentation. The pipeline derives an invasive-mechanical-ventilation cohort from CLIF-format ICU data, builds an hourly wide dataset, applies the SAT and SBT detection rules, and runs criterion-, construct-, and benchmarking-level analyses (Lin's CCC, discrete-time logistic, Cox, Fine-Gray competing risks, ZTNB LOS, hospital-level forest plots).
 
+For the aligned VFD-28 analysis, rebuild from step 01 and use a fresh results directory. See the [outcome definitions and Compass crosswalk](docs/outcomes.md).
+
 ## Required CLIF tables and fields
 
 Version: CLIF 2.x
@@ -101,7 +103,7 @@ If `Rscript` is missing, the Python steps still run; the wrapper prints these in
 
 That single source() runs all four analysis scripts in order:
 
-- `code/ABTRISE_00_setup_c.R` — auto-sourced by the next three
+- `code/ABTRISE_01_setup_c.R` — auto-sourced by the next three
 - `code/ABTRISE_02_criterion_c.R`
 - `code/ABTRISE_345_outcomes_c.R`
 - `code/ABTRISE_06_benchmarking_c.R`
@@ -114,7 +116,7 @@ That single source() runs all four analysis scripts in order:
 | 2 | `code/02_wide_dataset.py` | Python | Join ventilator, vitals, labs, medications and assessments into one table, one row per charted time. |
 | 3 | `code/03_sat.py` | Python | Apply SAT rule (standard variant), produce day-level SAT table + Table 1. |
 | 4 | `code/04_sbt_both.py` | Python | Apply SBT rule (needs step 3), produce day-level SBT table, CONSORT + Table 1. |
-| 5 | `code/05_analysis_dataset.py` | Python | Build `file1_person_period.parquet` (one row per ventilator day, Excel 1.1-1.26) and `file2_hospitalization_level.parquet` (one row per hospitalization, Excel 2.1-2.22). Needs steps 03 and 04. |
+| 5 | `code/05_analysis_dataset.py` | Python | Build `file1_person_period.parquet` (one row per ventilator day, Excel 1.1-1.26) and `file2_hospitalization_level.parquet` (one row per hospitalization, Excel 2.1-2.22). Also writes local IMV transition intervals. Needs steps 03 and 04. |
 | 6 | `code/ABTRISE_run_all.R` | R | Orchestrator: runs setup, criterion validity (A2), outcomes (A3–A5, SA), and hospital benchmarking (A6). |
 
 ## Project structure
@@ -128,7 +130,7 @@ That single source() runs all four analysis scripts in order:
 │   ├── 04_sbt_both.py                # Step 4: SBT detection
 │   ├── 05_analysis_dataset.py        # Step 5: person-period + hosp-level files
 │   ├── ABTRISE_config.R              # R config loader (reads clif_config.json)
-│   ├── ABTRISE_00_setup_c.R          # R: data load + Table 1 (auto-sourced)
+│   ├── ABTRISE_01_setup_c.R          # R: data load + Table 1 (auto-sourced)
 │   ├── ABTRISE_02_criterion_c.R     # R: criterion validity (A2)
 │   ├── ABTRISE_345_outcomes_c.R     # R: construct validity (A3, A4, A5, SA)
 │   ├── ABTRISE_06_benchmarking_c.R  # R: hospital benchmarking (A6)

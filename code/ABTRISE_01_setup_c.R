@@ -53,7 +53,7 @@ if (!exists("site_id") || !exists("data_dir") || !exists("out_dir")) {
 # `splines` is base R (ships with R) and is intentionally omitted.
 ensure_packages(c(
   "here", "arrow", "dplyr", "tidyr", "stringr", "lme4", "glmmTMB",
-  "survival", "tidycmprsk", "broom.mixed", "broom", "readr", "ggplot2",
+  "survival", "sandwich", "broom.mixed", "broom", "readr", "ggplot2",
   "patchwork", "purrr", "scales", "epiR", "blandr", "forcats", "flextable"
 ))
 
@@ -65,9 +65,9 @@ suppressPackageStartupMessages({
   library(stringr)
   library(splines)      # ns() for vent_day spline in A3
   library(lme4)         # glmer -- A3, A4, A5, A6
-  library(glmmTMB)      # truncated_nbinom2 (A5 LOS), nbinom2 (A4 Part 2)
+  library(glmmTMB)      # truncated_nbinom2 (A5 LOS)
   library(survival)     # coxph counting process (A3)
-  library(tidycmprsk)   # crr -- Fine-Gray (A3)
+  library(sandwich)     # Robust day differences (A4)
   library(broom.mixed)  # tidy model output
   library(broom)        # tidy for coxph, glm
   library(readr)        # write_csv
@@ -200,6 +200,7 @@ cat("-- Section 1: Loading data files\n")
 #PP: one row per patient, per day
 df_pp_raw   <- read_parquet(file.path(data_dir, "file1_person_period.parquet"))
 #hosp: one row per patient (current hospitalization)
+source(here::here("code", "helper", "outcomes.R"))
 df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.parquet"))
 
 cat("File 1 (person-period):   ", nrow(df_pp_raw), "rows,",
@@ -297,7 +298,7 @@ waterfall <- log_step(waterfall, "1_raw_load",
                       "Raw hospitalizations loaded; zero-vent-day patients identified")
 waterfall <- log_step(waterfall, "2_zero_vent_exclusion",
                       "File2", nrow(df_hosp_raw), as.integer(n_hosp_not_pp),
-                      "Excluded hospitalizations with zero algorithm vent days (fast-extubation survivors, median VFD=28)")
+                      "Excluded hospitalizations with zero algorithm vent days")
 
 # --- 2.3 Impossible values check and exclusion --------------------------------
 # Flags and removes rows where key variables contain TRUE data coding errors --
@@ -317,7 +318,7 @@ waterfall <- log_step(waterfall, "2_zero_vent_exclusion",
 #         - ICU_LOS upper cap: no cap applied -- LOS = 400 is a real patient,
 #           just not flagged as an error. Lower bound (>= 1) enforced in
 #           Analysis 5 dataset build as a structural cohort constraint.
-#         - time_to_extubation > 28: capped at 28 in Fine-Gray construction
+#         - time_to_extubation > 28: outside the VFD window
 #           (Section 3.4 of ABTRISE_345_outcomes.R), not a data error
 #         - days_to_death > 28: real patients who die after follow-up window;
 #           handled as censoring in survival models, not dropped here
@@ -419,13 +420,14 @@ df_pp <- df_pp_raw %>%
   filter(vent_day >= 1, vent_day <= 28) %>%
   left_join(
     df_hosp_raw %>%
-      select(hospitalization_id, death_flag, days_to_death, age, sex, CCI),
+      select(hospitalization_id, death_flag, days_to_death, death_28d, discharge_dttm,
+             intubation_dttm, time_to_extubation, age, sex, CCI),
     by = "hospitalization_id"
   ) %>%
   mutate(
-    died_today             = case_when(
-      death_flag == 1 & days_to_death == vent_day ~ 1L, TRUE ~ 0L),
-    extubated              = as.integer(extubated),
+    # File 1 rows are calendar days. An ordinal vent_day need not equal elapsed days.
+    died_today = death_on_day(death_28d, discharge_dttm, icu_day_date),
+    extubated = as.integer(coalesce(extubated == 1 & time_to_extubation <= 28 & died_today == 0, FALSE)),
     SAT_delivered_primary  = as.integer(SAT_delivered_primary),
     SBT_delivered_2min     = as.integer(SBT_delivered_2min),
     SAT_delivered_modified = as.integer(SAT_delivered_modified),
@@ -462,8 +464,8 @@ cat("Median vent_day:  ", median(df_pp$vent_day,          na.rm = TRUE),
 cat("-- 2.5 Hospitalization-level file preparation\n")
 df_hosp <- df_hosp_raw %>%
   mutate(
-    survivor_28d    = as.integer(death_flag == 0),
-    alive_28d       = as.integer(death_flag == 0),
+    survivor_28d    = as.integer(death_28d == 0),
+    alive_28d       = as.integer(death_28d == 0),
     extubation_flag = as.integer(extubation_flag),
     death_flag      = as.integer(death_flag),
     hospital_type   = as.factor(hospital_type),
@@ -471,14 +473,7 @@ df_hosp <- df_hosp_raw %>%
     NEE_mean        = if_else(is.na(NEE_mean) | NEE_mean == 0, 0L, 1L),
     # Derived flag: age < 65 (used in SA sensitivity analysis and Table 1)
     age_u65         = as.integer(age < 65),
-    event_fg        = factor(
-      case_when(
-        extubation_flag == 1 ~ "extubated",
-        death_flag == 1      ~ "died",
-        TRUE                 ~ "censored"
-      ),
-      levels = c("censored", "extubated", "died")
-    )
+    event_fg = factor(event_fg, levels = c("censored", "extubated", "died"))
   )
 
 # mv_count range check -- flag implausible values (count must be >= 1 by
@@ -851,13 +846,11 @@ cc_a3 <- cc_preview(
     "age", "sex", "CCI")
 )
 
-# A4 (File 2 -- hospitalization-level two-part model):
+# A4 (File 2, complete baseline and endpoint)
 cc_a4 <- cc_preview(
-  df_hosp, "File2", "A4_VFD28_twopart",
-  c("SAT_prop_final_primary", "SBT_prop_final_2min",
-    "age", "sex", "CCI",
-    "SOFA_mean", "FiO2_mean", "PEEP_mean", "sedation_mean",
-    "alive_28d", "VFD_28")
+  df_hosp, "File2", "A4_VFD28_overall",
+  c("SAT_prop_final_primary_28d", "SBT_prop_final_2min_28d", "SAT_eligible_28d", "SBT_eligible_28d",
+    "age", "sex", "CCI", "hospital_id", "death_28d", "VFD_28")
 )
 
 # A5 (File 2 -- ICU LOS + mortality):
@@ -956,20 +949,7 @@ cat("Delivery rates by hospital:\n")
 print(as.data.frame(delivery_rates))
 cat("\n")
 
-delivery_by_day <- df_pp %>%
-  group_by(vent_day) %>%
-  summarise(
-    n_days            = n(),
-    rate_SAT_primary  = round(mean(SAT_delivered_primary  == 1 &
-                                     SAT_eligible == 1, na.rm = TRUE) * 100, 1),
-    rate_SAT_modified = round(mean(SAT_delivered_modified == 1 &
-                                     SAT_eligible == 1, na.rm = TRUE) * 100, 1),
-    rate_SBT_2min     = round(mean(SBT_delivered_2min == 1 &
-                                     SBT_eligible == 1, na.rm = TRUE) * 100, 1),
-    rate_SBT_5min     = round(mean(SBT_delivered_5min == 1 &
-                                     SBT_eligible == 1, na.rm = TRUE) * 100, 1),
-    .groups = "drop"
-  )
+delivery_by_day <- summarise_delivery_by_day(df_pp)
 
 # --- 2.9 Shared covariate lists ----------------------------------------------
 # Used by all analysis scripts via source()
@@ -1681,23 +1661,6 @@ export_csv(delivery_rates, "diagnostics", "delivery_rates_by_hospital.csv")
 export_csv(delivery_by_day,"diagnostics", "delivery_rates_fig.csv")
 
 # SA: Delivery rates by vent day split by age group (<65 vs >=65)
-summarise_delivery_by_day <- function(df) {
-  df %>%
-    group_by(vent_day) %>%
-    summarise(
-      n_days            = n(),
-      rate_SAT_primary  = round(mean(SAT_delivered_primary  == 1 &
-                                       SAT_eligible == 1, na.rm = TRUE) * 100, 1),
-      rate_SAT_modified = round(mean(SAT_delivered_modified == 1 &
-                                       SAT_eligible == 1, na.rm = TRUE) * 100, 1),
-      rate_SBT_2min     = round(mean(SBT_delivered_2min == 1 &
-                                       SBT_eligible == 1, na.rm = TRUE) * 100, 1),
-      rate_SBT_5min     = round(mean(SBT_delivered_5min == 1 &
-                                       SBT_eligible == 1, na.rm = TRUE) * 100, 1),
-      .groups = "drop"
-    )
-}
-
 delivery_by_day_age_split <- bind_rows(
   df_pp %>% filter(age <  65) %>% summarise_delivery_by_day() %>% mutate(age_group = "age_u65"),
   df_pp %>% filter(age >= 65) %>% summarise_delivery_by_day() %>% mutate(age_group = "age_ge65")
@@ -1744,7 +1707,7 @@ fig_delivery <- delivery_by_day %>%
       definition == "rate_SBT_2min"     ~ "SBT 2min (primary)",
       definition == "rate_SBT_5min"     ~ "SBT 5min (sensitivity)"
     ),
-    linetype  = if_else(str_detect(definition, "modified|2min"), "dashed", "solid")
+    linetype  = if_else(str_detect(definition, "modified|5min"), "dashed", "solid")
   ) %>%
   ggplot(aes(x = vent_day, y = rate, color = trial, linetype = linetype)) +
   geom_line(linewidth = 0.9) +

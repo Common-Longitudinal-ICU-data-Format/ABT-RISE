@@ -314,7 +314,11 @@ def _(
         .sort("hospitalization_id")
     )
     assert cohort["hospitalization_id"].is_unique().all(), "cohort must have one row per hospitalization"
-    site_wall_clock(cohort).write_parquet(PHI / "cohort.parquet")
+    # Keep absolute instants for elapsed endpoints across daylight-saving changes.
+    # The study day and medication files still use the local wall clock.
+    _times = ["admission_dttm", "intubation_time", "imv_outcome_time", "discharge_dttm", "death_dttm"]
+    site_wall_clock(cohort).hstack(cohort.select(pl.col(_times).name.suffix("_instant"))).write_parquet(
+        PHI / "cohort.parquet")
     print(f"cohort.parquet: {cohort.height:,} rows x {cohort.width} columns")
     print(f"No {P('comorbidity.cci_code_format')} rows, so no Charlson score: {cohort['cci_score'].null_count():,}")
     return (cohort,)
