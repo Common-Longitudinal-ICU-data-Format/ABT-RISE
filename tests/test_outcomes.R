@@ -1,11 +1,13 @@
 # Rscript tests/test_outcomes.R from the study root. Synthetic patients only.
 # Checks the sensitivity analyses of code/helper/outcomes.R, and that the analysis
 # scripts still parse and still fit the analysis plan's two-part model for A4.
-library(dplyr)
-library(survival)
-source("code/helper/outcomes.R")
+suppressPackageStartupMessages({
+  library(dplyr); library(tidyr); library(stringr); library(survival); library(lme4); library(glmmTMB); library(splines)
+})
 source("code/helper/plan.R")
-library(stringr)
+source("code/helper/models.R")
+source("code/helper/outcomes.R")
+SPEC_VERSION <- "test"
 source("code/helper/flowsheet.R")
 set.seed(20261230)
 
@@ -41,7 +43,7 @@ SAT <- "SAT_prop_final_primary"
 SBT <- "SBT_prop_final_2min"
 
 d <- exposure_data(x)
-r <- analyse_vfd(d)
+r <- analyse_vfd(d, "test")
 for (fit in r) for (term in c(SAT, SBT)) term_row(fit, term)
 stopifnot(nrow(d) == n, sum(d$no_sat) == 10, all(r$overall$n == n),
           all(r$survivors$n == sum(died == 0)),
@@ -49,13 +51,17 @@ stopifnot(nrow(d) == n, sum(d$no_sat) == 10, all(r$overall$n == n),
           abs(term_row(r$survivors, SAT)$estimate - 8) < 1)
 
 stopifnot(term_row(r$overall, SAT)$variance == "hospital HC1")
-one_hospital <- analyse_vfd(transform(d, hospital_id = 1))
+one_hospital <- analyse_vfd(transform(d, hospital_id = 1), "one_hospital")
 stopifnot(term_row(one_hospital$overall, SAT)$n_hospitals == 1, term_row(one_hospital$overall, SAT)$variance == "HC3",
           all(is.finite(one_hospital$overall$std.error)))
 
-nobody_died <- analyse_vfd(transform(d, death_28d = 0))
-stopifnot(nrow(nobody_died$mortality) == 1, is.na(nobody_died$mortality$estimate),
+nobody_died <- analyse_vfd(transform(d, death_28d = 0), "nobody_died")
+stopifnot(all(is.na(nobody_died$mortality$estimate)),
           is.finite(term_row(nobody_died$overall, SAT)$estimate))
+
+# Everybody with an SAT share above one half died: the odds ratio of the SAT is infinite, and is not reported as a number.
+separated <- analyse_vfd(transform(d, death_28d = as.numeric(SAT_prop_final_primary > .5)), "separated", clustered = FALSE)$mortality
+stopifnot(sum(separated$term == SAT) == 1, is.na(separated$estimate[separated$term == SAT]))
 
 # The two endpoints are read from their own columns.
 later_death <- transform(x, death_28d_disposition = 0, VFD_28_disposition = VFD_28_linked + 1)
@@ -75,6 +81,9 @@ for (term in c(SAT, SBT)) term_row(fg$tidy, term)
 stopifnot(fg$n == n - 1, min(fg$curve$day) == 2, max(fg$curve$day) <= 28,   # days from intubation
           all(diff(fg$curve$extubated) >= -1e-9))
 stopifnot(liberation_model(transform(x, index_imv_hours = landmark))$n == 0)
+# No woman was extubated: her hazard ratio is zero, and the model has no estimate to report.
+no_woman <- transform(x, liberation_event = ifelse(sex == "Female" & liberation_event == "extubated", "censored", liberation_event))
+stopifnot(all(is.na(liberation_model(no_woman)$tidy$estimate)), nrow(liberation_model(no_woman)$curve) > 0)
 
 # ---- recurrent ventilation --------------------------------------------------------
 states <- data.frame(hospitalization_id = c(1, 1, 1, 2, 2, 3), start = c(0, 2, 4, 0, 1, 0),
@@ -115,8 +124,9 @@ patients <- tibble::tribble(
 patients$hospitalization_id <- seq_len(nrow(patients))
 patients$extubation_flag <- as.integer(!is.na(patients$time_to_extubation))
 patients$n_vent_days <- 7
-patients$death_28d <- as.integer(coalesce(patients$days_to_death_linked <= 28, FALSE))
-patients$death_28d[patients$who == "outcome not known"] <- NA
+patients$death_28d_linked_deaths_only <- as.integer(coalesce(patients$days_to_death_linked <= 28, FALSE))
+patients$death_28d_linked_deaths_only[patients$who == "outcome not known"] <- NA
+patients$death_28d <- 1                                                   # not read: it also counts a discharge to hospice
 coded <- episode_events(patients)
 stopifnot(identical(as.character(coded$event_fg), patients$event), isTRUE(all.equal(coded$time_fg, patients$time)))
 
@@ -128,7 +138,7 @@ stopifnot(nrow(nobody_died) == 58, all(nobody_died$estimate[nobody_died$outcome 
 
 # ---- awakening after an SAT ----------------------------------------------------------
 # Four interruptions: awake after 2 h and 6 h, died after 3 h, follow-up ended after 5 h.
-sat_days <- data.frame(hospital_id = c("A", "A", "B", "B", "B"), awakening_4h = c(1, 0, 0, 0, NA),
+sat_days <- data.frame(hospital_id = c("A", "A", "B", "B", "B"), RASS_charted = 1, awakening_4h = c(1, 0, 0, 0, NA),
                        time_to_RASS0_h = c(2, 6, 3, 5, NA), RASS0_event = c(1, 1, 2, 0, NA),
                        time_to_reinit_h = c(1, 1, 3, 5, NA), reinit_event = c(1, 1, 2, 0, NA))
 awake <- awakening_summary(sat_days)
@@ -139,19 +149,34 @@ stopifnot(rass$n_interruptions[1] == 4, rass$n_reached[1] == 2, rass$median_hour
           abs(rass$cumulative_incidence[rass$hours == 4] - .25) < 1e-3,
           abs(rass$cumulative_incidence[rass$hours == 24] - .75) < 1e-3)     # the one censored at 5 h may still wake up
 
-days <- data.frame(hospitalization_id = c(1, 1, 3, 3, 5, 5), vent_day = c(4, 5, 5, 6, 9, 10), extubation_day = c(0, 1, 1, 0, 0, 0))
+# Without a charted RASS the patient cannot be seen to wake up. A restart of the drug is still seen.
+no_rass <- mutate(sat_days, RASS_charted = c(1, 0, 1, 1, 1))
+stopifnot(awakening_summary(no_rass)$n_interruptions == c(3, 1, 2),
+          tapply(interruption_times(no_rass)$n_interruptions, interruption_times(no_rass)$measure, max)[c("RASS >= 0", "sedative or opioid restarted")] == c(3, 4))
+
+# The third patient died 12 h after the extubation: a death on the day of the extubation. The fifth died on the ventilator.
+days <- data.frame(hospitalization_id = c(1, 1, 3, 3, 5, 5), vent_day = c(4, 5, 5, 6, 9, 10), extubation_day = c(0, 1, 1, 0, 0, 0),
+                   died_today = c(0, 0, 0, 0, 0, 1), SBT_elig_unknown = c(0, 0, 1, 0, 0, 0))
 days <- day_events(days, coded)
-stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L)),            # the third patient died 12 h after it
-          identical(days$died_today, c(0L, 0L, 0L, 1L, 0L, 1L)))            # days 5.5 and 9.2 are in the 6th and 10th day
+stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L)), identical(days$died_today, c(0L, 0L, 1L, 0L, 0L, 1L)),
+          nrow(known_days(days)) == 5)
+
+# S5 and S7 leave out their own unknown days, and the rest leave out those of the primary definition.
+marks <- data.frame(day = 1:3, SBT_elig_unknown = c(1, 0, 0), SBT_elig_unknown_5h = c(0, 1, 0), SBT_elig_unknown_missing_ok = c(0, 0, 1))
+left_out <- sapply(names(DAY_ALTERNATIVES), function(label) setdiff(1:3, known_days(marks, unknown_mark(label))$day))
+stopifnot(left_out[["S5_5h_eligible"]] == 2, left_out[["S7_missing_ok_SBT"]] == 3, left_out[!names(left_out) %in% names(UNKNOWN_DAYS)] == 1)
+# Section 4.7 takes only the definitions that are counted over 28 days.
+with_28d <- c("SAT_prop_final_primary_28d", "SAT_prop_final_modified_28d", "SBT_prop_final_2min_28d", "SBT_prop_final_5min_28d", "SBT_prop_final_30min")
+stopifnot(identical(names(counted_over_28d(EPISODE_ALTERNATIVES, as.data.frame(as.list(setNames(1:5, with_28d))))), c("S1_modified_SAT", "S2_5min_SBT")))
 
 # Extubated at 06:00 and dead at 21:00 of the same date: more than 12 hours, so a live extubation in both models.
 same_date <- episode_events(data.frame(hospitalization_id = 1, extubation_flag = 1, time_to_extubation = 2.75, days_to_death_linked = 3.375,
-                                       death_28d = 1, n_vent_days = 3))
+                                       death_28d_linked_deaths_only = 1, n_vent_days = 3))
 stopifnot(same_date$event_fg == "extubated",
-          day_events(data.frame(hospitalization_id = 1, vent_day = 4, extubation_day = 1), same_date)$extub_live == 1)
+          day_events(data.frame(hospitalization_id = 1, vent_day = 4, extubation_day = 1, died_today = 1), same_date)$extub_live == 1)
 
 # Nobody has an event: the incidence is 0. Nobody at all: it is not known.
-no_event <- interruption_times(data.frame(time_to_RASS0_h = c(3, 9), RASS0_event = 0, time_to_reinit_h = NA_real_, reinit_event = NA))
+no_event <- interruption_times(data.frame(RASS_charted = 1, time_to_RASS0_h = c(3, 9), RASS0_event = 0, time_to_reinit_h = NA_real_, reinit_event = NA))
 stopifnot(nrow(no_event) == 2 * length(HOURS_AFTER_SAT), no_event$n_interruptions == rep(c(2, 0), each = length(HOURS_AFTER_SAT)), all(no_event$cumulative_incidence[no_event$measure == "RASS >= 0"] == 0),
           all(is.na(no_event$cumulative_incidence[no_event$measure != "RASS >= 0"])))
 empty <- daily_incidence(data.frame(time_fg = numeric(0), event_fg = factor(character(0), c("censored", "extubated", "died"))))
@@ -164,7 +189,7 @@ for (script in scripts) invisible(parse(script))
 stopifnot(!any(grepl('"cluster(hospital_id)"', readLines(scripts[3], warn = FALSE), fixed = TRUE)))  # crr() reads it as a covariate
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
-          grepl('"logistic", "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE))
+          grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE))
 
 # ---- flowsheets of Analysis 2 ------------------------------------------------------------
 # Five eligible days: delivered twice; delivery refused; only a failed screen; only "screen not performed"; empty.
@@ -183,5 +208,26 @@ stopifnot(several$n_days_several_deliveries == 1, several$day_level_recall == 1,
 # A site whose File 1 has no raw fields charts nothing, and the reference is the flowsheet label.
 bare <- add_flowsheet_columns(charted[c("hospital_id", "SAT_eligible", "flowsheet_SAT")], "SAT")
 stopifnot(!bare$SAT_any_charted, bare$SAT_screen_union == bare$flowsheet_SAT)
+
+# Hospital A charts 1 of 10 patients in 2023 (10%: used) and 1 of 11 in 2024 (not used). Hospital B charts nobody.
+years <- data.frame(hospital_id = rep(c("A", "A", "B"), c(10, 11, 5)), hospitalization_id = 1:26,
+                    vent_start_date = as.Date(rep(c("2023-12-31", "2024-01-01", "2023-05-05"), c(10, 11, 5))),
+                    flowsheet_SAT_documented = "missing")
+years$flowsheet_SAT_documented[c(1, 11)] <- "yes"
+stopifnot(in_documented_years(years, "SAT")$hospitalization_id == 1:10, hospital_years(years, "SAT")$used == c(TRUE, FALSE, FALSE))
+kept <- documented_years_summary(years, "SAT")
+stopifnot(kept$n_years == c(2, 1), kept$n_years_used == c(1, 0), kept$n_hospitalizations_used == c(10, 0), kept$n_hospitalizations == c(21, 5))
+# Patients without a hospital are not a hospital of their own, unless the site names no hospital at all.
+unnamed <- mutate(years, hospital_id = na_if(hospital_id, "B"), flowsheet_SAT_documented = "yes")
+stopifnot(in_documented_years(unnamed, "SAT")$hospitalization_id == 1:21, documented_years_summary(unnamed, "SAT")$n_hospitalizations_no_hospital == 5,
+          nrow(in_documented_years(mutate(unnamed, hospital_id = NA_character_), "SAT")) == 26)
+
+# Four eligible days: delivered, charted as not delivered, and two without any entry, whose label is 0. The fifth is not eligible.
+five_days <- data.frame(hospitalization_id = 1:5, hospital_id = c("A", "A", "B", "B", "B"), SBT_eligible = c(1, 1, 1, 1, 0),
+                        flowsheet_SBT = c(1, 0, 0, 0, 1), flowsheet_SBT_documented = c("yes", "yes", "missing", "missing", "yes"))
+completion <- flowsheet_completion(five_days, "SBT")
+stopifnot(completion$n_eligible_days == 4, completion$pct_completed == 50, completion$n_flowsheet_missing == 2,
+          completion$n_flowsheet_neg == 1, completion$pct_pos_among_entered == 50,
+          flowsheet_completion(five_days, "SBT", "hospital_id")$pct_completed == c(100, 0))
 
 cat("Synthetic outcome models passed\n")

@@ -216,10 +216,10 @@ moved <- mutate(some_die, vaso_bl = replace(vaso_bl, 101:105, 1))
 baseline <- quiet(fit_model("baseline", "logistic", "death_in_hosp", exposures, "vaso_bl", list(some_die, moved)))
 stopifnot(baseline$status == "fitted", identical(baseline$tidy$term[is.finite(baseline$tidy$estimate)], exposures))
 
-# A script can ask what is certain for a patient of its own: here one without a vasopressor, and one with.
+# A script can ask what is certain for a patient of its own: here one without a vasopressor, one with, and one not known.
 asked <- quiet(fit_model("asked", "logistic", "death_in_hosp", exposures, "vaso_bl", confounded,
-                         per_fit = function(fit, data, certain_effect) certain_effect(data.frame(vaso_bl = c(0, 1, NA)))))
-stopifnot(identical(asked$per_fit[[1]] < 0, c(TRUE, FALSE, FALSE)))
+                         per_fit = function(fit, data, certain_effect) certain_effect(data.frame(SAT = 0, SBT = 0, vaso_bl = c(0, 1, NA)))))
+stopifnot(identical(asked$per_fit[[1]] < 0, c(TRUE, FALSE, NA)))
 
 # An exposure without the event in one group has no estimate. The other exposure has.
 yes_no <- mutate(x, SBT = rbinom(n, 1, .5), extub_live = if_else(SBT == 1, 0, extub_live))
@@ -239,6 +239,106 @@ near_twins <- expand.grid(SAT = c(0, 1/28, 27/28, 1), other = 0:1, i = 1:10)
 near_twins <- mutate(near_twins, hospitalization_id = row_number(), hospital_id = "H1", death_in_hosp = as.integer(i <= 5),
                      SBT = SAT + other * if_else(SAT < .5, 1/28, -1/28))
 stopifnot(quiet(fit_model("near twins", "logistic", "death_in_hosp", exposures, character(0), near_twins))$status == "fitted")
+
+# ---- finite or infinite ------------------------------------------------------------------------
+# A large coefficient can be finite: here 2 deaths among 28 patients with SAT on 1 day of 7, none among 12 with daily SAT.
+tail_of <- function(model, term) unlist(model$tidy[model$tidy$term == term, c("log_estimate", "std.error")])
+large <- data.frame(hospitalization_id = 1:600, hospital_id = "H1", SAT = rep(c(0, 1/7, 1), c(560, 28, 12)), SBT = rep(0:1, 300),
+                    death_in_hosp = rep(c(1, 0, 1, 0), c(140, 420, 2, 38)))
+sparse <- quiet(fit_model("sparse", "logistic", "death_in_hosp", exposures, character(0), large))
+stopifnot(sparse$status == "fitted", near(tail_of(sparse, "SAT"), c(-10.268, 5.173), 1e-3), abs(tail_of(sparse, "SBT")[1]) < 1e-6)
+# Without the two deaths it is infinite, although glm() stops at a number. In many rows it stops early, at a small one.
+none <- mutate(large, death_in_hosp = if_else(SAT > 0, 0, death_in_hosp))
+many <- none[rep(1:600, 100), ]
+for (d in list(none, many)) {
+  model <- quiet(fit_model("infinite", "logistic", "death_in_hosp", exposures, character(0), d))
+  stopifnot(is.na(tail_of(model, "SAT")), tail(records$specs$not_estimable, 1) == "SAT")
+}
+# The same data as a count, with a hospital term, and as a hazard: all patients without an event leave on day 28.
+large <- mutate(large, hospital_id = rep(1:6, 100), VFD_28 = death_in_hosp * (1 + seq_len(600) %% 5), ICU_LOS = 1 + VFD_28, extub_live = death_in_hosp,
+                time = if_else(death_in_hosp == 1, 1 + seq_len(600) %% 25, 28),
+                event_fg = factor(if_else(death_in_hosp == 1, "extubated", "censored"), levels(x$event_fg)))
+none <- mutate(large, across(c(death_in_hosp, VFD_28, extub_live), \(v) if_else(SAT > 0, 0, v)), ICU_LOS = 1 + VFD_28,
+               time = if_else(SAT > 0, 28, time), event_fg = replace(event_fg, SAT > 0, "censored"))
+kinds <- list(list("logistic", "death_in_hosp", "death_in_hosp"), list("nb", "VFD_28", "VFD_28"), list("ztnb", "ICU_LOS", "ICU_LOS"),
+              list("nb_glm", "VFD_28", "VFD_28"), list("cox", "extub_live", "Surv(time, extub_live)"), list("finegray", "event_fg", "Surv(time, event_fg)"))
+for (k in kinds) {
+  fit_to <- function(d) quiet(fit_model(paste("large", k[[1]]), k[[1]], k[[2]], exposures, character(0), d, response = k[[3]], hospital = k[[1]] != "nb_glm"))
+  finite <- fit_to(large)
+  stopifnot(finite$status == "fitted", tail_of(finite, "SAT")[1] < -8, is.na(tail_of(fit_to(none), "SAT")))
+}
+# The rule itself. A hazard compares each event with the patients still at risk, and with those who died in Fine-Gray.
+finite_of <- function(kind, event, z, until = NA, from = -Inf) finite_columns(pulls(kind, event, cbind(one = 1, z), data.frame(from, until)))
+stopifnot(finite_of("logistic", c(FALSE, TRUE, FALSE, TRUE), 1:4) == c("one", "z"), !length(finite_of("logistic", c(FALSE, FALSE, TRUE, TRUE), 1:4)),
+          finite_of("nb", c(TRUE, TRUE, FALSE), c(1, 3, 2)) == c("one", "z"), !length(finite_of("nb", c(TRUE, TRUE, FALSE), c(1, 1, 2))),
+          !length(finite_of("cox", c(TRUE, TRUE, FALSE), 3:1, 1:3)), finite_of("cox", c(TRUE, TRUE, FALSE), c(2, 3, 1), 1:3) == "z",
+          finite_of("cox", c(TRUE, TRUE), 1:2, c(1, 1)) == "z",                     # two events at one time
+          !length(finite_of("cox", c(TRUE, FALSE, TRUE), c(2, 1, 9), c(1, 1, 2), c(0, 0, 1))))     # day 2 is not compared with day 1
+
+# Nobody is extubated after day 1. The effect of the days is infinite, and the exposures keep the estimates of day 1.
+first_day <- mutate(daily, extub_live = if_else(vent_day == 1, rbinom(n(), 1, .3), 0L))
+only_day_1 <- glm(extub_live ~ SAT + SBT + age, binomial(), first_day[first_day$vent_day == 1, ])
+days_out <- quiet(fit_model("days", "logistic", "extub_live", exposures, "age", first_day, also = "ns(vent_day, df = 3)"))
+same_as_full(days_out, coef(only_day_1), vcov(only_day_1))
+stopifnot(days_out$not_estimable == "ns(vent_day, df = 3)")
+
+# Every patient of a group leaves before the first event: the group is in no risk set, but it counts in the number of rows.
+early <- mutate(x, vaso_bl = as.integer(seq_len(n) <= 30), time = if_else(vaso_bl == 1, 0.5, 1 + time),
+                event_fg = replace(event_fg, vaso_bl == 1, "censored"))
+full <- cmprsk::crr(early$time, early$event_fg, as.matrix(early[c("SAT", "SBT", "age")]), failcode = "extubated", cencode = "censored")
+left_early <- quiet(fit_model("early", "finegray", "event_fg", exposures, c("age", "vaso_bl"), early, response = "Surv(time, event_fg)"))
+names(full$coef) <- c("SAT", "SBT", "age")
+same_as_full(left_early, full$coef, full$var)
+stopifnot(left_early$not_estimable == "vaso_bl", left_early$n == n, tail(records$specs$n_rows_certain, 1) == 30)
+
+# Imputed copies. In the first copy the only death with SAT stands alone, so SAT is infinite there. No average exists.
+unit <- data.frame(hospitalization_id = 1:600, hospital_id = "H1", icu_surgical = as.integer(1:600 <= 30 & 1:600 != 12), SAT = as.integer(1:600 <= 15),
+                   SBT = as.integer(1:600 %in% 11:25), death_in_hosp = as.integer((1:600 > 30 & 1:600 %% 3 == 1) | 1:600 == 12))
+other_unit <- mutate(unit, icu_surgical = replace(icu_surgical, 31, 1L))
+stopifnot(quiet(fit_model("second copy", "logistic", "death_in_hosp", exposures, "icu_surgical", other_unit))$status == "fitted")
+one_infinite <- quiet(fit_model("one infinite", "logistic", "death_in_hosp", exposures, "icu_surgical", list(unit, other_unit)))
+spec <- tail(records$specs, 1)
+stopifnot(one_infinite$status == "not fitted", is.na(one_infinite$tidy$estimate), spec$n_rows_certain == 30, spec$n_copies_fitted == 1,
+          spec$not_estimable == "SAT; SBT; icu_surgical")
+# The same when one copy predicts the outcome perfectly, and for the infinite term of a copy that is not fitted.
+perfect <- mutate(confounded, death_in_hosp = vaso_bl)
+overlap <- mutate(perfect, vaso_bl = replace(vaso_bl, c(1, 21, 101, 182), c(0, 0, 1, 1)))
+stopifnot(quiet(fit_model("overlap", "logistic", "death_in_hosp", exposures, "vaso_bl", overlap))$status == "fitted",
+          quiet(fit_model("perfect", "logistic", "death_in_hosp", exposures, "vaso_bl", list(overlap, perfect)))$status == "not fitted")
+# Estimates that only some of the copies have are not pooled.
+half <- quiet(fit_model("half", "logistic", "death_in_hosp", exposures, character(0), list(large, none), hospital = FALSE))
+stopifnot(all(is.na(half$tidy$estimate)), half$status == "not fitted", tail(records$specs$n_copies_fitted, 1) == 1)
+
+# The infinite coefficient is a parameter too: 1,200 rows and 5 coefficients leave 1,195 degrees of freedom.
+full <- glm(VFD_28 ~ SAT + SBT + age + CCI, quasipoisson(), flat)
+stopifnot(near(two_valued$tidy$std.error[1:3], sqrt(diag(vcov(full)))[2:4], 1e-6))
+
+# ---- Analysis 6 ----------------------------------------------------------------------------------
+# The functions of the script, without running it.
+script <- parse("code/ABTRISE_06_benchmarking_c.R")
+for (e in script) if (is.call(e) && identical(e[[1]], quote(`<-`)) && is.call(e[[3]]) &&
+                      (identical(e[[3]][[1]], quote(`function`)) || deparse1(e[[2]]) %in% c("SAT", "SBT"))) eval(e)
+
+# A row without a hospital is no hospital: not in the raw rates, and not in the agreement, which needs three.
+h <- data.frame(hospital_id = rep(c("H1", "H2", NA), each = 200), day = 1:200, SAT_eligible = 1)
+h <- mutate(h, SAT_delivered_primary = as.integer(day <= rep(c(50, 100, 180), each = 200)), flowsheet_SAT = as.integer(day <= rep(c(60, 110, 30), each = 200)))
+rates <- raw_rates(eligible_days(h, SAT))
+stopifnot(identical(rates$hospital_id, c("H1", "H2")), rates$raw_rate == c(.25, .5),
+          is.null(quiet(run_a6_ccc("SAT", "SAT_delivered_primary", "flowsheet_SAT", "SAT_eligible", h))))
+
+# Outside the surgical unit, where nobody is delivered, a patient has both sedation and a vasopressor or neither. So nothing is known
+# about the reference patient, who has only the vasopressor, whatever the order of the covariates. Neither: the observed rate.
+i <- seq_len(600)
+outside <- data.frame(hospitalization_id = i, hospital_id = rep(letters[1:4], 150), SAT_eligible = 1, icu_surgical = as.integer(i <= 100),
+                      sedation_prior = as.integer(i > 350 | i <= 20), NEE_prior = as.integer((i > 20 & i <= 100) | i > 350),
+                      SAT_delivered_primary = as.integer((i > 100 & i <= 150) | i > 400))
+for (order in list(c("sedation_prior", "NEE_prior"), c("NEE_prior", "sedation_prior"))) {
+  a6 <- quiet(run_a6("test", SAT, list(outside), outside, c(order, "icu_surgical")))
+  stopifnot(a6$model$status == "fitted", is.na(a6$reference$ref_rate), is.na(a6$blups$risk_adj_rate), is.finite(a6$blups$blup))
+  asked <- quiet(fit_model("asked", "logistic", "SAT_delivered_primary", character(0), c(order, "icu_surgical"), eligible_days(outside, SAT), hospital = FALSE,
+                           per_fit = hospital_estimates(data.frame(sedation_prior = 0, NEE_prior = 0, icu_surgical = 0))))
+  stopifnot(near(plogis(asked$per_fit[[1]]$reference), .2))
+}
 
 # Only two reports of glmer() are no failure: a hospital variance of zero, and (see mixed_logistic) a missed gradient limit.
 stopifnot(!length(glmer_problems(0, "boundary (singular) fit: see help('isSingular')")),

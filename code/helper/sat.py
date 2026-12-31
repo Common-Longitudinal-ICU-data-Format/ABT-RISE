@@ -3,8 +3,9 @@
 Crosswalk: P26, P27, 1.8, 1.10, 1.11, 1.23-1.25 and fixes C6, C8. Polars in, polars out.
 The wide table carries doses and device forward, so every row shows what is running then.
 
-Drugs (DEV-17): the sedatives are propofol, lorazepam, midazolam, ketamine and dexmedetomidine. All of
-them must stop for an SAT. The opioids are fentanyl, morphine and hydromorphone.
+Drugs (rule 1, DEV-17): the sedatives are propofol, lorazepam, midazolam and ketamine. All of them must
+stop for an SAT. Dexmedetomidine may keep running, and does not make a day eligible on its own. The
+opioids are fentanyl, morphine and hydromorphone.
 """
 import polars as pl
 
@@ -88,43 +89,62 @@ def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFra
         .with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"),
                       (~pl.col("_sedation")).alias("no_sedation"))
         .with_columns((pl.col("is_eligible") & ~pl.col("_sedative")).alias("opioid_only"),
-                      (~pl.col("is_eligible")).alias("no_6h_window"),  # the Excel name (3.1); the hours are in the YAML
+                      # the Excel name (3.1): the conditions never held for the hours of the YAML
+                      pl.when("is_vent_day").then(~pl.col("is_eligible")).alias("no_6h_window"),
                       why.alias("eligibility_failure_reason"))
         .drop("_sedation", "_sedative")
     )
 
 
+def drugs_off(wide: pl.DataFrame, p: Params, *groups: str) -> pl.DataFrame:
+    """Stretches without any drug of these groups: `off_start` to `restart`."""
+    return spells(wide, ~running(p, *groups)).rename({"start": "off_start", "end": "restart"})
+
+
+def end_of_search(days: pl.DataFrame) -> pl.DataFrame:
+    """The eligible days with `_last`, the end of the time in which an SAT can start: midnight, or the
+    end of the first ICU ventilation when that is earlier."""
+    midnight = (pl.col("icu_day_date") + pl.duration(days=1)).cast(pl.Datetime("us"))
+    return days.filter("is_eligible").select(
+        ID, DAY, "icu_day_date", "night_start", "eligible_time", "episode_end",
+        pl.min_horizontal(midnight, "episode_end").alias("_last"))
+
+
+def in_search(time: str, p: Params) -> pl.Expr:
+    """At or after eligible_time, on the day itself and before the end of the search."""
+    after = pl.col(time) >= pl.col("eligible_time") if p("sat.delivery_after_threshold") else pl.lit(True)
+    return after & (pl.col(time) < pl.col("_last")) & (pl.col(time).dt.date() >= pl.col("icu_day_date"))
+
+
+def stops_of_the_day(wide: pl.DataFrame, days: pl.DataFrame, groups: tuple[str, ...], p: Params) -> pl.DataFrame:
+    """The charted stops of all drugs of the groups on eligible days: `stop`, and `restart` when one ran again.
+
+    The stopped drug must have run in that night or later: a 0 charted for a drug that lapsed before
+    the night only tidies up the chart.
+    """
+    return (charted_stops(wide, p, *groups).join(drugs_off(wide, p, *groups), on=ID)
+            .filter(pl.col("stop").is_between("off_start", "restart"))
+            .join(end_of_search(days), on=ID)
+            .filter(in_search("stop", p), pl.col("ran_until") > pl.col("night_start")))
+
+
 def interruptions(wide: pl.DataFrame, days: pl.DataFrame, groups: tuple[str, ...], p: Params) -> pl.DataFrame:
     """Per eligible day: `stopped`, the `time` of the first stop that lasted, and `lapsed`.
 
-    A stop is a time at which a stop was charted and no drug of the groups runs any more. It must
-    fall at or after eligible_time, before midnight and before the first ICU ventilation ends. The
-    stopped drug must have run in that night or later: a 0 charted for a drug that lapsed before the
-    night only tidies up the chart. All drugs must then stay off, on IMV, for delivery_off_min.
+    After the stop all drugs must stay off, on IMV, for sat.delivery_off_min.
     `lapsed`: all drugs went off in that time, but by a lapse. Nobody charted when, so this alone is
     not a stop. If the stop was charted later, the period counts from then.
     """
-    off = spells(wide, ~running(p, *groups)).rename({"start": "off_start", "end": "restart"})
+    eligible, stops = end_of_search(days), stops_of_the_day(wide, days, groups, p)
     quiet = spells(wide, ~running(p, *groups) & on_imv(p))
-    last = pl.min_horizontal((pl.col("icu_day_date") + pl.duration(days=1)).cast(pl.Datetime("us")), "episode_end")
-    eligible = days.filter("is_eligible").select(
-        ID, DAY, "icu_day_date", "night_start", "eligible_time", "episode_end")
-
-    def in_time(time):
-        after = pl.col(time) >= pl.col("eligible_time") if p("sat.delivery_after_threshold") else pl.lit(True)
-        return after & (pl.col(time) < last) & (pl.col(time).dt.date() >= pl.col("icu_day_date"))
-
-    stops = (charted_stops(wide, p, *groups).join(off, on=ID)
-             .filter(pl.col("stop").is_between("off_start", "restart"))
-             .join(eligible, on=ID).filter(in_time("stop"), pl.col("ran_until") > pl.col("night_start")))
     begin = pl.max_horizontal("start", "stop")        # off from the stop on, or from the return to IMV after it
     held = (
         stops.join(quiet, on=ID)
-        .filter(pl.col("end") > pl.col("stop"), pl.col("start") < pl.col("restart"), begin < last)
+        .filter(pl.col("end") > pl.col("stop"), pl.col("start") < pl.col("restart"), begin < pl.col("_last"))
         .filter(pl.min_horizontal("end", "episode_end") - begin >= minutes(p("sat.delivery_off_min")))
         .group_by(DAY).agg(begin.min().alias("time"))
     )
-    went_off = eligible.join(off, on=ID).filter(in_time("off_start"))
+    went_off = eligible.join(drugs_off(wide, p, *groups), on=ID).filter(in_search("off_start", p))
     return eligible.select(DAY).join(held, on=DAY, how="left").with_columns(
         pl.col(DAY).is_in(stops[DAY].implode()).alias("stopped"),
         pl.col(DAY).is_in(went_off[DAY].implode()).alias("lapsed"))
@@ -154,20 +174,56 @@ def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
     return out
 
 
+def extubated_after_stop(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.Expr:
+    """True on a day on which all sedatives and opioids stopped, stayed off, and the patient was
+    extubated within sensitivity.extubated_within_min after the stop."""
+    out = pl.col("extubation_time")
+    found = stops_of_the_day(wide, days, SEDATION, p).join(days.select(DAY, "extubation_time"), on=DAY).filter(
+        out <= pl.col("stop") + minutes(p("sensitivity.extubated_within_min")), out <= pl.col("restart"))
+    return pl.col(DAY).is_in(found[DAY].implode())
+
+
+def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame, p: Params) -> pl.DataFrame:
+    """Other definitions of the SAT: File 1 columns, keyed by day (docs/outcomes.md).
+
+    `days` holds the main definitions of `icu_days`. Two sensitivities apply the same rules with one
+    setting changed, and two read the days that are eligible in the main definitions in another way.
+    """
+    def with_settings(eligible, delivered, **changes):
+        changed = p.replace(**changes)
+        rerun = delivery(wide, eligibility(wide, icu_days, changed), changed)
+        return rerun.select(DAY, pl.col("is_eligible").alias(eligible), pl.col("SAT_primary_delivery").alias(delivered))
+
+    all_off = with_settings("SAT_eligible_all_off", "SAT_delivered_all_off", medications__allowed_during_sat=[],
+                            medications__sedatives=p("medications.sedatives") + p("medications.allowed_during_sat"))
+    shorter = with_settings("SAT_eligible_5h", "SAT_delivered_primary_5h",
+                            sat__eligibility_hours=p("sensitivity.eligibility_hours"))
+    sedative_ran = pl.col("is_eligible") & ~pl.col("opioid_only")
+    delivered_or_extubated = (pl.col("SAT_primary_delivery") == 1) | extubated_after_stop(wide, days, p)
+    same_days = days.select(
+        DAY, sedative_ran.alias("SAT_eligible_sedative"),
+        pl.when(sedative_ran).then("SAT_modified_delivery").alias("SAT_delivered_modified_sedative"),
+        pl.when("is_eligible").then(delivered_or_extubated.cast(pl.Int8)).alias("SAT_delivered_or_extubated"))
+    return all_off.join(shorter, on=DAY, validate="1:1").join(same_days, on=DAY, validate="1:1")
+
+
 def awakening(wide: pl.DataFrame, days: pl.DataFrame, assessments: pl.DataFrame, cohort: pl.DataFrame,
               p: Params) -> pl.DataFrame:
     """1.23-1.25, from the first primary interruption of the day (the anchor).
 
-    RASS is taken as charted, never carried forward (C8). Follow-up ends at the outcome of
-    the first ICU ventilation (step 01). Events: 1 = reached, 2 = died on the ventilator
-    first, 0 = any other outcome first.
+    RASS is taken as charted, never carried forward (C8). Follow-up of the two times ends at the
+    outcome of the first ICU ventilation (step 01), because after an extubation the RASS no longer
+    tells whether the interruption woke a ventilated patient. Events: 1 = reached, 2 = died on the
+    ventilator first, 0 = any other outcome first. RASS_charted: the patient has at least one charted
+    RASS. Without one, "not awake" only means that nobody wrote it down.
     """
     anchored = (
         days.filter(pl.col("SAT_primary_delivery") == 1)
         .select(ID, DAY, pl.col("episode_end").alias("_end"), pl.col("SAT_primary_delivery_time").alias("_anchor"))
         .join(cohort.select(ID, (pl.col("imv_outcome") == "died on ventilator").alias("_died")), on=ID, how="left")
     )
-    awake = assessments.filter((pl.col("assessment_category") == "rass") & (pl.col("numerical_value") >= p("awakening.rass_min")))
+    rass = assessments.filter(pl.col("assessment_category") == "rass", pl.col("numerical_value").is_not_null())
+    awake = rass.filter(pl.col("numerical_value") >= p("awakening.rass_min"))
     restart = spells(wide, running(p, *SEDATION))
 
     def first_after(events, time, name):
@@ -180,13 +236,14 @@ def awakening(wide: pl.DataFrame, days: pl.DataFrame, assessments: pl.DataFrame,
     out = (anchored.join(first_after(awake, "recorded_dttm", "_awake"), on=DAY, how="left")
            .join(first_after(restart, "start", "_restart"), on=DAY, how="left")
            .with_columns((hours(pl.col("_awake")) <= p("awakening.window_hours")).fill_null(False)
-                         .cast(pl.Int8).alias("awakening_4h")))
+                         .cast(pl.Int8).alias("awakening_4h"),
+                         pl.col(ID).is_in(rass[ID].unique().implode()).cast(pl.Int8).alias("RASS_charted")))
     for event, time, flag in (("_awake", "time_to_RASS0_h", "RASS0_event"), ("_restart", "time_to_reinit_h", "reinit_event")):
         reached = (pl.col(event) <= pl.col("_end")).fill_null(False)
         out = out.with_columns(
             hours(pl.when(reached).then(event).otherwise("_end")).alias(time),
             pl.when(reached).then(1).when("_died").then(2).otherwise(0).cast(pl.Int8).alias(flag))
-    return out.select(DAY, "awakening_4h", "time_to_RASS0_h", "RASS0_event", "time_to_reinit_h", "reinit_event")
+    return out.select(DAY, "RASS_charted", "awakening_4h", "time_to_RASS0_h", "RASS0_event", "time_to_reinit_h", "reinit_event")
 
 
 def consort_nodes(days: pl.DataFrame, day_box, p: Params) -> list[dict]:

@@ -65,9 +65,14 @@ def validate(p: Params) -> None:
     if not (12 <= start <= 23 and 0 <= end <= 12):
         problems.append("night_window: start_hour must be 12-23 and end_hour 0-12")
     window_hours = 24 - start + end
-    for key in ("sat.eligibility_hours", "sbt.eligibility_hours", "night_window.min_imv_hours"):
+    for key in ("sat.eligibility_hours", "sbt.eligibility_hours", "sensitivity.eligibility_hours", "night_window.min_imv_hours"):
         if p(key) > window_hours:
             problems.append(f"{key} is longer than the night window ({window_hours} h)")
+    if p("sensitivity.eligibility_hours") != 5:
+        problems.append("sensitivity.eligibility_hours: the columns are named *_5h, so it must be 5")
+    unknown = set(p("cleaning.clifpy_outlier_tables")) - set(p("clif_tables"))
+    if unknown:
+        problems.append(f"cleaning.clifpy_outlier_tables: {sorted(unknown)} not in clif_tables")
     if p("cohort.study_start_year") > p("cohort.study_end_year"):
         problems.append("cohort: study_start_year is after study_end_year")
     for key in ("cohort.min_icu_stay_hours", "cohort.min_icu_hours_ventilated", "cohort.trach_exclusion_hours",
@@ -88,9 +93,13 @@ def validate(p: Params) -> None:
         raise ValueError("Invalid parameters:\n  - " + "\n  - ".join(problems))
 
 
+def all_sedatives(p: Params) -> list[str]:
+    """Every sedative of the covariates: also those that may keep running during an SAT."""
+    return p("medications.sedatives") + p("medications.allowed_during_sat")
+
+
 def all_medications(p: Params) -> list[str]:
-    return (p("medications.vasoactives") + p("medications.paralytics")
-            + p("medications.sedatives") + p("medications.opioids") + p("medications.allowed_during_sat"))
+    return p("medications.vasoactives") + p("medications.paralytics") + p("medications.opioids") + all_sedatives(p)
 
 
 def load_params(path: Path = PARAMS_PATH) -> Params:

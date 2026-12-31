@@ -14,17 +14,17 @@ def _():
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
-    from helper.params import ROOT, load_params, load_site_config
+    from helper.params import ROOT, all_sedatives, load_params, load_site_config
     from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return BATCH_SIZE, P, PHI, SHARE, SITE, cfg, cohort_rules, pl, rules, worst_sofa
+    return BATCH_SIZE, P, PHI, SHARE, SITE, all_sedatives, cfg, cohort_rules, pl, rules, worst_sofa
 
 
 @app.cell
-def _(P, PHI, pl):
+def _(P, PHI, all_sedatives, pl):
     cohort = pl.read_parquet(PHI / "cohort.parquet")
     sat_days = pl.read_parquet(PHI / "sat_standard" / "sat_day_level.parquet")
     sbt_days = pl.read_parquet(PHI / "sbt_both_stabilities" / "sbt_day_level.parquet")
@@ -33,7 +33,7 @@ def _(P, PHI, pl):
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "fio2_set", "peep_set", "nee", "nee_unconverted", "max_paralytics", "expiry_row"]
-        + P("medications.sedatives") + P("medications.opioids")).filter(~pl.col("expiry_row"))
+        + all_sedatives(P) + P("medications.opioids")).filter(~pl.col("expiry_row"))
     print(f"Cohort: {cohort.height:,} hospitalizations; ventilator days: {sat_days['is_vent_day'].sum():,}")
     return cohort, sat_days, sbt_days, wide
 
@@ -66,7 +66,9 @@ def _(P, PHI, cohort, cohort_rules, pl, rules):
     _resp = pl.read_parquet(
         PHI / "resp_waterfall_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "device_category", "tracheostomy"])
-    outcome, _states = rules.outcomes(cohort_rules.all_episodes(_resp, P), _clock, P)
+    _episodes = cohort_rules.all_episodes(_resp, P)
+    outcome, _states = rules.outcomes(_episodes, _clock, P)
+    outcome = outcome.join(rules.deaths_only(_episodes, _clock, P), on="hospitalization_id", validate="1:1")
     _states.write_parquet(PHI / "analysis" / "imv_states.parquet")
     return (outcome,)
 

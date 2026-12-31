@@ -10,7 +10,9 @@ def _():
     #   1. Ventilator day: from step 01 (cohort_days.parquet).
     #   2. Eligible: on IMV, on a sedative or opioid, no paralytic, for sat.eligibility_hours in a
     #      row inside the night window. The moment this is reached is eligible_time.
-    #   3. Delivered: the drugs stop after eligible_time and stay off for sat.delivery_off_min on IMV.
+    #   3. Delivered: the drugs stop at or after eligible_time and stay off for sat.delivery_off_min on IMV.
+    #      Dexmedetomidine may keep running (medications.allowed_during_sat).
+    #   4. The same with other settings, for the sensitivity analyses (docs/outcomes.md).
     # Rules are in helper/sat.py and helper/trials.py, numbers in config/abtrise_params.yaml.
     import json
 
@@ -20,7 +22,7 @@ def _():
     from helper import cohort as cohort_rules
     from helper import sat as rules
     from helper.localtime import instant
-    from helper.params import ROOT, load_params, load_site_config
+    from helper.params import ROOT, all_sedatives, load_params, load_site_config
     from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
@@ -32,6 +34,7 @@ def _():
         PHI,
         SHARE,
         SITE,
+        all_sedatives,
         cfg,
         cohort_rules,
         consort,
@@ -46,20 +49,20 @@ def _():
 
 
 @app.cell
-def _(P, PHI, pl):
+def _(P, PHI, all_sedatives, pl):
     cohort = pl.read_parquet(PHI / "cohort.parquet")
     icu_days = (
         pl.read_parquet(PHI / "cohort_days.parquet")
         .drop("first_icu_start", "first_icu_end")
         .join(cohort.select("hospitalization_id", "age_at_admission",
-                            pl.col("imv_outcome_time").alias("episode_end")),
+                            pl.col("imv_outcome_time").alias("episode_end"), "extubation_time"),
               on="hospitalization_id", how="left")
     )
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
                  "gcs_total", "fio2_set", "peep_set", "nee_unconverted", "expiry_row"]
-        + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics"))
+        + all_sedatives(P) + P("medications.opioids") + P("medications.paralytics"))
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])
@@ -76,12 +79,13 @@ def _(P, icu_days, rules, wide):
 
 
 @app.cell
-def _(P, assessments, cohort, eligible, pl, rules, trials, wide):
+def _(P, assessments, cohort, eligible, icu_days, pl, rules, trials, wide):
     # Delivery (P27, 1.10, 1.11), awakening (1.23-1.25), flowsheet label (P32, 1.14-1.17), outcome (P34)
     _delivered = rules.delivery(wide, eligible, P)
     _parts = [
+        rules.sensitivities(wide, _delivered, icu_days, P),
         rules.awakening(wide, _delivered, assessments, cohort, P),
-        trials.flowsheet_days(assessments, eligible, "sat"),
+        trials.flowsheet_days(assessments, eligible, "sat", P),
         trials.day_outcome(eligible, cohort, P),
     ]
     sat = _delivered
@@ -110,7 +114,7 @@ def _(BATCH_SIZE, P, PHI, cfg, instant, pl, sat, trials, wide, worst_sofa):
     _key = ["hospitalization_id", "icu_day"]
     sat_days = (
         sat.join(_sofa_prior, on=_key, how="left").join(trials.prior_day(wide, P), on=_key, how="left")
-        .drop("episode_end").sort(_key)
+        .drop("episode_end", "extubation_time").sort(_key)
     )
     assert sat_days["hosp_id_icu_day"].is_unique().all() and sat_days.height == sat.height, "one row per ICU day"
     # C11: R reads the day-level file from output_phi/analysis

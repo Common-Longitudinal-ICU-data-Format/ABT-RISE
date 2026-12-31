@@ -20,7 +20,7 @@ def _():
     from helper import cohort_tables as tables
     from helper.comorbidity import calculate_cci
     from helper import consort
-    from helper.elements import AUDIT_SCHEMA, columns_at_site, names_at_site, site_wall_clock, standardize
+    from helper.elements import AUDIT_SCHEMA, columns_at_site, names_at_site, site_wall_clock, standardize, with_missing_columns
     from helper.params import ROOT, all_medications, load_params, load_site_config
 
     P = load_params()
@@ -60,6 +60,7 @@ def _():
         site_wall_clock,
         standardize,
         tables,
+        with_missing_columns,
     )
 
 
@@ -82,8 +83,8 @@ def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, pl, rules, standardi
         columns=columns_at_site("respiratory_support", cfg, P),
         filters={"hospitalization_id": _candidates["hospitalization_id"].to_list()}, **SOURCE)
     resp_source = _table.data
-    _table.data = resp_all.filter(pl.col("hospitalization_id").is_in(_candidates["hospitalization_id"].to_list()))
-    if P("cleaning.clifpy_outlier_ranges"):
+    _table.data = rules.known_devices(resp_all, P).filter(pl.col("hospitalization_id").is_in(_candidates["hospitalization_id"].to_list()))
+    if "respiratory_support" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     resp = _table.waterfall(bfill=P("imv.waterfall_bfill"), verbose=False).data
     episodes = rules.imv_episodes(resp, P)
@@ -136,7 +137,7 @@ def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_si
         columns=columns_at_site("vitals", cfg, P),
         filters={"hospitalization_id": cohort_ids, "vital_category": names_at_site("vitals", _wanted, cfg, P)}, **SOURCE)
     _table.data.write_parquet(CLIF_COHORT / "clif_vitals.parquet")
-    if P("cleaning.clifpy_outlier_ranges"):
+    if "vitals" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     vitals = standardize(_table.data, "vitals", P, audit, _wanted)
     site_wall_clock(vitals).write_parquet(PHI / "vitals_cohort.parquet")
@@ -153,7 +154,7 @@ def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_si
         columns=columns_at_site("labs", cfg, P),
         filters={"hospitalization_id": cohort_ids, "lab_category": names_at_site("labs", _wanted, cfg, P)}, **SOURCE)
     _table.data.write_parquet(CLIF_COHORT / "clif_labs.parquet")
-    if P("cleaning.clifpy_outlier_ranges"):
+    if "labs" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     _labs = standardize(_table.data, "labs", P, audit, _wanted)
     site_wall_clock(_labs).write_parquet(PHI / "labs_cohort.parquet")
@@ -191,7 +192,7 @@ def _(
         filters={"hospitalization_id": cohort_ids,
                  "med_category": names_at_site("medication_admin_continuous", _wanted, cfg, P)}, **SOURCE)
     _table.data.write_parquet(CLIF_COHORT / "clif_medication_admin_continuous.parquet")
-    if P("cleaning.clifpy_outlier_ranges"):
+    if "medication_admin_continuous" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     # Weights (P9): this hospitalization, and the other hospitalizations of the same patients
     _weight = P("vitals.weight_category")
@@ -199,7 +200,7 @@ def _(
         columns=columns_at_site("vitals", cfg, P),
         filters={"hospitalization_id": sorted(set(patient_stays["hospitalization_id"]) - set(cohort_ids)) or ["none"],
                  "vital_category": names_at_site("vitals", [_weight], cfg, P)}, **SOURCE)
-    if P("cleaning.clifpy_outlier_ranges"):
+    if "vitals" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_other)
     _weights = pl.concat([vitals, standardize(_other.data, "vitals", P, [])], how="diagonal_relaxed").filter(
         pl.col("vital_category") == _weight)
@@ -239,6 +240,7 @@ def _(
     site_wall_clock,
     standardize,
     tables,
+    with_missing_columns,
 ):
     # SAT / SBT flowsheets, RASS and GCS (P12, C5)
     _wanted = P("assessments.flowsheet_categories") + P("assessments.score_categories")
@@ -246,8 +248,9 @@ def _(
         columns=columns_at_site("patient_assessments", cfg, P),
         filters={"hospitalization_id": cohort_ids,
                  "assessment_category": names_at_site("patient_assessments", _wanted, cfg, P)}, **SOURCE)
-    _table.data.write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
     _charted = standardize(_table.data, "patient_assessments", P, audit, _wanted)
+    # Source rows for SOFA. A column that the site does not have is added empty, because SOFA asks for it.
+    with_missing_columns(_table.data, "patient_assessments", P).write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
     tables.charting_matrix(_charted, P, SITE).write_csv(SHARE / f"flowsheet_charting_matrix_{SITE}.csv")
     tables.flowsheet_names(_charted, P).write_csv(SHARE / "sat_sbt_assessment_category_name_counts.csv")
     _assessments = tables.read_flowsheets(_charted, P, SITE)

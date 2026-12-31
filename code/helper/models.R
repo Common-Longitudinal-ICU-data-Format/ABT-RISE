@@ -2,7 +2,7 @@
 #
 # fit_model() takes one data set, or a list of imputed copies of it. It
 #   1. chooses the covariates this site can estimate in every copy (check_copies). The outcome has no part in this,
-#   2. fits the model on each copy (fit_copy) and accepts only a fit that converged to finite estimates,
+#   2. finds what each copy can estimate (what_can_be_estimated), fits the model (fit_copy) and accepts only a fit that converged,
 #   3. pools the copies with Rubin's rules (rubin),
 #   4. records what was fitted. export_records() writes the records for the coordinating center.
 # A model that cannot be fitted gives empty estimates and the reason. It does not stop the script.
@@ -15,13 +15,17 @@ MIN_GROUP <- 10   # plan: a 0/1 covariate with fewer than 10 patients in the sma
 OUTCOME_DEFINITION <- c(
   extub_live    = "live extubation: no death before it or within 12 h after it",
   event_fg      = "live extubation within 28 days; death within 28 days competes",
-  alive_28d     = "no death within 28 days of intubation",
-  VFD_28        = "complete days alive after the final liberation of at least 48 h, by day 28",
+  alive_28d     = "no death and no discharge to hospice within 28 days of intubation",
+  alive_28d_deaths_only = "no death within 28 days of intubation",
+  VFD_28        = "complete days alive after the final liberation of at least 48 h, by day 28; 0 after death or discharge to hospice",
+  VFD_28_deaths_only = "complete days alive after the final liberation of at least 48 h, by day 28; 0 after death",
   ICU_LOS       = "days in the index ICU, rounded up",
+  died_or_hospice = "death in hospital, or discharge to hospice at any time",
   death_in_hosp = "death in hospital: discharged expired, or death within 24 h of discharge",
   death_flag    = "any recorded death",
   SAT_delivered_primary = "SAT_delivered_primary on an SAT-eligible day",
-  SBT_delivered_2min = "SBT_delivered_2min on an SBT-eligible day"
+  SBT_delivered_2min = "SBT_delivered_2min on an SBT-eligible day",
+  death_28d     = "death within 28 days of intubation, by the endpoint of the model name (code/helper/outcomes.R)"
 )
 
 # ---- the kinds of model ---------------------------------------------------------
@@ -236,12 +240,12 @@ certain_groups <- function(kind, event, terms, data) {
   groups <- list()
   repeat {
     open <- certain_effect(groups, terms, data) == 0
-    if (!any(event[open]) || (kind == "logistic" && all(event[open]))) stop("the covariates predict the outcome perfectly")
-    found <- first_certain_group(kind, event[open], terms, data[open, , drop = FALSE])
+    found <- if (!predicted_perfectly(kind, event[open])) first_certain_group(kind, event[open], terms, data[open, , drop = FALSE])
     if (is.null(found)) return(groups)
     groups <- c(groups, list(found))
   }
 }
+predicted_perfectly <- function(kind, event) !any(event) || (kind == "logistic" && all(event))
 first_certain_group <- function(kind, event, terms, data) {
   for (grouping in groupings(terms, data)) {
     share <- tapply(event, group_of(grouping, terms, data), mean)
@@ -276,6 +280,90 @@ independent_columns <- function(X) {
   colnames(X)[sort(decomposition$pivot[seq_len(decomposition$rank)])]
 }
 
+# Can these rows be described by the rows of X? If not, X says nothing about them.
+described_by <- function(X, rows) {
+  vapply(seq_len(nrow(rows)), function(i) !anyNA(rows[i, ]) && qr(rbind(X, rows[i, ]))$rank == qr(X)$rank, logical(1))
+}
+
+# ---- finite or infinite ------------------------------------------------------------
+#
+# The groups above do not show everything: a number can separate the outcome too, and its coefficient is then infinite.
+# The size of the estimate does not tell. A finite one can be large, and an infinite one stops wherever the optimizer does.
+#
+# The data decide, before the fit. Each row pulls the coefficients to its own outcome. At a finite maximum the score is zero:
+# the pulls, with positive weights, cancel out. If no positive weights can do that, what is left over is a direction in which the
+# likelihood rises for ever. A coefficient is finite when the rows that this direction does not move determine it
+# (Konis 2007; Correia, Guimaraes and Zylkin 2026). Hospital effects have a finite variance and do not change this.
+
+finite_columns <- function(pulls) {
+  repeat {
+    pulls <- pulls[rowSums(abs(pulls)) > 0, , drop = FALSE]
+    if (!nrow(pulls)) return(character(0))
+    moved <- rows_out_of_balance(pulls)
+    if (!any(moved)) return(identified_columns(pulls))
+    pulls <- pulls[!moved, , drop = FALSE]
+  }
+}
+
+# The rows that the left-over direction moves, none when the pulls can cancel out. This is nonnegative least squares
+# (Lawson and Hanson 1974): give a weight to the row that reduces the rest most, solve, drop a row whose weight would be negative.
+rows_out_of_balance <- function(pulls) {
+  pulls <- qr.Q(qr(pulls[, independent_columns(pulls), drop = FALSE]))      # the same rows in units that do not matter
+  pulls <- pulls / sqrt(rowSums(pulls^2))
+  total <- colSums(pulls)                                                   # every row has at least the weight 1
+  left_over <- total
+  used <- integer(0)
+  extra <- numeric(0)
+  for (step in 1:1000) {
+    movement <- drop(pulls %*% left_over)
+    if (min(movement) > -1e-8) return(movement > 1e-6)
+    used <- c(used, which.min(movement))
+    extra <- c(extra, 0)
+    repeat {
+      balance <- qr(t(pulls[used, , drop = FALSE]))
+      best <- qr.coef(balance, -total)
+      if (all(best > 0)) break
+      share <- min((extra / (extra - best))[best <= 0])                     # as far as all weights stay positive
+      extra <- extra + share * (best - extra)
+      used <- used[extra > 1e-12]
+      extra <- extra[extra > 1e-12]
+    }
+    extra <- best
+    left_over <- qr.resid(balance, total)
+  }
+  stop("cannot decide whether the estimates are finite")
+}
+
+# The pull of each row, by the kind of model. A row with the event pulls its linear predictor up and one without pulls it down.
+# In a count model a value above the lowest one pulls both ways, because it has a best mean.
+pulls <- function(kind, event, X, time) {
+  switch(kind, logistic = ifelse(event, 1, -1) * X, cox = , finegray = hazard_pulls(event, X, time$from, time$until),
+         rbind(-X, X[event, , drop = FALSE]))
+}
+
+# In a hazard model each event pulls its own row above every row at risk at that time (from < time <= until).
+# It is enough to compare a row with the last event it was at risk for, and each event with the next one: the rest follows.
+# That holds for patients followed from time 0 and for rows of one day each, the two forms of the plan.
+hazard_pulls <- function(event, X, from, until) {
+  first <- which(event)[!duplicated(until[event])]        # one event of each time
+  first <- first[order(until[first])]
+  last <- first[replace(findInterval(until, until[first]), until < min(until[first]), NA)]
+  at_risk <- which(from < until[last])
+  tied <- which(event)
+  following <- first[-1]
+  before <- first[-length(first)]
+  chained <- from[following] < until[before]
+  rbind(X[last[at_risk], , drop = FALSE] - X[at_risk, , drop = FALSE], X[tied, , drop = FALSE] - X[last[tied], , drop = FALSE],
+        X[before[chained], , drop = FALSE] - X[following[chained], , drop = FALSE])
+}
+
+# The times between which each row is at risk. In Fine-Gray a patient who died stays at risk.
+time_at_risk <- function(kind, model, data) {
+  times <- as.matrix(model.response(model.frame(reformulate("1", model$response), data)))
+  data.frame(from = if (ncol(times) == 3) times[, 1] else -Inf,
+             until = if_else(kind == "finegray" & data[[model$outcome]] == "died", Inf, times[, ncol(times) - 1]))
+}
+
 # Text covariates get the same categories, and so the same reference, in every copy.
 same_categories <- function(copies, covariates) {
   for (name in covariates[!vapply(copies[[1]][covariates], is.numeric, logical(1))]) {
@@ -302,11 +390,10 @@ reference_levels <- function(covariates, data) {
 
 # ---- pooling --------------------------------------------------------------------
 
-# Rubin's rules, for the terms that every copy could estimate: one that is infinite in some copy has no average.
-# One copy gives its own estimate and covariance back.
-rubin <- function(effects) {
+# Rubin's rules, for the coefficients in `finite`. One copy gives its own estimate and covariance back.
+rubin <- function(effects, finite = names(effects[[1]]$b)) {
   m <- length(effects)
-  terms <- Reduce(intersect, lapply(effects, function(copy) names(copy$b)))
+  terms <- intersect(finite, names(effects[[1]]$b))
   estimates <- do.call(rbind, lapply(effects, function(copy) copy$b[terms]))
   within <- Reduce(`+`, lapply(effects, function(copy) copy$V[terms, terms, drop = FALSE])) / m
   if (m == 1) return(list(b = estimates[1, ], V = within, df = Inf))
@@ -341,16 +428,6 @@ outcome_problem <- function(kind, y) {
   ""
 }
 
-# The check after the fit, for what the groups above do not show, such as a number that separates the outcome. Its
-# coefficient grows until the optimizer stops. The limit: over the range of the term, a factor of e^10 (22,000).
-# The standard error is no test: it is also large when two exposures nearly agree, and small in a quasi-Poisson model.
-LARGEST_EFFECT <- 10
-infinite_columns <- function(b, X) {
-  shared <- intersect(names(b), colnames(X))
-  range_of <- apply(X[, shared, drop = FALSE], 2, function(v) diff(range(v)))
-  shared[abs(b[shared]) * range_of > LARGEST_EFFECT]
-}
-
 # The coefficients of a fit that reached a maximum. Any other fit is an error.
 accepted_effects <- function(fit) {
   if (did_not_converge(fit)) stop("did not converge")
@@ -360,65 +437,102 @@ accepted_effects <- function(fit) {
   effects
 }
 
+# The design: one column per coefficient, and the term of each column. of_rows() gives the design of any other rows.
+design_of <- function(names, data) {
+  frame <- model.frame(reformulate(if (length(names)) names else "1"), data)
+  X <- model.matrix(terms(frame), frame)
+  list(X = X, term_of = setNames(c("(Intercept)", names)[attr(X, "assign") + 1], colnames(X)), of_rows = function(rows)
+    model.matrix(terms(frame), model.frame(terms(frame), rows, na.action = na.pass, xlev = .getXlevels(terms(frame), frame))))
+}
+
 # What one copy can estimate, before the fit. `model` holds what all copies share (see fit_model).
-#   data        the rows, with their fixed effect in the column certain and the starting values in start
-#   X           the design of the rows without a certain outcome, and term_of, the term of each of its columns
-#   identified  the columns whose coefficients these rows determine
-#   unknown     the reason for each term that has no such coefficient, named by the term
+#   data            the rows, with their fixed effect in the column certain and the starting values in start
+#   terms           the terms to fit. One that adds nothing to the ones before it is left out
+#   finite          the columns of the design whose coefficients have a finite estimate
+#   unknown         the reason for each term that has none, named by the term
+#   n_certain, df   the rows with a certain outcome, and the degrees of freedom left by all coefficients, infinite ones too
+#   certain_effect  the fixed effect of any rows, NA for a row that this copy says nothing about
 what_can_be_estimated <- function(kind, model, data) {
   adjusted <- c(model$exposures, model$covariates)
-  groups <- certain_groups(kind, event_rows(kind, data[[model$outcome]]), adjusted, data)
+  event <- event_rows(kind, data[[model$outcome]])
+  groups <- certain_groups(kind, event, adjusted, data)
   data$certain <- certain_effect(groups, adjusted, data)
   data$start <- data$certain + if (kind %in% c("nb_glm", "quasi_glm")) log(mean(data[[model$outcome]])) else 0
 
-  terms <- c(adjusted, model$also)
-  X <- model.matrix(reformulate(if (length(terms)) terms else "1"), data)
-  term_of <- setNames(c("(Intercept)", terms)[attr(X, "assign") + 1], colnames(X))
-  X <- X[data$certain == 0, , drop = FALSE]
-  identified <- identified_columns(X)
+  open <- data$certain == 0
+  design <- design_of(c(adjusted, model$also), data)
+  X <- design$X[open, , drop = FALSE]
+  time <- if (kind %in% c("cox", "finegray")) time_at_risk(kind, model, data)
+  perfect <- predicted_perfectly(kind, event[open])
+  finite <- if (perfect) character(0) else finite_columns(pulls(kind, event[open], X, time[open, ]))
+  not_identified <- if (perfect) PERFECT
+                    else if (length(groups)) paste0(paste(vapply(groups, describe_group, "", kind), collapse = "; "), ": no finite estimate")
+                    else "the terms cannot be told apart"
+  unknown <- unknown_terms(design$term_of, identified_columns(X), finite, not_identified)
+  if (!is.null(time)) unknown <- unknown[names(unknown) != "(Intercept)"]             # a hazard model has none
 
-  unknown <- setdiff(term_of, term_of[identified])
-  if (kind %in% c("cox", "finegray")) unknown <- setdiff(unknown, "(Intercept)")      # these models have none
-  reason <- if (length(groups)) paste0(paste(vapply(groups, describe_group, "", kind), collapse = "; "), ": no finite estimate")
-            else "the terms cannot be told apart"
-  list(data = data, X = X, term_of = term_of, identified = identified, unknown = setNames(rep(reason, length(unknown)), unknown),
-       certain_effect = function(rows) certain_effect(groups, adjusted, rows))
+  list(data = data, terms = setdiff(design$term_of[independent_columns(X)], "(Intercept)"), finite = finite, unknown = unknown,
+       n_certain = sum(!open), df = nrow(data) - qr(design$X)$rank,
+       certain_ever_at_risk = is.null(time) || perfect || any(time$until[!open] >= min(time$until[event])),
+       certain_effect = function(rows) {
+         effect <- certain_effect(groups, adjusted, rows)
+         if_else(effect == 0 & !described_by(X, design$of_rows(rows)), NA, effect)
+       })
 }
 
-# The right side of the formula. A term that adds nothing to the ones before it is left out.
+PERFECT    <- "the covariates predict the outcome perfectly"
+SEPARATION <- "the data pull it one way only (separation)"
+
+# A term is unknown when no column of it has a finite coefficient, or when the coefficient of any column is infinite.
+unknown_terms <- function(term_of, identified, finite, not_identified) {
+  infinite <- term_of[setdiff(identified, finite)]
+  unknown <- setdiff(term_of, setdiff(term_of[finite], infinite))
+  setNames(if_else(unknown %in% infinite & not_identified != PERFECT, SEPARATION, not_identified), unknown)
+}
+
+# Why a copy with these unknown terms is not fitted, or "". An infinite effect of
+# the days, and of the intercept with it, is no reason: the other terms keep their estimates.
+copy_problem <- function(model, unknown) {
+  if (PERFECT %in% unknown) return(PERFECT)
+  if (length(model$exposures) && all(model$exposures %in% names(unknown)))
+    return(paste0("no exposure can be estimated, ", unknown[[model$exposures[1]]]))
+  separated <- setdiff(names(unknown)[unknown == SEPARATION], c("(Intercept)", model$also))
+  if (length(separated)) paste("no finite estimate of", paste(separated, collapse = ", "), "(separation)") else ""
+}
+
+# The right side of the formula. crr() has no offset, so it estimates the size of the fixed effect. It cannot do so when all
+# these rows leave before the first event. They are in no risk set then, and need no effect.
 right_side <- function(kind, model, copy) {
-  terms <- setdiff(copy$term_of[independent_columns(copy$X)], "(Intercept)")
-  fixed <- if (any(copy$data$certain != 0)) if (kind == "finegray") "certain" else "offset(certain)"   # crr() has no offset
-  c(in_units(terms, model$units), fixed, model$cluster)
+  fixed <- if (kind != "finegray") "offset(certain)" else if (copy$certain_ever_at_risk) "certain"
+  c(in_units(copy$terms, model$units), if (copy$n_certain) fixed, model$cluster)
 }
 
-# Everything the pooling needs from one copy, and its warnings. effects is NULL when the fit failed.
+# Everything the pooling needs from one copy, and its warnings. effects is missing when the fit failed.
 fit_copy <- function(kind, model, data) {
   messages <- character(0)
-  tryCatch(
+  copy <- NULL
+  result <- tryCatch(
     withCallingHandlers({
       copy <- what_can_be_estimated(kind, model, data)
-      unknown <- copy$unknown
-      if (length(unknown)) messages <- paste0(paste(names(unknown), collapse = ", "), " not estimable, ", unknown[[1]])
-      if (length(model$exposures) && all(model$exposures %in% names(unknown))) stop("no exposure can be estimated, ", unknown[[1]])
+      messages <- vapply(unique(copy$unknown), function(reason)
+        paste0(paste(names(copy$unknown)[copy$unknown == reason], collapse = ", "), " not estimable, ", reason), "")
+      problem <- copy_problem(model, copy$unknown)
+      if (problem != "") stop(problem)
 
       terms <- right_side(kind, model, copy)
       fit <- fit_once(kind, reformulate(if (length(terms)) terms else "1", model$response), copy$data)
-      effects <- in_own_units(accepted_effects(fit), model$units)
-      kept <- intersect(names(effects$b), copy$identified)
-      separated <- infinite_columns(effects$b[kept], copy$X[, !copy$term_of %in% model$also, drop = FALSE])
-      if (length(separated)) stop("no finite estimate of ", paste(separated, collapse = ", "), " (separation)")
-      list(effects = list(b = effects$b[kept], V = effects$V[kept, kept, drop = FALSE]),
-           unknown = unknown, n_certain = sum(copy$data$certain != 0),
+      if (kind == "quasi_glm") fit$df.residual <- copy$df        # the dispersion of the full model
+      list(effects = in_own_units(accepted_effects(fit), model$units),
            hospital_variance = hospital_variance(fit), estimator = estimator(fit),
-           per_fit = if (!is.null(model$per_fit)) model$per_fit(fit, copy$data, copy$certain_effect), messages = messages)
+           per_fit = if (!is.null(model$per_fit)) model$per_fit(fit, copy$data, copy$certain_effect))
     }, warning = function(w) {
       # coxph() only warns when it has no answer.
       if (grepl("Ran out of iterations|may be infinite", conditionMessage(w))) stop("did not converge: ", conditionMessage(w))
       messages <<- c(messages, conditionMessage(w))
       invokeRestart("muffleWarning")
     }),
-    error = function(e) list(messages = c(messages, paste("not fitted:", conditionMessage(e)))))
+    error = function(e) { messages <<- c(messages, paste("not fitted:", conditionMessage(e))); NULL })
+  c(result, copy[c("finite", "unknown", "n_certain")], list(messages = unname(messages)))
 }
 
 # The copies are independent, so they run at the same time. Windows cannot fork: one after the other there.
@@ -436,7 +550,8 @@ in_parallel <- function(copies, one) {
 #            so the observed data give the complete-case model and imputed copies the main one.
 # also       terms that are neither exposure nor covariate (the baseline hazard)
 # per_fit    optional function(fit, data, certain_effect): what the script needs from each fit. certain_effect(rows)
-#            gives the fixed effect of any rows, which a prediction for them needs in the column `certain`
+#            gives the fixed effect of any rows, which a prediction for them needs in the column `certain`. It is NA when the
+#            data say nothing about such a row
 fit_model <- function(name, kind, outcome, exposures, covariates, data, response = outcome, also = NULL,
                       hospital = TRUE, per_fit = NULL) {
   started <- Sys.time()
@@ -486,15 +601,26 @@ fit_model <- function(name, kind, outcome, exposures, covariates, data, response
     fits <- fit_all(kind)
   }
   messages <- c(messages, unlist(lapply(fits, `[[`, "messages")))
-  fits <- Filter(function(fit) !is.null(fit$effects), fits)
-  status <- if (!length(fits)) "not fitted" else if (length(fits) < length(copies)) "fitted on some copies" else "fitted"
 
-  # Terms that some copy could not estimate. The covariates among them were used: the adjustment is complete.
-  unknown <- c(character(0), unlist(lapply(fits, `[[`, "unknown")))
+  # An estimate that is infinite in one copy has no average, so it is unknown, also when that copy was not fitted.
+  checked <- Filter(function(fit) !is.null(fit$finite), fits)
+  finite <- Reduce(intersect, lapply(checked, `[[`, "finite"))
+  unknown <- c(character(0), unlist(lapply(checked, `[[`, "unknown")))
   unknown <- unknown[!duplicated(names(unknown))]
+  n_certain <- max(0, unlist(lapply(checked, `[[`, "n_certain")))
+  fits <- Filter(function(fit) !is.null(fit$effects), fits)
+  n_fitted <- length(fits)
+  # Rubin's rules need every copy. The copies that could be fitted are a selection, and their average can be biased.
+  if (n_fitted && n_fitted < length(copies)) {
+    messages <- c(messages, paste("not fitted: only", n_fitted, "of", length(copies), "copies have an estimate"))
+    fits <- list()
+  }
+  status <- if (length(fits)) "fitted" else "not fitted"
+
+  # The covariates among the unknown terms were used: the adjustment is complete.
   checks <- mutate(checks, reason = if_else(covariate %in% names(unknown), unname(unknown[covariate]), reason))
 
-  pooled <- if (length(fits)) rubin(lapply(fits, `[[`, "effects"))
+  pooled <- if (length(fits)) rubin(lapply(fits, `[[`, "effects"), finite)
   estimated <- intersect(exposures, names(pooled$b))
   tidy <- if (length(fits)) bind_rows(ratio_table(pooled), no_estimates(union(setdiff(exposures, estimated), names(unknown))))
           else no_estimates(if (length(exposures)) exposures else "(Intercept)")
@@ -522,8 +648,8 @@ fit_model <- function(name, kind, outcome, exposures, covariates, data, response
       reference_levels = reference_levels(used, bind_rows(lapply(copies, select, any_of(c(used, "icu_type"))))), family = unname(FAMILY[kind]), estimator = result$estimator,
       random_effects = if (is.null(cluster)) "none" else cluster, se_method = "model-based",
       missing_data = if (length(copies) > 1) "multiple imputation" else "complete rows", n_copies = length(copies),
-      n_copies_fitted = length(fits), n_rows = nrow(d),
-      n_rows_certain = max(0, unlist(lapply(fits, `[[`, "n_certain"))), n_hospitalizations = n_distinct(d$hospitalization_id),
+      n_copies_fitted = n_fitted, n_rows = nrow(d),
+      n_rows_certain = n_certain, n_hospitalizations = n_distinct(d$hospitalization_id),
       n_events = if (is.factor(events)) sum(events == "extubated") else if (all(events %in% 0:1)) sum(events) else NA_real_,
       n_hospitals = result$n_hospitals, status = status),
     checks = mutate(checks, model = name, .before = 1),

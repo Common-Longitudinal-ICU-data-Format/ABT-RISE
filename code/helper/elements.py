@@ -77,16 +77,23 @@ def names_at_site(table: str, wanted: list[str], cfg: dict, p: Params) -> list[s
     return found or ["none of the wanted categories"]  # keeps the filter valid, matches no row
 
 
+def with_missing_columns(df: pl.DataFrame, table: str, p: Params) -> pl.DataFrame:
+    """Add the columns of clif_tables that the site does not have, empty and with the right type."""
+    def kind(column):
+        if column == "tracheostomy":
+            return pl.Boolean
+        number = column.endswith(("_set", "_obs", "_value")) and column not in ("categorical_value", "text_value")
+        return pl.Float64 if number else pl.Utf8
+
+    spec = p("clif_tables")[table]
+    return df.with_columns(pl.lit(None, kind(c)).alias(c) for c in spec["required"] + spec["optional"] if c not in df.columns)
+
+
 def standardize(df: pl.DataFrame, table: str, p: Params, audit: list, wanted: list[str] = ()) -> pl.DataFrame:
     """Add missing optional columns as null, apply the vocabulary, and log availability."""
     spec = p("clif_tables")[table]
     absent = [c for c in spec["required"] + spec["optional"] if c not in df.columns]
-    df = df.with_columns(
-        pl.lit(None).cast(
-            pl.Boolean if c == "tracheostomy" else pl.Float64 if c.endswith(("_set", "_obs", "_value")) and c not in ("categorical_value", "text_value")
-            else pl.Utf8).alias(c)
-        for c in absent
-    )
+    df = with_missing_columns(df, table, p)
     df = df.with_columns(_standard(c, p).alias(c) for c in df.columns if c in STANDARD_COLUMNS)
     df = df.with_columns(pl.col(pl.Datetime).dt.cast_time_unit("us"))
 

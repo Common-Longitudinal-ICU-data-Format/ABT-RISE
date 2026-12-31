@@ -83,7 +83,7 @@ def doses(meds: pl.DataFrame, p: Params) -> pl.DataFrame:
         *(dose(n) for n in all_medications(p)), *(unconverted(n) for n in p("medications.nee_weights")))
 
 
-GROUPS = ("medications.sedatives", "medications.opioids", "medications.paralytics", "medications.nee_weights")
+GROUPS = ("medications.sedatives", "medications.allowed_during_sat", "medications.opioids", "medications.paralytics", "medications.nee_weights")
 
 
 def entry_gaps(doses: pl.DataFrame, p: Params) -> pl.DataFrame:
@@ -97,6 +97,8 @@ def entry_gaps(doses: pl.DataFrame, p: Params) -> pl.DataFrame:
     hours_to_next = (time.shift(-1).over(ID) - time).dt.total_seconds() / 3600
     rows = []
     for group in GROUPS:
+        if not p(group):
+            continue
         gaps = pl.concat([
             doses.filter(pl.col(drug).is_not_null()).sort(KEY)
             .select(pl.col(drug).alias("dose"), hours_to_next.alias("hours"))

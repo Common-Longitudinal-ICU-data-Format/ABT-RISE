@@ -8,6 +8,8 @@
 #                                         or up to landmark_hours after intubation
 #   death_28d_linked, VFD_28_linked       death by the recorded death time (the plan)
 #   death_28d_disposition, VFD_28_disposition   expired discharge (shared with CLIF Compass)
+#                                         In both, a discharge to hospice counts as a death.
+#   <endpoint>_deaths_only                the same without the discharges to hospice
 #   liberation_event, liberation_time     final sustained liberation, death or censoring
 #   index_imv_hours, landmark_hours
 
@@ -87,30 +89,19 @@ days_model <- function(d, terms, clustered) {
                  variance = if (by_hospital) "hospital HC1" else "HC3")
 }
 
-# Odds of death within 28 days, with a hospital random intercept when there are several hospitals.
-mortality_model <- function(d, terms, clustered) {
-  rhs <- varying_terms(d, terms)
-  hospitals <- length(unique(d$hospital_id))
-  if (n_distinct(d$death_28d) < 2 || !length(rhs))
-    return(unavailable(d, "odds ratio", "No variation in mortality or predictors"))
-  if (clustered && hospitals > 1) {
-    fit <- lme4::glmer(reformulate(c(rhs, "(1 | hospital_id)"), "death_28d"), data = d, family = binomial(),
-                       control = lme4::glmerControl(optimizer = "bobyqa"))
-    result <- broom.mixed::tidy(fit, effects = "fixed", conf.int = TRUE, exponentiate = TRUE)
-    result$singular <- lme4::isSingular(fit)
-  } else {
-    fit <- glm(reformulate(rhs, "death_28d"), data = d, family = binomial())
-    result <- broom::tidy(fit, conf.int = TRUE, exponentiate = TRUE)
-  }
-  mutate(result, scale = "odds ratio", n = nrow(d), n_hospitals = hospitals)
+# Odds of death within 28 days, with a hospital random intercept when there are several hospitals. fit_model()
+# (models.R) checks for separation, as in the models of the plan: an infinite odds ratio is reported as not estimable.
+mortality_model <- function(d, name, exposures, clustered) {
+  fitted <- fit_model(paste0("A4_mortality_28d_", name), "logistic", "death_28d", exposures, ADJUSTMENT, d, hospital = clustered)
+  mutate(fitted$tidy, scale = "odds ratio", n = fitted$n, n_hospitals = fitted$n_hospitals)
 }
 
 # The three views of one data set: days in everyone, odds of death, days in survivors.
-analyse_vfd <- function(d, sat = "SAT_prop_final_primary", sbt = "SBT_prop_final_2min", clustered = TRUE) {
+analyse_vfd <- function(d, name, sat = "SAT_prop_final_primary", sbt = "SBT_prop_final_2min", clustered = TRUE) {
   d <- d[complete.cases(d[c(sat, sbt)]), , drop = FALSE]
   terms <- c(sat, sbt, ADJUSTMENT)
   list(overall   = days_model(d, terms, clustered),
-       mortality = mortality_model(d, terms, clustered),
+       mortality = mortality_model(d, name, c(sat, sbt), clustered),
        survivors = days_model(d[d$death_28d == 0, , drop = FALSE], terms, clustered))
 }
 
@@ -131,13 +122,16 @@ liberation_model <- function(x) {
   }
   weighted <- finegray(reformulate(c(terms, "cluster_id"), "Surv(followup, liberation_event)"),
                        data = d, etype = "extubated")
-  model <- coxph(reformulate(terms, "Surv(fgstart, fgstop, fgstatus)"),
-                 data = weighted, weights = fgwt, cluster = cluster_id, ties = "breslow")
+  # coxph() warns when a hazard ratio is infinite. Then there is no estimate to report.
+  tidy <- tryCatch(
+    broom::tidy(coxph(reformulate(terms, "Surv(fgstart, fgstop, fgstatus)"),
+                      data = weighted, weights = fgwt, cluster = cluster_id, ties = "breslow"), conf.int = TRUE, exponentiate = TRUE),
+    warning = function(w) unavailable(d, "subdistribution hazard ratio", conditionMessage(w)))
 
   incidence <- survfit(Surv(followup, liberation_event) ~ 1, data = d, se.fit = FALSE)
   curve <- daily_probabilities(incidence, seq_len(floor(28 - start)), c("extubated", "died"))
   curve$day <- curve$day + start
-  list(tidy = broom::tidy(model, conf.int = TRUE, exponentiate = TRUE), curve = curve, n = nrow(d))
+  list(tidy = tidy, curve = curve, n = nrow(d))
 }
 
 # Probability of each state on each whole day. Never exports an individual transition time.

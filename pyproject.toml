@@ -1,7 +1,7 @@
 [project]
 name = "abt-rise"
 version = "0.1.0"
-description = "Add your description here"
+description = "Awakening & Breathing Trial Rule-based ICU Signature from EHR"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

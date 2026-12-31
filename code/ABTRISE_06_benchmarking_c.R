@@ -92,7 +92,8 @@ cat("\n")
 
 # What the script needs from each fit: the reference patient's linear predictor, the hospital
 # effects with their conditional variance, and the patient share of the residual variance.
-# A reference patient of a group in which nobody was delivered has the rate 0: -Inf on the log scale (see models.R).
+# A reference patient of a group in which nobody was delivered has the rate 0: -Inf on the log scale (see models.R). One with a
+# combination of covariates that the data say nothing about has no rate: NA.
 hospital_estimates <- function(reference) function(fit, data, certain_effect) {
   reference$certain <- certain_effect(reference)
   if (inherits(fit, "glmerMod")) {
@@ -105,12 +106,20 @@ hospital_estimates <- function(reference) function(fit, data, certain_effect) {
   }
   expected <- predict(fit, type = "response")
   residual <- (data$delivered - expected) / sqrt(expected * (1 - expected) + 1e-8)
-  list(reference = if (reference$certain == 0) at_reference else sign(reference$certain) * Inf, hospitals = hospitals,
+  list(reference = if (reference$certain %in% 0) at_reference else sign(reference$certain) * Inf, hospitals = hospitals,
        var_patient = var(tapply(residual, data$hospitalization_id, mean)), var_total = var(residual))
 }
 
-# The mean over the copies. A rate that is certain in some copies only has no mean.
+# The mean over the copies. A rate that is certain or unknown in some copies only has no mean.
 mean_reference <- function(values) if (n_distinct(is.finite(values)) > 1) NA_real_ else mean(values)
+
+# One row per known hospital.
+raw_rates <- function(days) {
+  days %>%
+    filter(!is.na(hospital_id)) %>%
+    group_by(hospital_id = as.character(hospital_id)) %>%
+    summarise(n_eligible = n(), n_delivered = sum(delivered), raw_rate = mean(delivered), .groups = "drop")
+}
 
 # Hospital rates. The BLUP is an empirical Bayes estimate: small hospitals shrink towards the mean.
 # risk_adj_rate is the delivery rate of the reference patient at that hospital (Rogers et al. 2013).
@@ -118,10 +127,7 @@ mean_reference <- function(values) if (n_distinct(is.finite(values)) > 1) NA_rea
 # compare hospitals with each other and are too narrow for the rate itself.
 # Over imputed copies: the mean, and the variance within plus between copies.
 hospital_rates <- function(label, model, days) {
-  raw <- days %>%
-    filter(!is.na(hospital_id)) %>%
-    group_by(hospital_id = as.character(hospital_id)) %>%
-    summarise(n_eligible = n(), n_delivered = sum(delivered), raw_rate = mean(delivered), .groups = "drop")
+  raw <- raw_rates(days)
   copies <- bind_rows(lapply(model$per_fit, function(fit) if (!is.null(fit$hospitals)) mutate(fit$hospitals, reference = fit$reference)))
   if (!nrow(copies)) {   # one hospital, or no model: the raw rate only
     return(mutate(raw, trial = label, blup = NA_real_, blup_se = NA_real_, risk_adj_rate = NA_real_,
@@ -179,7 +185,7 @@ run_a6 <- function(label, trial, days, observed, covariates = covariates_a6) {
 
 # The reference patient, one row per covariate, with the delivery rate at an average hospital.
 # used is FALSE for a covariate that the model does not have. ref_rate is 0 when the reference patient belongs to a group
-# in which nobody was delivered.
+# in which nobody was delivered, and empty when the data say nothing about such a patient.
 reference_profile <- function(label, reference, model) {
   rate <- if (length(model$per_fit)) plogis(mean_reference(vapply(model$per_fit, `[[`, 0, "reference"))) else NA_real_
   tibble(trial = label, covariate = names(reference), value = vapply(reference, as.character, ""),
@@ -273,12 +279,13 @@ cat("\n")
 cat("-- 6.4 CCC + Bland-Altman: EHR vs. flowsheet agreement\n\n")
 
 run_a6_ccc <- function(trial_label, alg_var, flowsheet_var,
-                        elig_var, data = df_pp) {
+                        elig_var, data = documented_days[[trial_label]]) {
 
   # Hospital-level rates: algorithm vs. flowsheet
-  # Only hospitals with >= 1 eligible day with non-missing flowsheet data
+  # Only the hospital-years that chart the trial, as in Analysis 2 (D-61): a hospital that never charts would enter with a rate of 0.
   hosp_rates <- data %>%
     filter(.data[[elig_var]] == 1L,
+           !is.na(hospital_id),
            !is.na(.data[[flowsheet_var]]),
            !is.na(.data[[alg_var]])) %>%
     group_by(hospital_id) %>%
@@ -689,16 +696,8 @@ if (!is.null(figs_sbt)) {
 # Raw delivery rates by hospital -- for CC figure overlay if needed
 export_csv(
   bind_rows(
-    df_a6_sat %>%
-      group_by(hospital_id) %>%
-      summarise(trial = "SAT", n_eligible = n(),
-                n_delivered = sum(delivered),
-                raw_rate = mean(delivered), .groups = "drop"),
-    df_a6_sbt %>%
-      group_by(hospital_id) %>%
-      summarise(trial = "SBT", n_eligible = n(),
-                n_delivered = sum(delivered),
-                raw_rate = mean(delivered), .groups = "drop")
+    raw_rates(df_a6_sat) %>% mutate(trial = "SAT", .after = hospital_id),
+    raw_rates(df_a6_sbt) %>% mutate(trial = "SBT", .after = hospital_id)
   ),
   "A6_benchmark_outcomes/figures", "A6_raw_rates_by_hospital.csv"
 )
@@ -990,11 +989,11 @@ steps_f2 <- list(
   ),
   list(
     main_txt  = sprintf(
-      "%s Hospitalizations\nAfter Zero Vent-Day Exclusion",
+      "%s Hospitalizations\nWith a Ventilator Day",
       format(f2_post_zv, big.mark = ",")
     ),
     excl_txt  = sprintf(
-      "%s Hospitalizations Excluded\nZero algorithm-captured vent days",
+      "%s Hospitalizations Excluded\nNever at risk in Analysis 3:\nno ventilator day",
       format(f2_n_zv_excl, big.mark = ",")
     ),
     split_txts = NULL
@@ -1015,7 +1014,7 @@ steps_f2 <- list(
     excl_txt   = NULL,
     split_txts = c(
       analysis_box("Analysis 4\n(VFD-28 Two-Part Model)", "A4", "File2"),
-      analysis_box("Analysis 5\n(ICU LOS / Mortality)", "A5", "File2")
+      analysis_box("Analysis 5\n(Index ICU Admission LOS /\nDeath or Hospice Discharge)", "A5", "File2")
     )
   )
 )

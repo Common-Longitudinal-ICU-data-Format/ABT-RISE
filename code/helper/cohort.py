@@ -124,6 +124,22 @@ def select_cohort(hosp, adt, resp, p: Params, site: str):
 
 
 # -- ventilation episodes (P5, P6, P8, P30) -----------------------------------
+def known_devices(resp: pl.DataFrame, p: Params) -> pl.DataFrame:
+    """Blank the devices that do not say what the patient breathes on, so the device before goes on (V2).
+
+    These are imv.skipped_devices, and a trach collar while no tracheostomy was charted up to then: some
+    sites chart T-piece trials this way. A site that never charts the tracheostomy flag keeps its trach collars.
+    """
+    device, time = pl.col("device_category"), pl.col("recorded_dttm")
+    flagged = pl.col("tracheostomy").cast(pl.Boolean).fill_null(False)
+    skip = device.is_in(p("imv.skipped_devices"))
+    if p("imv.trach_collar_needs_flag") and resp.select(flagged.any()).item():
+        first_flag = pl.when(flagged).then(time).min().over(ID)
+        skip = skip | ((device == p("imv.trach_collar_device")) & ~(first_flag <= time).fill_null(False))
+    return resp.with_columns(
+        pl.when(~skip.fill_null(False)).then(name).alias(name) for name in ("device_category", "device_name"))
+
+
 def _device_rows(resp: pl.DataFrame, p: Params) -> pl.DataFrame:
     """Rows that carry a device (or trach) with the forward checks of P30."""
     open_min, close_min = p("imv.intubation_stable_min"), p("imv.extubation_stable_min")
@@ -222,30 +238,36 @@ def follow_ventilation(candidates, index_episode, resp, adt, p: Params):
 
     Outcome: extubated (device change), tracheostomy, died on the ventilator, or left the
     hospital on the ventilator. When the last ventilator record is more than imv.outcome_max_gap_hours
-    before death or discharge, the outcome is "end not charted" and the time is that record. Between intubation and outcome the patient must be in one ICU
-    stay for cohort.min_icu_hours_ventilated without a break. That stay becomes the index ICU
-    stay. Intubation and outcome can be anywhere. Returns (cohort, CONSORT nodes).
+    before death or discharge, the outcome is "end not charted" and the time is that record.
+    The death is the linked one (D-49), as in File 2 and in the outcome of the day. Nothing charted after it
+    counts, so the last ventilator day holds the death.
+
+    Kept when the patient was in one ICU stay for cohort.min_icu_hours_ventilated without a break between
+    intubation and outcome. That stay becomes the index ICU stay. An extubation must be in an ICU
+    (cohort.extubation_in_icu). The intubation and every other outcome can be anywhere.
+    Returns (cohort, CONSORT nodes).
     """
     need = p("cohort.min_icu_hours_ventilated")
     imv = resp.filter(pl.col("device_category") == p("imv.imv_device")).group_by(ID).agg(pl.col("recorded_dttm").max().alias("_last_imv"))
-    died = in_hospital_death(p, "episode_start")
+    death = pl.when(in_hospital_death(p, "episode_start")).then(linked_death(p, "episode_start"))
     start, stop = pl.col("episode_start"), pl.col("imv_outcome_time")
     ep = (
         candidates.drop("icu_rank", "first_icu_start", "first_icu_end")
         .join(index_episode.select(ID, "episode_start", "episode_end", "trach_transition_time"), on=ID)
         .join(imv, on=ID, how="left")
-        # many sites store death as a date, so it can appear to precede the last ventilator record
-        .with_columns(pl.max_horizontal(
-            "_last_imv", pl.when(died).then(pl.coalesce("death_dttm", "discharge_dttm")).otherwise("discharge_dttm")).alias("_left"))
-        .with_columns((hours(pl.col("_left") - pl.col("_last_imv")) > p("imv.outcome_max_gap_hours")).alias("_lost"))
+        .with_columns(death.alias("_death"), pl.coalesce("episode_end", "trach_transition_time").alias("_off"))
+        .with_columns(pl.coalesce("_death", pl.max_horizontal("_last_imv", "discharge_dttm")).alias("_left"))
+        .with_columns((hours(pl.col("_left") - pl.col("_last_imv")) > p("imv.outcome_max_gap_hours")).alias("_lost"),
+                      (pl.col("_death") <= pl.col("_off")).fill_null(False).alias("_dead_before_off"))
         .with_columns(
-            pl.when(pl.col("episode_end").is_not_null()).then(pl.lit("extubated"))
+            pl.when("_dead_before_off").then(pl.lit("died on ventilator"))
+            .when(pl.col("episode_end").is_not_null()).then(pl.lit("extubated"))
             .when(pl.col("trach_transition_time").is_not_null()).then(pl.lit("tracheostomy"))
             .when("_lost").then(pl.lit("end not charted"))
-            .when(died).then(pl.lit("died on ventilator"))
+            .when(pl.col("_death").is_not_null()).then(pl.lit("died on ventilator"))
             .otherwise(pl.lit("discharged on ventilator")).alias("imv_outcome"),
-            pl.coalesce("episode_end", "trach_transition_time", pl.when("_lost").then("_last_imv").otherwise("_left"))
-            .alias("imv_outcome_time"))
+            pl.when("_dead_before_off").then("_death")
+            .otherwise(pl.coalesce("_off", pl.when("_lost").then("_last_imv").otherwise("_left"))).alias("imv_outcome_time"))
     )
     stays = (
         icu_blocks(adt, p).filter(pl.col("icu_out_dttm").is_not_null())
@@ -266,15 +288,20 @@ def follow_ventilation(candidates, index_episode, resp, adt, p: Params):
         .sort(ID, "in_dttm").unique(ID, keep="last", maintain_order=True)
         .select(ID, pl.col("location_category").alias("intubation_location"))
     )
-    kept = (
+    enough = (
         ep.join(index, on=ID).join(total, on=ID).join(place, on=ID, how="left")
         .with_columns(hours(stop - start).alias("imv_to_outcome_hours"))
         .with_columns((pl.col("imv_to_outcome_hours") - pl.col("_icu_total")).clip(0).alias("imv_hours_outside_icu"))
-        .drop("episode_start", "episode_end", "trach_transition_time", "_last_imv", "_left", "_lost", "_icu_total").sort(ID)
+        .drop("episode_start", "episode_end", "trach_transition_time", "_last_imv", "_death", "_off", "_dead_before_off",
+              "_left", "_lost", "_icu_total").sort(ID)
     )
+    outside = (pl.col("imv_outcome") == "extubated") & (pl.col("imv_outcome_in_icu") == 0)
+    kept = enough.filter(~outside) if p("cohort.extubation_in_icu") else enough
     why = [consort.line("no_episode", f"No ventilation that lasted {p('imv.intubation_stable_min')} min before another device or tracheostomy",
                         candidates.height - ep.height),
-           consort.line("short_icu_imv", f"Fewer than {need} continuous ICU hours between intubation and outcome", ep.height - kept.height)]
+           consort.line("short_icu_imv", f"Fewer than {need} continuous ICU hours between intubation and outcome", ep.height - enough.height),
+           *([consort.line("extubated_outside_icu", "Extubated outside the ICU", enough.height - kept.height)]
+             if p("cohort.extubation_in_icu") else [])]
     return kept, [
         consort.exclusion("not_followed", candidates.height - kept.height, why),
         consort.box("cohort", consort.line("hospitalizations", "Hospitalizations in the cohort", kept.height),
@@ -282,8 +309,13 @@ def follow_ventilation(candidates, index_episode, resp, adt, p: Params):
 
 
 def first_episode(index_episode, resp, cohort, p: Params) -> pl.DataFrame:
-    """Intubation and extubation columns, one row per cohort hospitalization."""
-    ep = cohort.select(ID, "admission_dttm", "first_icu_start").join(index_episode, on=ID, how="left")
+    """Intubation and extubation columns, one row per cohort hospitalization.
+
+    A tube charted out after the death is no extubation (follow_ventilation).
+    """
+    died = pl.col("imv_outcome") == "died on ventilator"
+    ep = cohort.select(ID, "admission_dttm", "first_icu_start", "imv_outcome").join(index_episode, on=ID, how="left")
+    ep = ep.with_columns(pl.when(~died).then(name).alias(name) for name in ("episode_end", "device_after", "trach_transition_time"))
 
     # Low flow charted on an IMV row: used only to grade the extubation time (2.22).
     co_charted = ((pl.col("device_category") == p("imv.imv_device")) & (pl.col("lpm_set") > 0)).fill_null(False)
@@ -333,7 +365,7 @@ def first_episode(index_episode, resp, cohort, p: Params) -> pl.DataFrame:
 DAY_STATUS = {
     "not_ventilated": "Not on invasive ventilation during the night",
     "intubated_in_night": "Intubated during the night, too few ventilated hours",
-    "extubated_in_night": "Extubated, died or discharged during the night, too few ventilated hours",
+    "extubated_in_night": "Extubated, died or discharged before the end of the night",
     "after_trach": "First ventilation ended by tracheostomy or trach collar (that night or earlier)",
     "other_episode": "Ventilated, but not in the first ICU ventilation (reintubated)",
 }
@@ -344,7 +376,7 @@ def icu_days(cohort: pl.DataFrame, resp: pl.DataFrame, p: Params) -> pl.DataFram
 
     The night runs from start_hour on the evening before to end_hour on the day. A day is a
     vent day when the followed ventilation covers at least min_imv_hours of that night, in
-    the ICU or not. icu_day 1 is the day of ICU arrival; earlier days are 0, -1, ... One
+    the ICU or not, and is still on at end_hour (night_window.outcome_until_night_end). icu_day 1 is the day of ICU arrival; earlier days are 0, -1, ... One
     ventilation has one start and one end, so vent days are consecutive; a gap raises an error.
     """
     zone = cohort.schema["first_icu_start"].time_zone
@@ -374,6 +406,8 @@ def icu_days(cohort: pl.DataFrame, resp: pl.DataFrame, p: Params) -> pl.DataFram
         (pl.len() > 0).alias("imv_in_night"),
         in_episode.fill_null(False).any().alias("index_imv_in_night"))
     short = hours(pl.min_horizontal("_stop", "night_end") - pl.max_horizontal("intubation_time", "night_start")) < p("night_window.min_imv_hours")
+    if p("night_window.outcome_until_night_end"):
+        short = short | (pl.col("_stop") < pl.col("night_end"))
     days = (
         days.join(charted, on="hosp_id_icu_day", how="left")
         .with_columns(pl.col("imv_in_night", "index_imv_in_night").fill_null(False))
@@ -459,11 +493,35 @@ def in_hospital_death(p: Params, intubation: str) -> pl.Expr:
     return expired | near_discharge.fill_null(False)
 
 
+def death_before_discharge(p: Params, intubation: str) -> pl.Expr:
+    """A death recorded before the intubation, or earlier than the in-hospital window before the discharge."""
+    window = pl.duration(hours=p("death.in_hospital_window_hours"))
+    return (pl.col("death_dttm") < pl.col("discharge_dttm") - window) | (pl.col("death_dttm") < pl.col(intubation))
+
+
+def linked_death(p: Params, intubation: str) -> pl.Expr:
+    """The time of death from two sources that can disagree: the discharge category and the death record (D-49).
+
+    Death records are incomplete and discordant between sources, so the two are combined:
+      - An expired discharge is the death. The patient died in hospital, at the discharge time.
+      - After a live discharge the recorded death counts, unless it lies before that discharge by more
+        than the in-hospital window, or before the intubation. Such a record cannot be right.
+    """
+    expired = pl.col("discharge_category").cast(pl.Utf8).str.to_lowercase() == p("death.expired_category")
+    return pl.when(expired).then("discharge_dttm").when(~death_before_discharge(p, intubation)).then("death_dttm")
+
+
 def death_columns(cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """Needs death_dttm, discharge_dttm, discharge_category and intubation_time."""
-    expired = (pl.col("discharge_category").str.to_lowercase() == p("death.expired_category")).fill_null(False)
+    """Needs death_dttm, discharge_dttm, discharge_category and intubation_time.
+
+    died_or_hospice: died in hospital or discharged to hospice, at any time of the stay (rule 10).
+    """
+    category = pl.col("discharge_category").str.to_lowercase()
+    expired = (category == p("death.expired_category")).fill_null(False)
+    hospice = (category == p("death.hospice_category")).fill_null(False)
     died = pl.col("death_dttm")
     return cohort.with_columns(
+        (in_hospital_death(p, "intubation_time") | hospice).cast(pl.Int8).alias("died_or_hospice"),
         (expired | died.is_not_null()).cast(pl.Int8).alias("death_flag"),
         in_hospital_death(p, "intubation_time").cast(pl.Int8).alias("death_in_hosp"),
         (hours(died - pl.col("intubation_time")) / 24).alias("days_to_death"),
@@ -532,5 +590,6 @@ def outcome_panels(cohort: pl.DataFrame) -> list[dict]:
         consort.panel(
             "hospital_outcome", "Hospital outcome",
             tally("died", "Died in hospital", pl.col("death_in_hosp") == 1),
-            tally("alive", "Discharged alive", pl.col("death_in_hosp") == 0)),
+            tally("hospice", "Discharged to hospice", (pl.col("death_in_hosp") == 0) & (pl.col("died_or_hospice") == 1)),
+            tally("alive", "Discharged alive, not to hospice", pl.col("died_or_hospice") == 0)),
     ]

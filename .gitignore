@@ -1,17 +1,41 @@
 # Data files
+data/
 *.csv
 !docs/*.csv
 ~$*
 *.parquet
-clif_config.json
+*.feather
+*.fst
+*.rds
+*.RData
+
+# Site configuration
+clif_config*.json
+!clif_config_template.json
+
+# Results
 output/
 output_phi/
 output_to_share/
-
-*.pyc
-.Rhistory
 run_log_*.log
+Rplots.pdf
+
+# Python
+.venv/
+__pycache__/
+*.pyc
 *.py.json
+
+# R and RStudio
+.Rprofile
+.Rhistory
+.Ruserdata
+*.Rproj
+.Rproj.user/
+
+# Operating system
+.DS_Store
+Thumbs.db
 
 # Local working area (never commit)
 scratchpad/

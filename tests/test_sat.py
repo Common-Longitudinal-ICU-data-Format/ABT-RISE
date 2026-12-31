@@ -12,7 +12,7 @@ from helper import sat as rules  # noqa: E402
 from helper.params import load_params  # noqa: E402
 
 P = load_params()
-DRUGS = P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")
+DRUGS = P("medications.sedatives") + P("medications.allowed_during_sat") + P("medications.opioids") + P("medications.paralytics")
 WHEN = pl.Datetime("us")
 
 
@@ -51,13 +51,13 @@ NIGHT = [("1 21:00", "imv", PROP), ("2 05:30", "imv", PROP)]
 
 
 # -- eligibility ---------------------------------------------------------------
-def test_eligible_after_five_hours_counted_from_the_window_start():
+def test_eligible_after_six_hours_counted_from_the_window_start():
     out = result(*NIGHT)
-    assert out["is_eligible"] and out["eligible_time"] == t("2 03:00")
+    assert out["is_eligible"] and out["eligible_time"] == t("2 04:00")
 
 
-@pytest.mark.parametrize("start, eligible", [("2 00:00", True), ("2 00:01", False)])
-def test_exactly_five_hours_is_enough(start, eligible):
+@pytest.mark.parametrize("start, eligible", [("1 23:00", True), ("1 23:01", False)])
+def test_exactly_six_hours_is_enough(start, eligible):
     assert result(("1 21:00", "imv", {}), (start, "imv", PROP), ("2 08:00", "imv", PROP))["is_eligible"] is eligible
 
 
@@ -79,11 +79,11 @@ def test_nothing_is_assumed_after_the_last_charted_row():
 def test_days_that_are_not_ventilator_days_are_never_eligible():
     days = day_table().with_columns(pl.lit(False).alias("is_vent_day"))
     out = rules.eligibility(wide_table(*NIGHT), days, P).row(0, named=True)
-    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "not_vent_day")
+    assert (out["is_eligible"], out["eligibility_failure_reason"], out["no_6h_window"]) == (False, "not_vent_day", None)
 
 
 def test_a_lapsed_dose_no_longer_counts_as_running():
-    """The propofol entries end at 01:00 and resume at 05:30: under 5 hours of sedation in the night."""
+    """The propofol entries end at 01:00 and resume at 05:30: under 6 hours of sedation in the night."""
     out = result(NIGHT[0], ("2 01:00", "imv", LAPSED), NIGHT[1])
     assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "too_short")
     assert out["SAT_primary_delivery"] is None
@@ -170,19 +170,62 @@ def test_a_charted_stop_counts_although_another_drug_lapsed_earlier():
     assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_time"]) == (1, t("2 09:00"))
 
 
-@pytest.mark.parametrize("still_running", ["ketamine", "dexmedetomidine"])
-def test_every_continuous_sedative_must_stop(still_running):
-    """DEV-17. The trials interrupted every sedative infusion. Propofol stops, the other sedative runs on."""
-    both = {"propofol": 20.0, still_running: 1.0}
-    other_only = {"propofol": 0.0, still_running: 1.0}
-    out = result(("1 21:00", "imv", both), ("2 05:30", "imv", both),
-                 ("2 09:00", "imv", other_only), ("2 12:00", "imv", other_only))
-    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 0)
+def propofol_stops_while(other_drug):
+    both, other_only = {"propofol": 20.0, other_drug: 1.0}, {"propofol": 0.0, other_drug: 1.0}
+    return [("1 21:00", "imv", both), ("2 05:30", "imv", both), ("2 09:00", "imv", other_only), ("2 12:00", "imv", other_only)]
 
 
-def test_a_patient_on_dexmedetomidine_alone_is_eligible():
+@pytest.mark.parametrize("still_running, delivered", [("ketamine", 0), ("midazolam", 0), ("dexmedetomidine", 1)])
+def test_only_dexmedetomidine_may_keep_running(still_running, delivered):
+    """Rule 1, DEV-17."""
+    out = result(*propofol_stops_while(still_running))
+    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (delivered, delivered)
+
+
+def test_dexmedetomidine_alone_does_not_make_a_day_eligible():
     dex = {"dexmedetomidine": 0.7}
-    assert result(("1 21:00", "imv", dex), ("2 05:30", "imv", dex))["is_eligible"]
+    out = result(("1 21:00", "imv", dex), ("2 05:30", "imv", dex))
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "no_sedation")
+
+
+# -- sensitivity definitions -------------------------------------------------------
+def other_definitions(*rows, extubated=None, episode_end=None):
+    wide = wide_table(*rows)
+    days = day_table(episode_end or extubated).with_columns(pl.lit(t(extubated) if extubated else None, WHEN).alias("extubation_time"))
+    return rules.sensitivities(wide, rules.delivery(wide, rules.eligibility(wide, days, P), P), days, P).row(0, named=True)
+
+
+def test_all_sedatives_off_includes_dexmedetomidine():
+    dex = {"dexmedetomidine": 0.7}
+    out = other_definitions(*propofol_stops_while("dexmedetomidine"))
+    assert (out["SAT_eligible_all_off"], out["SAT_delivered_all_off"]) == (True, 0)
+    out = other_definitions(("1 21:00", "imv", dex), ("2 09:00", "imv", {"dexmedetomidine": 0.0}), ("2 12:00", "imv", {}))
+    assert (out["SAT_eligible_all_off"], out["SAT_delivered_all_off"]) == (True, 1)
+
+
+def test_five_hours_instead_of_six():
+    out = other_definitions(("1 23:30", "imv", PROP), ("2 05:30", "imv", PROP), ("2 09:00", "imv", OFF), ("2 12:00", "imv", OFF))
+    assert (out["SAT_eligible_5h"], out["SAT_delivered_primary_5h"]) == (True, 1)
+
+
+def test_the_modified_sat_on_days_with_a_sedative():
+    """An opioid-only day has no sedative to stop, so it is not in this denominator."""
+    off = ("2 09:00", "imv", OFF), ("2 12:00", "imv", OFF)
+    sedative, opioid = other_definitions(*NIGHT, *off), other_definitions(("1 21:00", "imv", FENT), *off)
+    assert (sedative["SAT_eligible_sedative"], sedative["SAT_delivered_modified_sedative"]) == (True, 1)
+    assert (opioid["SAT_eligible_sedative"], opioid["SAT_delivered_modified_sedative"]) == (False, None)
+
+
+@pytest.mark.parametrize("rows, extubated, delivered", [
+    ([("2 09:00", "imv", OFF), ("2 09:20", "nasal cannula", OFF)], "2 09:20", 1),   # too early for the 30 minutes on IMV
+    ([("2 09:00", "imv", OFF), ("2 09:10", "imv", PROP), ("2 09:20", "nasal cannula", PROP)], "2 09:20", 0),   # restarted before
+    ([("2 09:00", "imv", LAPSED), ("2 09:20", "nasal cannula", LAPSED)], "2 09:20", 0),   # no stop charted
+    ([("2 09:20", "nasal cannula", OFF)], "2 09:20", 0),            # stopped by the extubation, not before it
+    ([("2 09:00", "imv", OFF)], None, 1),                           # an ordinary SAT
+])
+def test_extubated_soon_after_the_stop(rows, extubated, delivered):
+    out = other_definitions(*NIGHT, *rows, ("2 12:00", "nasal cannula" if extubated else "imv", rows[-1][2]), extubated=extubated)
+    assert out["SAT_delivered_or_extubated"] == delivered
 
 
 @pytest.mark.parametrize("restart, delivered, why", [("2 09:30", 1, None), ("2 09:29", 0, "not_held")])
@@ -230,8 +273,8 @@ def test_stop_on_the_next_calendar_day_belongs_to_that_day():
 
 
 def test_stop_at_the_moment_of_eligibility_counts():
-    out = result(("1 21:00", "imv", PROP), ("2 03:00", "imv", OFF), ("2 05:00", "imv", OFF))
-    assert out["is_eligible"] and out["SAT_primary_delivery_time"] == t("2 03:00")
+    out = result(("1 21:00", "imv", PROP), ("2 04:00", "imv", OFF), ("2 05:00", "imv", OFF))
+    assert out["is_eligible"] and out["SAT_primary_delivery_time"] == t("2 04:00")
 
 
 def test_no_delivery_flag_on_a_day_that_is_not_eligible():
@@ -290,6 +333,10 @@ def test_only_death_on_the_ventilator_is_a_competing_event(outcome, event):
     assert (out["RASS0_event"], out["time_to_RASS0_h"]) == (event, 24.0)
 
 
+def test_a_patient_without_any_charted_rass_is_marked():
+    assert (wake([("2 08:00", -3)])["RASS_charted"], wake([])["RASS_charted"]) == (1, 0)
+
+
 def test_time_to_restart():
     out = wake([], rows=[("2 11:00", "imv", FENT), ("2 20:00", "imv", FENT)])
     assert (out["reinit_event"], out["time_to_reinit_h"]) == (1, 2.0)
@@ -299,6 +346,9 @@ def test_time_to_restart():
 @pytest.mark.parametrize("field, text, number, label, count", [
     ("sat_delivery_pass_fail", "Fail", 0.0, 1, 1),        # a charted fail means a trial happened
     ("sat_delivery_pass_fail", "Other", None, 1, 1),
+    ("sat_delivery_pass_fail", "No", 0.0, 0, 1),          # none was done (rule V8)
+    ("sat_delivery_pass_fail", " Not done - agitated", None, 0, 1),
+    ("sat_delivery_pass_fail", "Notified MD, pass", None, 1, 1),   # the whole first word counts
     ("sat_delivery_performed", "Yes", 1.0, 1, 0),
     ("sat_delivery_performed", "No - unstable", 0.0, 0, 0),
     ("sat_screen_pass_fail", "Pass", 1.0, 0, 0),          # screening never counts
@@ -308,7 +358,7 @@ def test_flowsheet_label(field, text, number, label, count):
     charted = pl.DataFrame([("H1", t("2 10:00"), field, number, text)], orient="row", schema={
         "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8,
         "numerical_value": pl.Float64, "categorical_value": pl.Utf8})
-    out = trials.flowsheet_days(charted, day_table(), "sat").row(0, named=True)
+    out = trials.flowsheet_days(charted, day_table(), "sat", P).row(0, named=True)
     assert (out["sat_ground_truth"], out["sat_delivery_pass_fail_count"], out[f"{field}_raw"]) == (label, count, text)
 
 
@@ -320,30 +370,41 @@ def test_flowsheet_entries_of_one_day_are_not_reduced_to_the_last():
     charted = pl.DataFrame([("H1", t(when), field, number, None) for when, field, number in entries], orient="row", schema={
         "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8,
         "numerical_value": pl.Float64, "categorical_value": pl.Utf8})
-    out = trials.flowsheet_days(charted, day_table(), "sat").row(0, named=True)
+    out = trials.flowsheet_days(charted, day_table(), "sat", P).row(0, named=True)
     assert (out["sat_screen_done"], out["sat_delivery_count"], out["sat_delivery_pass_fail_count"]) == (1, 2, 1)
-    nothing = trials.flowsheet_days(charted.clear(), day_table(), "sat").row(0, named=True)
+    nothing = trials.flowsheet_days(charted.clear(), day_table(), "sat", P).row(0, named=True)
     assert (nothing["sat_screen_done"], nothing["sat_delivery_count"]) == (0, 0)
 
 
-def test_the_extubation_day_does_not_depend_on_a_death():
-    cohort = pl.DataFrame([{"hospitalization_id": "H1", "death_dttm": t("2 21:00"), "discharge_dttm": t("2 21:00"),
-                            "discharge_category": "Expired", "extubation_time": t("2 06:00")}])
-    out = trials.day_outcome(day_table(), cohort, P).row(0, named=True)
-    assert (out["outcome"], out["extubation_day"]) == (3, True)
+def day_outcome(p=P, **changes):
+    """The outcome of 2 January. Intubated on 1 January, discharged alive on 9 January."""
+    row = {"hospitalization_id": "H1", "intubation_time": t("1 12:00"), "extubation_time": None, "death_dttm": None,
+           "discharge_dttm": t("9 12:00"), "discharge_category": "Home", **changes}
+    times = {name: WHEN for name in ("intubation_time", "extubation_time", "death_dttm", "discharge_dttm")}
+    out = trials.day_outcome(day_table(), pl.DataFrame([row], schema_overrides=times), p).row(0, named=True)
+    return out["outcome"], out["extubation_day"], out["died_today"]
+
+
+@pytest.mark.parametrize("time, belongs", [("2 04:59", False), ("2 05:00", True), ("3 03:00", True), ("3 04:59", True), ("3 05:00", False)])
+def test_a_day_runs_until_the_end_of_the_next_night(time, belongs):
+    """Rule 6: an extubation or death at 03:00 on 3 January belongs to 2 January."""
+    assert day_outcome(extubation_time=t(time)) == (2 * belongs, belongs, False)
+    assert day_outcome(discharge_dttm=t(time), discharge_category="Expired") == (3 * belongs, False, belongs)
+    calendar = P.replace(night_window__outcome_until_night_end=False)
+    assert day_outcome(calendar, extubation_time=t(time))[1] == time.startswith("2")
 
 
 def test_death_outranks_extubation_on_the_same_day():
-    def outcome(**changes):
-        row = {"hospitalization_id": "H1", "death_dttm": None, "discharge_dttm": t("2 20:00"), "discharge_category": "Home",
-               "extubation_time": t("2 10:00"), **changes}
-        cohort = pl.DataFrame([row], schema_overrides={"death_dttm": WHEN, "extubation_time": WHEN})
-        return trials.day_outcome(day_table(), cohort, P)["outcome"].item()
+    """The extubation day does not depend on the death."""
+    assert day_outcome(extubation_time=t("2 06:00"), discharge_dttm=t("2 21:00"), discharge_category="Expired") == (3, True, True)
+    assert day_outcome(extubation_time=t("2 06:00"), discharge_dttm=t("2 20:00"), death_dttm=t("2 21:00")) == (3, True, True)
 
-    assert outcome() == 2
-    assert outcome(death_dttm=t("2 18:00")) == 3
-    assert outcome(discharge_category="Expired") == 3
-    assert outcome(extubation_time=None) == 0
+
+def test_the_day_of_death_is_the_linked_death_of_file_2():
+    """An expired discharge is the death (D-49). A record that lies days before a live discharge is wrong."""
+    assert day_outcome(discharge_dttm=t("4 10:00"), discharge_category="Expired", death_dttm=t("2 10:00")) == (0, False, False)
+    assert day_outcome(death_dttm=t("2 10:00")) == (0, False, False)
+    assert day_outcome(discharge_category="Hospice", discharge_dttm=t("2 10:00")) == (0, False, False)   # deaths only
 
 
 def test_prior_day_is_the_calendar_day_before():
@@ -362,7 +423,8 @@ def test_a_short_vasopressor_course_counts():
         *(pl.lit(None, pl.Float64).alias(c) for c in ("fio2_set", "peep_set", "rass", "gcs_total", "max_paralytics")),
         expiry_row=pl.lit(False), nee_unconverted=pl.lit(False))
     out = trials.prior_day(wide, P).row(0, named=True)
-    assert (out["nee_prior"], out["vaso_prior"]) == (0.0, True)
+    assert (out["nee_prior"], out["nee_prior_max"], out["vaso_prior"]) == (0.0, 0.2, True)
+    assert out["nee_prior_mean"] == pytest.approx(0.2 / 3)
 
 
 def test_agreement_table():

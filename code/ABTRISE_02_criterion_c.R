@@ -12,11 +12,12 @@
 #
 # ANALYSIS 2 DESIGN NOTES:
 #   - Denominator: eligible days only (SAT_eligible==1 / SBT_eligible==1)
+#   - Only hospital-years in which at least 10% of hospitalizations have the trial charted (documented_days, D-61)
 #   - Bootstrap: BCa, hospitalization-level clustering, B = 10,000
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
 #   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
-#     2G patients ventilated for at least 24 h
+#     2S7 to 2S12 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
 #   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
 #
 # COORDINATING CENTER: Rush
@@ -200,7 +201,7 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   
   run_a2_analysis <- function(trial_label, ref_var, idx_var,
                               elig_var, sensitivity_label = "primary",
-                              data = df_pp) {
+                              data = documented_days[[trial_label]]) {
     
     cat("  Running A2:", trial_label, "|", sensitivity_label, "\n")
     
@@ -431,6 +432,22 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     sens_list[["2S2"]] <- res_s2
   }
   
+  # The other definitions, each on its own eligible days.
+  OTHER_DEFINITIONS <- list(
+    `2S7_all_drugs_off_SAT`  = c("SAT", "SAT_delivered_all_off", "SAT_eligible_all_off"),
+    `2S8_30min_SBT`          = c("SBT", "SBT_delivered_30min", "SBT_eligible"),
+    `2S9_5h_eligible_SAT`    = c("SAT", "SAT_delivered_primary_5h", "SAT_eligible_5h"),
+    `2S10_5h_eligible_SBT`   = c("SBT", "SBT_delivered_2min_5h", "SBT_eligible_5h"),
+    `2S11_sedative_only_SAT` = c("SAT", "SAT_delivered_modified_sedative", "SAT_eligible_sedative"),
+    `2S12_missing_ok_SBT`    = c("SBT", "SBT_delivered_2min_missing_ok", "SBT_eligible_missing_ok")
+  )
+  for (label in names(OTHER_DEFINITIONS)) {
+    trial <- OTHER_DEFINITIONS[[label]][1]
+    if (!c(SAT = site_has_flowsheet_sat, SBT = site_has_flowsheet_sbt)[[trial]]) next
+    sens_list[[label]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), OTHER_DEFINITIONS[[label]][2],
+                                          OTHER_DEFINITIONS[[label]][3], label)
+  }
+
   # The runs that need the raw flowsheet fields of File 1.
   #   2S3/2S4: the reference also counts a day on which only the screen was charted (internal QC)
   #   2S5/2S6: only days with a delivery field charted. An empty day counts as "not delivered" in the
@@ -440,13 +457,10 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     SBT = list(run = site_has_flowsheet_sbt, delivered = "SBT_delivered_2min", union = "2S4_screen_union_SBT", charted = "2S6_charted_days_SBT")
   )
   TRIALS <- TRIALS[vapply(TRIALS, `[[`, logical(1), "run")]
-  df_fs <- Reduce(add_flowsheet_columns, names(TRIALS), df_pp)
+  flowsheet_days <- lapply(setNames(nm = names(TRIALS)), function(trial) add_flowsheet_columns(documented_days[[trial]], trial))
 
   for (trial in names(TRIALS)) {
-    if (!any(df_fs[[paste0(trial, "_any_charted")]])) {
-      cat("  SKIP", trial, "charted-days and screen-union runs: File 1 has no raw flowsheet fields.\n")
-      next
-    }
+    df_fs <- flowsheet_days[[trial]]
     run <- TRIALS[[trial]]
     eligible <- paste0(trial, "_eligible")
     sens_list[[run$union]] <- run_a2_analysis(trial, paste0(trial, "_screen_union"), run$delivered, eligible, run$union, df_fs)
@@ -464,9 +478,10 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   # 2.4 FLOWSHEET COVERAGE, 2.M SEVERAL DELIVERIES A DAY, 2.G VENTILATED >= 24 H
   # ---------------------------------------------------------------------------
 
-  export_csv(bind_rows(lapply(names(TRIALS), function(trial) flowsheet_coverage(df_fs, trial))),
+  # Coverage is about every ventilator day, also in the hospital-years that Analysis 2 leaves out.
+  export_csv(bind_rows(lapply(names(TRIALS), function(trial) flowsheet_coverage(add_flowsheet_columns(df_pp, trial), trial))),
              "A2_criterion/models", "A2_flowsheet_coverage.csv")
-  export_csv(bind_rows(lapply(names(TRIALS), function(trial) multiplicity(df_fs, trial, TRIALS[[trial]]$delivered))),
+  export_csv(bind_rows(lapply(names(TRIALS), function(trial) multiplicity(flowsheet_days[[trial]], trial, TRIALS[[trial]]$delivered))),
              "A2_criterion/models", "A2_multiplicity_assessment.csv")
 
   # Point estimates only: all patients against those ventilated for at least 24 h.
@@ -476,8 +491,8 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     unlist(compute_a2_metrics(eligible[[paste0("flowsheet_", trial)]], eligible[[TRIALS[[trial]]$delivered]]))
   }
   gate <- bind_rows(lapply(names(TRIALS), function(trial) {
-    everyone <- metrics_of(df_fs, trial)
-    longer   <- metrics_of(filter(df_fs, hospitalization_id %in% ventilated_24h), trial)
+    everyone <- metrics_of(flowsheet_days[[trial]], trial)
+    longer   <- metrics_of(filter(flowsheet_days[[trial]], hospitalization_id %in% ventilated_24h), trial)
     tibble(trial = trial, metric = names(everyone), all_patients = everyone, ventilated_24h = longer)
   }))
   export_csv(gate, "A2_criterion/models", "A2_cohort_gate_sensitivity_wide.csv")
@@ -501,67 +516,14 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     cat("  Update variable name and rerun section 2.A.\n\n")
   } else {
     
-    df_lt65 <- df_pp %>% filter(age <  65)
-    df_ge65 <- df_pp %>% filter(age >= 65)
-    
-    n_hosp_lt65 <- n_distinct(df_lt65$hospitalization_id)
-    n_hosp_ge65 <- n_distinct(df_ge65$hospitalization_id)
-    
-    cat("  Age < 65:  ", n_hosp_lt65, "hospitalizations,",
-        nrow(df_lt65), "vent days\n")
-    cat("  Age >= 65: ", n_hosp_ge65, "hospitalizations,",
-        nrow(df_ge65), "vent days\n\n")
-    
+    AGE_GROUPS <- list(age_lt65 = function(days) filter(days, age < 65), age_ge65 = function(days) filter(days, age >= 65))
     age_list <- list()
-    
-    if (site_has_flowsheet_sat) {
-      cat("  SAT: age < 65\n")
-      res_age_sat_lt <- run_a2_analysis(
-        trial_label       = "SAT",
-        ref_var           = "flowsheet_SAT",
-        idx_var           = "SAT_delivered_primary",
-        elig_var          = "SAT_eligible",
-        sensitivity_label = "age_lt65",
-        data              = df_lt65
-      )
-      age_list[["sat_lt65"]] <- res_age_sat_lt
-      
-      cat("  SAT: age >= 65\n")
-      res_age_sat_ge <- run_a2_analysis(
-        trial_label       = "SAT",
-        ref_var           = "flowsheet_SAT",
-        idx_var           = "SAT_delivered_primary",
-        elig_var          = "SAT_eligible",
-        sensitivity_label = "age_ge65",
-        data              = df_ge65
-      )
-      age_list[["sat_ge65"]] <- res_age_sat_ge
+    for (trial in names(TRIALS)) for (group in names(AGE_GROUPS)) {
+      age_list[[paste(trial, group)]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), TRIALS[[trial]]$delivered,
+                                                         paste0(trial, "_eligible"), group,
+                                                         AGE_GROUPS[[group]](documented_days[[trial]]))
     }
-    
-    if (site_has_flowsheet_sbt) {
-      cat("  SBT: age < 65\n")
-      res_age_sbt_lt <- run_a2_analysis(
-        trial_label       = "SBT",
-        ref_var           = "flowsheet_SBT",
-        idx_var           = "SBT_delivered_2min",
-        elig_var          = "SBT_eligible",
-        sensitivity_label = "age_lt65",
-        data              = df_lt65
-      )
-      age_list[["sbt_lt65"]] <- res_age_sbt_lt
-      
-      cat("  SBT: age >= 65\n")
-      res_age_sbt_ge <- run_a2_analysis(
-        trial_label       = "SBT",
-        ref_var           = "flowsheet_SBT",
-        idx_var           = "SBT_delivered_2min",
-        elig_var          = "SBT_eligible",
-        sensitivity_label = "age_ge65",
-        data              = df_ge65
-      )
-      age_list[["sbt_ge65"]] <- res_age_sbt_ge
-    }
-    
+
     if (length(age_list) > 0) {
       a2_age_results <- purrr::map_dfr(age_list, ~ .x$metrics)
       a2_age_cm      <- purrr::map_dfr(age_list, ~ .x$confusion)
@@ -1037,68 +999,22 @@ cat("============================================================\n\n")
 # D1: Flowsheet completion rate -----------------------------------------------
 cat("-- D1: Flowsheet completion rate\n\n")
 
-d1_sat <- if (site_has_flowsheet_sat) {
-  df_pp %>%
-    filter(SAT_eligible == 1) %>%
-    summarise(
-      trial               = "SAT",
-      n_eligible_days     = n(),
-      n_flowsheet_entered = sum(!is.na(flowsheet_SAT)),
-      n_flowsheet_missing = sum(is.na(flowsheet_SAT)),
-      pct_completed       = round(mean(!is.na(flowsheet_SAT)) * 100, 1),
-      n_flowsheet_pos     = sum(flowsheet_SAT == 1, na.rm = TRUE),
-      n_flowsheet_neg     = sum(flowsheet_SAT == 0, na.rm = TRUE),
-      pct_pos_among_entered = round(mean(flowsheet_SAT == 1, na.rm = TRUE) * 100, 1)
-    )
-} else {
-  cat("  SKIP D1 SAT: site_has_flowsheet_sat = FALSE\n")
-  NULL
-}
-
-d1_sbt <- if (site_has_flowsheet_sbt) {
-  df_pp %>%
-    filter(SBT_eligible == 1) %>%
-    summarise(
-      trial               = "SBT",
-      n_eligible_days     = n(),
-      n_flowsheet_entered = sum(!is.na(flowsheet_SBT)),
-      n_flowsheet_missing = sum(is.na(flowsheet_SBT)),
-      pct_completed       = round(mean(!is.na(flowsheet_SBT)) * 100, 1),
-      n_flowsheet_pos     = sum(flowsheet_SBT == 1, na.rm = TRUE),
-      n_flowsheet_neg     = sum(flowsheet_SBT == 0, na.rm = TRUE),
-      pct_pos_among_entered = round(mean(flowsheet_SBT == 1, na.rm = TRUE) * 100, 1)
-    )
-} else {
-  cat("  SKIP D1 SBT: site_has_flowsheet_sbt = FALSE\n")
-  NULL
-}
+charting_trials <- c("SAT", "SBT")[c(site_has_flowsheet_sat, site_has_flowsheet_sbt)]
+completion_by <- function(by = character(0), days = documented_days)
+  bind_rows(lapply(charting_trials, function(trial) flowsheet_completion(days[[trial]], trial, by)))
+d1 <- completion_by()
 
 cat("Overall flowsheet completion:\n")
-print(as.data.frame(bind_rows(d1_sat, d1_sbt)))
+print(as.data.frame(d1))
 cat("\n")
 
-d1_by_hosp <- bind_rows(
-  if (site_has_flowsheet_sat)
-    df_pp %>% filter(SAT_eligible == 1) %>% group_by(hospital_id) %>%
-    summarise(trial = "SAT", n_eligible = n(),
-              pct_fs_completed = round(mean(!is.na(flowsheet_SAT)) * 100, 1),
-              pct_fs_positive  = round(mean(flowsheet_SAT == 1, na.rm = TRUE) * 100, 1),
-              .groups = "drop")
-  else NULL,
-  if (site_has_flowsheet_sbt)
-    df_pp %>% filter(SBT_eligible == 1) %>% group_by(hospital_id) %>%
-    summarise(trial = "SBT", n_eligible = n(),
-              pct_fs_completed = round(mean(!is.na(flowsheet_SBT)) * 100, 1),
-              pct_fs_positive  = round(mean(flowsheet_SBT == 1, na.rm = TRUE) * 100, 1),
-              .groups = "drop")
-  else NULL
-)
+d1_by_hosp <- completion_by("hospital_id")
 
 cat("Flowsheet completion by hospital:\n")
 print(as.data.frame(d1_by_hosp))
 cat("\n")
 
-low_completion <- d1_by_hosp %>% filter(pct_fs_completed < 50)
+low_completion <- d1_by_hosp %>% filter(pct_completed < 50)
 if (nrow(low_completion) > 0) {
   cat("WARNING: Hospitals with < 50% flowsheet completion:\n")
   print(as.data.frame(low_completion))
@@ -1134,7 +1050,7 @@ compute_cm_by_hosp <- function(data, ref_var, idx_var, trial_label) {
 }
 
 d2_sat <- if (site_has_flowsheet_sat) {
-  df_pp %>% filter(SAT_eligible == 1) %>%
+  documented_days$SAT %>% filter(SAT_eligible == 1) %>%
     compute_cm_by_hosp("flowsheet_SAT", "SAT_delivered_primary", "SAT")
 } else {
   cat("  SKIP D2 SAT: site_has_flowsheet_sat = FALSE\n")
@@ -1142,7 +1058,7 @@ d2_sat <- if (site_has_flowsheet_sat) {
 }
 
 d2_sbt <- if (site_has_flowsheet_sbt) {
-  df_pp %>% filter(SBT_eligible == 1) %>%
+  documented_days$SBT %>% filter(SBT_eligible == 1) %>%
     compute_cm_by_hosp("flowsheet_SBT", "SBT_delivered_2min", "SBT")
 } else {
   cat("  SKIP D2 SBT: site_has_flowsheet_sbt = FALSE\n")
@@ -1163,7 +1079,7 @@ cat("\n")
 cat("-- D3: Conditional agreement on flowsheet-positive days\n\n")
 
 d3_sat <- if (site_has_flowsheet_sat) {
-  df_pp %>%
+  documented_days$SAT %>%
     filter(SAT_eligible == 1, flowsheet_SAT == 1) %>%
     summarise(
       trial                  = "SAT",
@@ -1179,7 +1095,7 @@ d3_sat <- if (site_has_flowsheet_sat) {
 }
 
 d3_sbt <- if (site_has_flowsheet_sbt) {
-  df_pp %>%
+  documented_days$SBT %>%
     filter(SBT_eligible == 1, flowsheet_SBT == 1) %>%
     summarise(
       trial                  = "SBT",
@@ -1234,7 +1150,7 @@ calc_kappa_byday <- function(data, ref_var, idx_var, trial_label) {
 }
 
 d4_sat <- if (site_has_flowsheet_sat) {
-  df_pp %>% filter(SAT_eligible == 1) %>%
+  documented_days$SAT %>% filter(SAT_eligible == 1) %>%
     calc_kappa_byday("flowsheet_SAT", "SAT_delivered_primary", "SAT")
 } else {
   cat("  SKIP D4 SAT: site_has_flowsheet_sat = FALSE\n")
@@ -1242,7 +1158,7 @@ d4_sat <- if (site_has_flowsheet_sat) {
 }
 
 d4_sbt <- if (site_has_flowsheet_sbt) {
-  df_pp %>% filter(SBT_eligible == 1) %>%
+  documented_days$SBT %>% filter(SBT_eligible == 1) %>%
     calc_kappa_byday("flowsheet_SBT", "SBT_delivered_2min", "SBT")
 } else {
   cat("  SKIP D4 SBT: site_has_flowsheet_sbt = FALSE\n")
@@ -1258,10 +1174,10 @@ export_csv(d4_combined, "A2_criterion/figures", "A2_D4_kappa_by_ventday_data.csv
 if ("age" %in% names(df_pp)) {
   d4_age_sat <- if (site_has_flowsheet_sat) {
     bind_rows(
-      df_pp %>% filter(SAT_eligible == 1, age <  65) %>%
+      documented_days$SAT %>% filter(SAT_eligible == 1, age <  65) %>%
         calc_kappa_byday("flowsheet_SAT", "SAT_delivered_primary", "SAT") %>%
         mutate(age_group = "age_lt65"),
-      df_pp %>% filter(SAT_eligible == 1, age >= 65) %>%
+      documented_days$SAT %>% filter(SAT_eligible == 1, age >= 65) %>%
         calc_kappa_byday("flowsheet_SAT", "SAT_delivered_primary", "SAT") %>%
         mutate(age_group = "age_ge65")
     )
@@ -1269,10 +1185,10 @@ if ("age" %in% names(df_pp)) {
   
   d4_age_sbt <- if (site_has_flowsheet_sbt) {
     bind_rows(
-      df_pp %>% filter(SBT_eligible == 1, age <  65) %>%
+      documented_days$SBT %>% filter(SBT_eligible == 1, age <  65) %>%
         calc_kappa_byday("flowsheet_SBT", "SBT_delivered_2min", "SBT") %>%
         mutate(age_group = "age_lt65"),
-      df_pp %>% filter(SBT_eligible == 1, age >= 65) %>%
+      documented_days$SBT %>% filter(SBT_eligible == 1, age >= 65) %>%
         calc_kappa_byday("flowsheet_SBT", "SBT_delivered_2min", "SBT") %>%
         mutate(age_group = "age_ge65")
     )
@@ -1453,7 +1369,7 @@ summarise_cells <- function(data, ref_var, idx_var) {
 }
 
 d5_sat <- if (site_has_flowsheet_sat) {
-  df_pp %>% filter(SAT_eligible == 1) %>%
+  documented_days$SAT %>% filter(SAT_eligible == 1) %>%
     summarise_cells("flowsheet_SAT", "SAT_delivered_primary")
 } else {
   cat("  SKIP D5 SAT: site_has_flowsheet_sat = FALSE\n")
@@ -1461,7 +1377,7 @@ d5_sat <- if (site_has_flowsheet_sat) {
 }
 
 d5_sbt <- if (site_has_flowsheet_sbt) {
-  df_pp %>% filter(SBT_eligible == 1) %>%
+  documented_days$SBT %>% filter(SBT_eligible == 1) %>%
     summarise_cells("flowsheet_SBT", "SBT_delivered_2min")
 } else {
   cat("  SKIP D5 SBT: site_has_flowsheet_sbt = FALSE\n")
@@ -1500,7 +1416,7 @@ cat("\n")
 # D6: Summary for team discussion ---------------------------------------------
 cat("-- D6: Summary for team discussion\n\n")
 
-d6 <- bind_rows(d1_sat, d1_sbt) %>%
+d6 <- d1 %>%
   select(trial, n_eligible_days, pct_completed, pct_pos_among_entered) %>%
   left_join(
     bind_rows(
@@ -1590,14 +1506,14 @@ run_all_ventdays <- function(trial_label, ref_var, idx_var, data) {
 }
 
 allday_sat <- if (site_has_flowsheet_sat) {
-  run_all_ventdays("SAT", "flowsheet_SAT", "SAT_delivered_primary", df_pp)
+  run_all_ventdays("SAT", "flowsheet_SAT", "SAT_delivered_primary", documented_days$SAT)
 } else {
   cat("  SKIP D7 SAT (all vent days): site_has_flowsheet_sat = FALSE\n")
   NULL
 }
 
 allday_sbt <- if (site_has_flowsheet_sbt) {
-  run_all_ventdays("SBT", "flowsheet_SBT", "SBT_delivered_2min", df_pp)
+  run_all_ventdays("SBT", "flowsheet_SBT", "SBT_delivered_2min", documented_days$SBT)
 } else {
   cat("  SKIP D7 SBT (all vent days): site_has_flowsheet_sbt = FALSE\n")
   NULL
@@ -1610,10 +1526,10 @@ eligible_sat <- if (!is.null(a2_sat_results)) {
     select(trial, metric, estimate) %>%
     pivot_wider(names_from = metric, values_from = estimate) %>%
     mutate(denominator = "Eligible days only (SAP-specified)",
-           n_days      = nrow(df_pp %>% filter(SAT_eligible == 1,
+           n_days      = nrow(documented_days$SAT %>% filter(SAT_eligible == 1,
                                                !is.na(flowsheet_SAT)))) %>%
     cross_join(
-      df_pp %>% filter(SAT_eligible == 1, !is.na(flowsheet_SAT),
+      documented_days$SAT %>% filter(SAT_eligible == 1, !is.na(flowsheet_SAT),
                        !is.na(SAT_delivered_primary)) %>%
         summarise(TP = sum(flowsheet_SAT==1 & SAT_delivered_primary==1),
                   TN = sum(flowsheet_SAT==0 & SAT_delivered_primary==0),
@@ -1628,10 +1544,10 @@ eligible_sbt <- if (!is.null(a2_sbt_results)) {
     select(trial, metric, estimate) %>%
     pivot_wider(names_from = metric, values_from = estimate) %>%
     mutate(denominator = "Eligible days only (SAP-specified)",
-           n_days      = nrow(df_pp %>% filter(SBT_eligible == 1,
+           n_days      = nrow(documented_days$SBT %>% filter(SBT_eligible == 1,
                                                !is.na(flowsheet_SBT)))) %>%
     cross_join(
-      df_pp %>% filter(SBT_eligible == 1, !is.na(flowsheet_SBT),
+      documented_days$SBT %>% filter(SBT_eligible == 1, !is.na(flowsheet_SBT),
                        !is.na(SBT_delivered_2min)) %>%
         summarise(TP = sum(flowsheet_SBT==1 & SBT_delivered_2min==1),
                   TN = sum(flowsheet_SBT==0 & SBT_delivered_2min==0),
@@ -1821,26 +1737,8 @@ if (!exists("a2_age_results") || is.null(a2_age_results)) {
   # Flowsheet completion by age group (check for differential documentation)
   if ("age" %in% names(df_pp)) {
     cat("Flowsheet completion by age group (eligible days):\n")
-    d8_completion <- bind_rows(
-      df_pp %>%
-        filter(SAT_eligible == 1) %>%
-        mutate(age_group = if_else(age < 65, "age_lt65", "age_ge65")) %>%
-        group_by(trial = "SAT", age_group) %>%
-        summarise(n_eligible = n(),
-                  n_hosp     = n_distinct(hospitalization_id),
-                  pct_fs_sat = round(mean(!is.na(flowsheet_SAT)) * 100, 1),
-                  .groups    = "drop") %>%
-        rename(pct_fs_completed = pct_fs_sat),
-      df_pp %>%
-        filter(SBT_eligible == 1) %>%
-        mutate(age_group = if_else(age < 65, "age_lt65", "age_ge65")) %>%
-        group_by(trial = "SBT", age_group) %>%
-        summarise(n_eligible = n(),
-                  n_hosp     = n_distinct(hospitalization_id),
-                  pct_fs_sbt = round(mean(!is.na(flowsheet_SBT)) * 100, 1),
-                  .groups    = "drop") %>%
-        rename(pct_fs_completed = pct_fs_sbt)
-    )
+    with_age_group <- lapply(documented_days, mutate, age_group = if_else(age < 65, "age_lt65", "age_ge65"))
+    d8_completion <- completion_by("age_group", with_age_group)
     print(as.data.frame(d8_completion))
     cat("\n")
     cat("NOTE: Large differences in flowsheet completion between age groups would\n")
