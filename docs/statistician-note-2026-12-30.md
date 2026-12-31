@@ -1,6 +1,6 @@
 # Note for the statistician: what changed on 2026-12-30 and why
 
-This covers the draft pull request [ABT-RISE #6](https://github.com/Common-Longitudinal-ICU-data-Format/ABT-RISE/pull/6) and its companion in CLIF Compass. Nothing here was run on patient data. The pull request is a draft and waits for your review.
+This covers the pull request [ABT-RISE #6](https://github.com/Common-Longitudinal-ICU-data-Format/ABT-RISE/pull/6) and its companion in CLIF Compass. Nothing here was run on patient data. The pull request waits for your review.
 
 ## The short version
 
@@ -20,7 +20,7 @@ Your analysis plan v8 decides the models. An earlier commit of this pull request
 
 | Change | Before | Now | Why |
 |---|---|---|---|
-| VFD-28 (DEV-15) | 28 minus the first extubation day | Days from the final liberation to day 28. The liberation must last at least 48 hours by day 28, and a reintubation resets it | Adapted from Yehya 2019, which asks for more than 48 hours. Matches CLIF Compass, so the paper and the dashboard report the same number |
+| VFD-28 (DEV-15) | 28 minus the calendar days with any ventilation (the plan: 28 minus the time to the first extubation). Zero for any recorded death, also after day 28 | Days from the final liberation to day 28. The liberation must last at least 48 hours by day 28, and a reintubation resets it. Zero only for a death within 28 days | Adapted from Yehya 2019, which asks for more than 48 hours. Matches CLIF Compass, so the paper and the dashboard report the same number |
 | 28-day death (D-49) | Any recorded death | Death within 28 days of intubation, from two sources combined: an expired discharge, or a recorded death time. A recorded death more than 24 hours before a live discharge, or before the intubation, is ignored. Nobody is dropped | Your plan's definition. Death records are incomplete and disagree between sources (Wang 2026), and a composite is closer to the truth (Curtis 2018). `death_time_conflict` counts the disagreements per site |
 | Sedatives for an SAT (DEV-17) | Propofol, lorazepam, midazolam | Also ketamine and dexmedetomidine: every continuous sedative must stop | The trials interrupted all sedative infusions (Kress 2000, Girard 2008). The one chart-validated EHR phenotype counts both drugs as sedatives (King 2026) |
 | How long a charted dose runs (DEV-18) | Until the next entry, without limit | 12 hours. After that the infusion is taken as stopped, at a time nobody charted. That moment is never read as a stop, so it cannot make an SAT. A stop charted later counts from the time it was charted | Stops are often not charted (King 2026). No published standard gives the hours. 12 covers charting once per shift, and step 02 now writes `dose_entry_gaps.csv` so each site can check it |
@@ -57,7 +57,7 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 ## 6. How it was checked
 
 - 258 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and checks that the four analysis scripts parse and still hold the two-part model.
-- The same 1,500 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
+- The same 3,000 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
 - The whole pipeline ran once end to end on the synthetic CLIF release (synth_clif_10k) on 2026-12-31: steps 01 to 05, then `ABTRISE_run_all.R`. Setup, A3, A4 with section 4.7, A5, the age-under-65 analyses and A6 completed. Your models were fitted there, on synthetic patients only. They have not been fitted on site data.
 
 ## 7. What that synthetic run showed
