@@ -4,15 +4,17 @@ This covers the pull request [ABT-RISE #6](https://github.com/Common-Longitudina
 
 ## The short version
 
-Your analysis plan v8 decides the models. An earlier commit of this pull request had replaced the two-part VFD-28 model with a linear model. That is undone: `ABTRISE_345_outcomes_c.R` is the script of the `methodology-v8-cohort` branch again, with one new closing section (4.7) of sensitivity analyses. An audit on 2026-12-31 then found places where the scripts did not do what the plan says. Those are corrected, and section 5 lists each one. **Please check them.** What also changed is the outcome definition (VFD-28), four rules of the SAT and SBT signatures, and how two death sources are combined.
+Your analysis plan v8 (the Excel file) decides the models, and it is the only specification we worked from. The R scripts in the repository were older than the plan. On 2026-12-31 we corrected what gave a wrong number and wrote what was missing, so the scripts now follow the plan text except for the two items in section 4. To do this, the model part of `ABTRISE_345_outcomes_c.R` and of `ABTRISE_06_benchmarking_c.R` was rewritten: every model now goes through one function, `fit_model()` in `code/helper/models.R`. **Please review these scripts as new code.** Section 5 lists each change.
+
+What also changed is the outcome definition (VFD-28), four rules of the SAT and SBT signatures, and how two death sources are combined (section 2).
 
 ## 1. What stays exactly as in your plan
 
 | Item | Status |
 |---|---|
-| A3: discrete-time logistic regression and Fine–Gray, co-primary; cause-specific Cox, secondary | Same models. Event coding corrected, hospital number removed from Fine–Gray (section 5) |
-| A4: two-part model, mixed logistic for alive at 28 days and mixed negative binomial for VFD-28 among survivors | Same models. Age, sex and CCI added (section 5) |
-| A5: zero-truncated negative binomial for ICU stay, mixed logistic for mortality | Same models. Age, sex and CCI added, response is in-hospital death (section 5) |
+| A3: discrete-time logistic regression and Fine–Gray, co-primary; cause-specific Cox, secondary | Same models. Event coding, covariates and missing data now as in the plan (section 5) |
+| A4: two-part model, mixed logistic for alive at 28 days and mixed negative binomial for VFD-28 among survivors | Same models. Covariates and missing data now as in the plan (section 5) |
+| A5: zero-truncated negative binomial for ICU stay, mixed logistic for mortality | Same models. The response is in-hospital death. Covariates and missing data now as in the plan (section 5) |
 | Flowsheet label: 1 for a charted delivery, 0 otherwise, on every ventilator day; charted days only as sensitivity (2S5, 2S6) | Unchanged |
 | FiO2, PEEP or SpO2 not charted passes | Unchanged |
 
@@ -45,8 +47,11 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 1. **Negative binomial for survivor VFDs.** Survivors' VFDs are left-skewed (most are near 20 to 27). Lo 2025 notes a negative binomial fits that poorly and used a beta-binomial. A 2025 simulation found the count part of hurdle negative binomial models rejected too rarely (2.5% at a nominal 5%) and recommended a multistate model (Renard Triché 2025). Please check the fit. Modeling ventilator days among survivors instead would keep your two-part structure with a shape the model suits.
 2. **Whole days.** The setup script takes `floor()` of the exact VFD-28 for your count model, because `nbinom2` warns on non-integer counts. Is that the rounding you want?
 3. **The reference "Hajage, NEJM Evidence 2025".** PubMed lists no article by Hajage in NEJM Evidence. Hajage 2025 is in AJRCCM and is about multistate models. Which paper did you mean?
-4. **Your 2026-12-08 scripts.** The scripts in the repository predate them. We corrected what gave a wrong number and had one clear answer in the plan (section 5). We did not write the rest: time-zero covariates, ICU type, multiple imputation, the charted-days A2 sensitivities (2S5, 2S6), the model specification files and the covariate checks. Until your versions are here, A3 Fine–Gray, A4 and A5 still adjust for episode means, which can follow the exposure. Please send them; section 4.7, `code/helper/plan.R` and the changes below move over.
-5. **Specification version.** The definitions changed, so the coordinating center should not pool these results with ones made under specification 2026-12-08.
+4. **Review of the new code.** Does it do what you meant? The choices the plan leaves open are in the table "Added on 2026-12-31" in section 5.
+5. **ICU type.** The plan names medical, surgical, general, neuro and cardiac units. CLIF 2.1 has finer types. We count mixed neurological and neurosurgical units as neuro, cardiothoracic units as cardiac, and everything else as other. Each site's coding is in `icu_type_coding.csv`. Is that right?
+6. **Two items not written.** Risk-standardized rates in A6, because the plan marks the choice as undecided. `derived_qc_daylevel.csv`, because the plan says the check needs revising. Please tell us what you want.
+7. **Specification version.** It is now `2026-12-31`. Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to it. The definitions changed, so do not pool these results with ones made under 2026-12-08.
+8. **Your reading script.** The coefficient files have new columns: `log_estimate`, `warnings` and `n`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file.
 
 ## 5. What changed in the R scripts
 
@@ -71,13 +76,25 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 Points for you that we did not change:
 
 - **Exposure after the outcome.** The A4 and A5 delivery proportions use the whole ventilation, so they include days after day 28 (A4) and after the ICU stay (A5). `SAT_prop_final_primary_28d` and its siblings are in File 2.
-- **Standard errors.** With `exponentiate = TRUE`, `broom` keeps the log-scale standard error and `broom.mixed` multiplies it by the estimate. Pool from the confidence limits, or from the log scale, not from `std.error`.
 - **Patient ICC in A6.** It is 1 when each patient has one day, so it does not measure what its name says.
 - **A6 hospital agreement (CCC).** A hospital that never charts a trial enters with a flowsheet rate of 0, because the label is 0 and never empty.
-- **One model that cannot be fitted stops the outcome script.** This happens when almost nobody has the outcome, for example in the group under age 65 at a small site. The run now ends with an error instead of reporting success, but the analyses after that model are missing.
-- **`ABTRISE_06_benchmarking_c.R` needs the outcome script first.** Its flow diagram reads `df_dt` from it. `ABTRISE_run_all.R` runs both.
 - **Small groups.** Some shared files have a row for a hospital and age group with a single patient. The plan has no minimum group size. The PI needs to set one.
-- **Fixed captions.** Some figures state a finding (for example an IRR of 1.29) whatever the data show.
+
+### Added on 2026-12-31, from the plan (D-54)
+
+| Part of the plan | What the scripts do | Choice we made |
+|---|---|---|
+| Covariates at time zero | Fine–Gray, A4 and A5 adjust for SOFA, FiO2, PEEP, any vasopressor and any sedation on the calendar day of the intubation. Averages over the ventilation are a sensitivity | None |
+| ICU type | 0/1 indicators in A3, A4 and A5, medical as reference. In A6 a second version of each model has them | See question 5 above |
+| Missing covariates | Multiple imputation (`mice`), pooled with Rubin's rules. Complete rows are a sensitivity | 20 copies. Exposures and outcomes predict the covariates and are never filled |
+| Covariate checks | A covariate that a site cannot estimate is dropped and listed with the reason. The variance inflation factor is reported | None |
+| A2 sensitivities | 2S3 and 2S4 (delivered or screened) for internal quality control, 2S5 and 2S6 (days with a delivery field charted), coverage per hospital, and several trials on one day | None |
+| Awakening after an SAT | Awake within 4 hours, and time to a RASS of 0 or higher and to the restart of sedation, with death competing | Reported at 1, 2, 4, 8, 12 and 24 hours |
+| A6 | Pooled hospital effects, reference profile | Site medians, or the more common category |
+| Records for pooling | `model_specs_*.csv`, `covariate_checks_*.csv` and `model_vcov_*.csv` | Covariances on the log scale |
+| Diagnostics | Deaths around day 28, covariate summaries and quality flags, Table 1b as standardized differences, and the number of patients in each model | None |
+
+Two technical points. In the mixed logistic models each number is divided by its standard deviation during the fit, because `glmer` did not converge well otherwise. The reported coefficients are per original unit. A model that cannot be fitted now leaves empty estimates and the reason in `warnings`, and the script goes on.
 
 ### Changed on 2026-12-30, in the setup script
 
@@ -87,9 +104,9 @@ Points for you that we did not change:
 
 ## 6. How it was checked
 
-- 293 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and `code/helper/plan.R`, and checks that the four analysis scripts parse and still hold the two-part model.
+- 294 Python tests, `Rscript tests/test_outcomes.R` and `Rscript tests/test_models.R` pass on synthetic patients.
 - The same 4,500 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
-- Steps 01 to 05 ran on the synthetic CLIF release (synth_clif_10k) on 2026-12-31 with the final code. That release has almost no usable death times, so the alive-at-28-days model cannot be fitted on it, and it has no flowsheet data. The R scripts therefore ran on a copy with four made-up hospitals, made-up deaths and made-up flowsheet entries. All four scripts completed. `epiR` could not be installed there, so a simple stand-in computed the CCC. The models have not been fitted on site data.
+- Steps 01 to 05 ran on the synthetic CLIF release (synth_clif_10k) on 2026-12-31 with the final code. That release has almost no usable death times and no flowsheet data. The R scripts therefore ran on copies with made-up deaths, flowsheet entries and gaps in the covariates: four hospitals, four hospitals of which some deliver less often, and one hospital without flowsheets. All four scripts completed each time. `epiR` could not be installed there, so a simple stand-in computed the CCC. The models have not been fitted on site data.
 
 ## 7. What that synthetic run showed
 
@@ -97,7 +114,6 @@ Points for you that we did not change:
 - **`ABTRISE_02_criterion_c.R` stopped with an error at a site without flowsheets.** After it printed that A2 is skipped, section 2.3b read `a2_sat_cm`, which only existed when A2 ran, and the diagnostics needed flowsheet data too. Fixed in this pull request, please check it: the results are set to `NULL` before the gate, and the diagnostics stand behind the same gate. No calculation changed.
 - **Summer times at MIMIC were one hour off.** The software has no daylight saving time from 2100 on, so the night window ran from 23:00 to 06:00 on the shifted summer dates. Fixed (D-50). Sites with real dates are unaffected. MIMIC results made before this need a fresh run from step 01.
 - **`epiR` needs system libraries.** It depends on `sf`, which needs GDAL, GEOS, PROJ and udunits. On a machine without them the automatic install fails and the setup script stops. `epiR` is used once, for `epi.ccc` in A6.
-- **The patient-only negative binomial in section 4.6 warned** ("iteration limit reached; NaNs produced") on the synthetic survivors. The mixed model of 4.2 fitted. This fits the concern in point 1 above.
 
 ## References
 

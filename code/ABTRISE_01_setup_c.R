@@ -17,7 +17,9 @@
 #     Each re-runs setup fresh to ensure a clean environment.
 #
 # WHAT THIS SCRIPT PRODUCES:
-#   outputs/diagnostics/  cohort_summary diagnostics, missingness,
+#   outputs/diagnostics/  death window, time-zero covariates, ICU type coding,
+#                         delivered vs never delivered (Table 1b), awakening after an SAT,
+#                         cohort_summary diagnostics, missingness,
 #                         exclusion waterfall, impossible values,
 #                         delivery rate tables and figures,
 #                         table 1, sedation distribution
@@ -54,7 +56,7 @@ if (!exists("site_id") || !exists("data_dir") || !exists("out_dir")) {
 ensure_packages(c(
   "here", "arrow", "dplyr", "tidyr", "stringr", "lme4", "glmmTMB",
   "survival", "tidycmprsk", "sandwich", "broom.mixed", "broom", "readr", "ggplot2",
-  "patchwork", "purrr", "scales", "epiR", "blandr", "forcats", "flextable"
+  "patchwork", "purrr", "scales", "epiR", "blandr", "forcats", "flextable", "mice"
 ))
 
 suppressPackageStartupMessages({
@@ -129,17 +131,19 @@ export_png <- function(plot_obj, subfolder, filename, width = 10, height = 6) {
   cat("  Exported:", file.path(subfolder, prefix_file(filename)), "\n")
 }
 
-# --- 1.3 Shared model helpers ------------------------------------------------
+# --- 1.3 Shared helpers of the plan --------------------------------------------
+# plan.R        events, time-zero covariates, ICU type, reference patient
+# models.R      fit_model(): one way to fit, pool and record every model
+# imputation.R  multiple imputation of missing covariates
+# flowsheet.R   coverage and alternative references of Analysis 2
+# outcomes.R    sensitivities beyond the plan
 
-# drop_single_level(): remove factor covariates that have only one level
-# at this site -- used in all analysis models to prevent contrast errors
-drop_single_level <- function(vars, data) {
-  vars[sapply(vars, function(v) {
-    if (!v %in% names(data)) return(FALSE)
-    if (!is.factor(data[[v]]) && !is.character(data[[v]])) return(TRUE)
-    length(unique(na.omit(data[[v]]))) > 1
-  })]
-}
+for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R"))
+  source(here::here("code", "helper", helper))
+
+# Every model record carries this version. The coordinating center must not pool across versions.
+# Same as definitions_version in config/abtrise_params.yaml.
+SPEC_VERSION <- "2026-12-31"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -201,8 +205,6 @@ cat("-- Section 1: Loading data files\n")
 #PP: one row per patient, per day
 df_pp_raw   <- read_parquet(file.path(data_dir, "file1_person_period.parquet"))
 #hosp: one row per patient (current hospitalization)
-source(here::here("code", "helper", "outcomes.R"))
-source(here::here("code", "helper", "plan.R"))
 df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.parquet"))
 
 # Step 05 ships two 28-day endpoints (docs/outcomes.md):
@@ -239,9 +241,6 @@ if (single_hospital) {
   cat("NOTE: Single-hospital site detected.",
       "Random intercepts will be dropped; fixed-effects models only.\n\n")
 }
-# Random intercept term -- suppressed for single-hospital sites
-# Used in all analysis model formulas
-re_hosp <- if (single_hospital) "" else "(1 | hospital_id)"
 
 # =============================================================================
 # SECTION 2: DATA PREPARATION
@@ -438,14 +437,16 @@ export_csv(impossible_all, "diagnostics", "impossible_values.csv")
 # --- 2.4 Person-period file prep (File 1) ------------------------------------
 cat("-- 2.4 Person-period file preparation\n")
 
-# The events of Analysis 3: live extubation, death (code/helper/plan.R)
-df_hosp_raw <- episode_events(df_hosp_raw)
+# The events of Analysis 3 (live extubation, death) and the ICU type indicators: code/helper/plan.R
+df_hosp_raw <- episode_events(df_hosp_raw) %>%
+  mutate(icu_type = icu_type(location_type)) %>%
+  add_icu_indicators()
 
 df_pp <- df_pp_raw %>%
   filter(vent_day >= 1, vent_day <= 28) %>%
   left_join(
     df_hosp_raw %>%
-      select(hospitalization_id, death_flag, days_to_death, age, sex, CCI),
+      select(hospitalization_id, death_flag, days_to_death, age, sex, CCI, icu_type, all_of(ICU_INDICATORS)),
     by = "hospitalization_id"
   ) %>%
   day_events(df_hosp_raw) %>%
@@ -500,7 +501,51 @@ df_hosp <- df_hosp_raw %>%
     # Derived flag: age < 65 (used in SA sensitivity analysis and Table 1)
     age_u65         = as.integer(age < 65),
     extubated_28d   = as.integer(extubation_flag == 1 & coalesce(time_to_extubation <= 28, FALSE))
-  )
+  ) %>%
+  left_join(time_zero(df_pp), by = "hospitalization_id")   # SOFA_bl, FiO2_bl, PEEP_bl, vaso_bl, sedation_bl
+
+# Deaths and extubations around the 28-day window
+hours_to_death <- 24 * (df_hosp$days_to_death_linked - df_hosp$time_to_extubation)
+after_day_28   <- coalesce(df_hosp$days_to_death_linked > 28, FALSE)
+in_hours <- function(from, to) sum(hours_to_death > from & hours_to_death <= to, na.rm = TRUE)
+death_window <- tribble(
+  ~measure,                                              ~n,
+  "Hospitalizations",                                    nrow(df_hosp),
+  "Death recorded at any time",                          sum(df_hosp$death_flag == 1, na.rm = TRUE),
+  "Death within 28 days of intubation",                  sum(df_hosp$death_28d == 1, na.rm = TRUE),
+  "Death after day 28",                                  sum(after_day_28),
+  "Death recorded, time not usable",                     sum(df_hosp$death_flag == 1 & is.na(df_hosp$days_to_death_linked), na.rm = TRUE),
+  "VFD-28 above 0 with a death after day 28",            sum(after_day_28 & df_hosp$VFD_28 > 0, na.rm = TRUE),
+  "Terminal extubation",                                 sum(df_hosp$extubation_flag == 1 & df_hosp$terminal_extub, na.rm = TRUE),
+  "Death before the extubation",                         sum(hours_to_death <= 0, na.rm = TRUE),
+  "Death 0-12 h after the extubation",                   in_hours(0, 12),
+  "Death 12-24 h after the extubation",                  in_hours(12, 24),
+  "Death 24-48 h after the extubation",                  in_hours(24, 48),
+  "Left out of Fine-Gray: 28-day outcome not known",     sum(is.na(df_hosp$event_fg))
+)
+export_csv(death_window, "diagnostics", "death_window_28d.csv")
+
+# Time-zero covariates: how complete they are and how they are distributed
+baseline_summary <- bind_rows(lapply(TIME_ZERO, function(name) {
+  v <- df_hosp[[name]]
+  tibble(variable = name, n = sum(!is.na(v)), n_missing = sum(is.na(v)), pct_missing = round(100 * mean(is.na(v)), 1),
+         mean = round(mean(v, na.rm = TRUE), 3), q1 = quantile(v, .25, na.rm = TRUE, names = FALSE),
+         median = median(v, na.rm = TRUE), q3 = quantile(v, .75, na.rm = TRUE, names = FALSE))
+}))
+export_csv(baseline_summary, "diagnostics", "baseline_covariates_summary.csv")
+
+# Values that can be charted but point to a unit or mapping problem at the site
+NEE_IMPLAUSIBLE <- 5   # mcg/kg/min; a higher day mean suggests a dose-unit error
+quality_flag <- function(check, flagged) {
+  tibble(check = check, n_flagged = sum(flagged, na.rm = TRUE), n_checked = length(flagged),
+         pct_flagged = round(100 * n_flagged / n_checked, 2))
+}
+export_csv(bind_rows(
+  quality_flag(paste("Ventilator days with NEE above", NEE_IMPLAUSIBLE, "mcg/kg/min"), df_pp_raw$NEE_prior > NEE_IMPLAUSIBLE),
+  quality_flag("Ventilator days with a vasopressor at an unknown dose", df_pp_raw$NEE_unknown_prior == 1),
+  quality_flag("Hospitalizations without a Charlson index", is.na(df_hosp$CCI)),
+  quality_flag("Hospitalizations without a time-zero row in File 1", !df_hosp$hospitalization_id %in% time_zero(df_pp)$hospitalization_id)
+), "diagnostics", "covariate_quality_flags.csv")
 
 # mv_count range check -- flag implausible values (count must be >= 1 by
 # cohort definition; very high values may indicate data anomaly)
@@ -750,7 +795,7 @@ miss_vars_pp <- c("SOFA_prior", "FiO2_prior", "PEEP_prior",
 
 miss_vars_hosp <- c("age", "sex", "CCI",
                     "SOFA_mean", "FiO2_mean", "PEEP_mean", "sedation_mean",
-                    "NEE_mean",
+                    "NEE_mean", TIME_ZERO, "icu_type",
                     "SAT_prop_final_primary", "SBT_prop_final_2min",
                     "SAT_prop_final_modified", "SBT_prop_final_5min",
                     "alive_28d", "VFD_28", "ICU_LOS", "death_flag",
@@ -809,7 +854,7 @@ if (nrow(flag_miss) > 0) {
   cat("\nWARNING: Variables > 10% missing (excluding expected NAs):\n")
   print(as.data.frame(flag_miss))
 } else {
-  cat("\nAll key covariates < 10% missing. Complete case analysis proceeds.\n")
+  cat("\nAll key covariates < 10% missing.\n")
 }
 cat("\n")
 
@@ -869,15 +914,14 @@ cc_a3 <- cc_preview(
   df_pp, "File1", "A3_discrete_time",
   c("SAT_delivered_primary", "SBT_delivered_2min",
     "SOFA_prior", "FiO2_prior", "PEEP_prior", "sedation_prior",
-    "age", "sex", "CCI")
+    "age", "sex", "CCI", "icu_type")
 )
 
 # A4 (File 2 -- hospitalization-level two-part model):
 cc_a4 <- cc_preview(
   df_hosp, "File2", "A4_VFD28_twopart",
   c("SAT_prop_final_primary", "SBT_prop_final_2min",
-    "age", "sex", "CCI",
-    "SOFA_mean", "FiO2_mean", "PEEP_mean", "sedation_mean",
+    "age", "sex", "CCI", "icu_type", TIME_ZERO,
     "alive_28d", "VFD_28")
 )
 
@@ -885,9 +929,8 @@ cc_a4 <- cc_preview(
 cc_a5 <- cc_preview(
   df_hosp, "File2", "A5_LOS_mortality",
   c("SAT_prop_final_primary", "SBT_prop_final_2min",
-    "age", "sex", "CCI",
-    "SOFA_mean", "FiO2_mean", "PEEP_mean", "sedation_mean",
-    "ICU_LOS", "death_flag")
+    "age", "sex", "CCI", "icu_type", TIME_ZERO,
+    "ICU_LOS", "death_in_hosp")
 )
 
 # A6 SAT (File 1 -- eligible SAT days):
@@ -941,7 +984,7 @@ if (nrow(cc_high_loss) > 0) {
         cc_high_loss$pct_excluded[i], "%)\n")
   }
   cat("  Review per-variable missingness to identify primary driver(s).\n")
-  cat("  Consider imputation or contacting CC for guidance.\n\n")
+  cat("  The main models impute these covariates. The complete-row models are exported beside them.\n\n")
 } else {
   cat("All analyses < 15% complete-case loss.\n\n")
 }
@@ -987,10 +1030,18 @@ covariates_baseline <- c("age", "sex", "CCI")
 covariates_tv       <- c("SOFA_prior", "FiO2_prior", "PEEP_prior",
                          "sedation_prior", "NEE_prior")
 
+# Main adjustment of A3 Fine-Gray, A4 and A5: values at time zero. Episode means average over days
+# after the exposure (Schisterman 2009), so they are the sensitivity.
+covariates_zero     <- TIME_ZERO
+covariates_icu      <- ICU_INDICATORS          # medical ICU = reference
 covariates_mean     <- c("SOFA_mean", "FiO2_mean", "PEEP_mean",
-                         "sedation_mean")
+                         "sedation_mean", "NEE_mean")
 
-# A6-specific covariate list (time-varying + baseline, for vent-day model)
+covariates_day      <- c(covariates_tv, covariates_baseline, covariates_icu)      # A3 discrete-time, Cox
+covariates_episode  <- c(covariates_baseline, covariates_zero, covariates_icu)    # A3 Fine-Gray, A4, A5
+covariates_episode_means <- c(covariates_baseline, covariates_mean, covariates_icu)
+
+# A6 (vent-day model). Reported with and without the ICU type.
 covariates_a6 <- c("age", "sex", "CCI",
                    "SOFA_prior", "FiO2_prior", "PEEP_prior",
                    "sedation_prior", "NEE_prior")
@@ -998,10 +1049,17 @@ covariates_a6 <- c("age", "sex", "CCI",
 cat("Covariate lists:\n")
 cat("  Baseline:     ", paste(covariates_baseline, collapse = ", "), "\n")
 cat("  Time-varying: ", paste(covariates_tv,       collapse = ", "), "\n")
+cat("  Time zero:    ", paste(covariates_zero,      collapse = ", "), "\n")
+cat("  ICU type:     ", paste(covariates_icu,       collapse = ", "), "\n")
 cat("  Episode mean: ", paste(covariates_mean,      collapse = ", "), "\n")
-cat("  A6 (vent-day):", paste(covariates_a6,        collapse = ", "), "\n")
-cat("  RE term:      ",
-    if (single_hospital) "NONE (single hospital)" else re_hosp, "\n\n")
+cat("  A6 (vent-day):", paste(covariates_a6,        collapse = ", "), "\n\n")
+
+# How each site's ICU types were coded
+icu_coding <- df_hosp %>%
+  count(location_type = as.character(location_type), coded_as = as.character(icu_type), name = "n_hospitalizations") %>%
+  mutate(coded_as = case_when(is.na(coded_as) ~ "missing", coded_as == "medical" ~ "medical (reference)",
+                              TRUE ~ paste0("icu_", coded_as)))
+export_csv(icu_coding, "diagnostics", "icu_type_coding.csv")
 
 # --- 2.10 Flowsheet gate detection (Analysis 2 and A6 CCC) ------------------
 # Derived from data -- sites do not configure manually.
@@ -1353,38 +1411,45 @@ build_t1_rows <- function(d_all, d_sat, d_sbt, d_either,
             indent = TRUE),
 
   build_row("ICU type: Medical, n (%)",
-            n_pct_cat(d_all$location_type, "medical_icu", n_overall),
-            n_pct_cat(d_sat$location_type, "medical_icu", n_sat_elig),
-            n_pct_cat(d_sbt$location_type, "medical_icu", n_sbt_elig),
-            n_pct_cat(d_either$location_type, "medical_icu", n_either),
+            n_pct_cat(d_all$icu_type, "medical", n_overall),
+            n_pct_cat(d_sat$icu_type, "medical", n_sat_elig),
+            n_pct_cat(d_sbt$icu_type, "medical", n_sbt_elig),
+            n_pct_cat(d_either$icu_type, "medical", n_either),
             indent = TRUE),
 
   build_row("ICU type: Surgical, n (%)",
-            n_pct_cat(d_all$location_type, "surgical_icu", n_overall),
-            n_pct_cat(d_sat$location_type, "surgical_icu", n_sat_elig),
-            n_pct_cat(d_sbt$location_type, "surgical_icu", n_sbt_elig),
-            n_pct_cat(d_either$location_type, "surgical_icu", n_either),
+            n_pct_cat(d_all$icu_type, "surgical", n_overall),
+            n_pct_cat(d_sat$icu_type, "surgical", n_sat_elig),
+            n_pct_cat(d_sbt$icu_type, "surgical", n_sbt_elig),
+            n_pct_cat(d_either$icu_type, "surgical", n_either),
             indent = TRUE),
 
   build_row("ICU type: General, n (%)",
-            n_pct_cat(d_all$location_type, "general_icu", n_overall),
-            n_pct_cat(d_sat$location_type, "general_icu", n_sat_elig),
-            n_pct_cat(d_sbt$location_type, "general_icu", n_sbt_elig),
-            n_pct_cat(d_either$location_type, "general_icu", n_either),
+            n_pct_cat(d_all$icu_type, "general", n_overall),
+            n_pct_cat(d_sat$icu_type, "general", n_sat_elig),
+            n_pct_cat(d_sbt$icu_type, "general", n_sbt_elig),
+            n_pct_cat(d_either$icu_type, "general", n_either),
             indent = TRUE),
 
   build_row("ICU type: Neuro, n (%)",
-            n_pct_cat(d_all$location_type, "neuro_icu", n_overall),
-            n_pct_cat(d_sat$location_type, "neuro_icu", n_sat_elig),
-            n_pct_cat(d_sbt$location_type, "neuro_icu", n_sbt_elig),
-            n_pct_cat(d_either$location_type, "neuro_icu", n_either),
+            n_pct_cat(d_all$icu_type, "neuro", n_overall),
+            n_pct_cat(d_sat$icu_type, "neuro", n_sat_elig),
+            n_pct_cat(d_sbt$icu_type, "neuro", n_sbt_elig),
+            n_pct_cat(d_either$icu_type, "neuro", n_either),
             indent = TRUE),
 
   build_row("ICU type: Cardiac, n (%)",
-            n_pct_cat(d_all$location_type, "cardiac_icu", n_overall),
-            n_pct_cat(d_sat$location_type, "cardiac_icu", n_sat_elig),
-            n_pct_cat(d_sbt$location_type, "cardiac_icu", n_sbt_elig),
-            n_pct_cat(d_either$location_type, "cardiac_icu", n_either),
+            n_pct_cat(d_all$icu_type, "cardiac", n_overall),
+            n_pct_cat(d_sat$icu_type, "cardiac", n_sat_elig),
+            n_pct_cat(d_sbt$icu_type, "cardiac", n_sbt_elig),
+            n_pct_cat(d_either$icu_type, "cardiac", n_either),
+            indent = TRUE),
+
+  build_row("ICU type: Other, n (%)",
+            n_pct_cat(d_all$icu_type, "other", n_overall),
+            n_pct_cat(d_sat$icu_type, "other", n_sat_elig),
+            n_pct_cat(d_sbt$icu_type, "other", n_sbt_elig),
+            n_pct_cat(d_either$icu_type, "other", n_either),
             indent = TRUE),
 
   # --- ILLNESS SEVERITY ---
@@ -1633,6 +1698,17 @@ export_csv(t1_age_split, "diagnostics", "SA_age_split_table1_cohort_characterist
 cat("  Age-split Table 1 exported: <65 n=", n_overall_u65,
     "| >=65 n=", n_overall_ge65, "\n\n")
 
+# --- 2.10c Table 1b: delivered at least once vs never, among eligible patients --
+
+variables_1b <- c("age", "female", "CCI", TIME_ZERO, ICU_INDICATORS)
+df_1b <- df_t1 %>% mutate(female = as.integer(tolower(sex) == "female"))
+table_1b <- bind_rows(
+  SAT = filter(df_1b, any_SAT_eligible) %>% compare_groups(.$SAT_prop_final_primary > 0, variables_1b),
+  SBT = filter(df_1b, any_SBT_eligible) %>% compare_groups(.$SBT_prop_final_2min > 0, variables_1b),
+  .id = "trial"
+)
+export_csv(table_1b, "diagnostics", "table1b_delivered_vs_not_smd.csv")
+
 # --- Formatted flextable (HTML preview) --------------------------------------
 # Requires flextable package -- skip gracefully if not available
 tryCatch({
@@ -1753,12 +1829,21 @@ fig_delivery <- delivery_by_day %>%
 
 export_png(fig_delivery, "diagnostics", "fig_delivery_rates.png")
 
+# --- 2.12 Awakening after the first primary SAT interruption of a day (descriptive) --
+
+if (any(!is.na(df_pp$awakening_4h))) {
+  export_csv(awakening_summary(df_pp), "diagnostics", "SAT_awakening_summary.csv")
+  export_csv(interruption_times(df_pp), "diagnostics", "SAT_interruption_times.csv")
+} else {
+  cat("  No primary SAT at this site: awakening is not described.\n")
+}
+
 cat("\nSetup complete. Objects available for analysis scripts:\n")
 cat("  df_pp, df_hosp, df_pp_raw, df_hosp_raw\n")
-cat("  waterfall, log_step, n_hospitals, single_hospital, re_hosp\n")
-cat("  covariates_baseline, covariates_tv, covariates_mean, covariates_a6\n")
+cat("  waterfall, log_step, n_hospitals, single_hospital\n")
+cat("  covariates_day, covariates_episode, covariates_episode_means, covariates_icu, covariates_a6\n")
 cat("  site_has_flowsheet_sat, site_has_flowsheet_sbt\n")
-cat("  export_csv, export_png, prefix_file, drop_single_level\n")
+cat("  export_csv, export_png, prefix_file, fit_model, impute_covariates\n")
 cat("  out_dir, site_id\n")
 cat("  Derived flags: df_hosp$age_u65 (age < 65), df_pp$NEE_prior (binary recode)\n")
 cat("  Shared palette: clr_sat, clr_sbt, clr_trial, clr_4grp\n")

@@ -60,7 +60,7 @@ step is normally required. If a machine is offline, install them once manually:
 ```r
 install.packages(c("here","jsonlite","arrow","dplyr","tidyr","stringr",
                    "ggplot2","patchwork","readr","lme4","glmmTMB",
-                   "survival","tidycmprsk","epiR","blandr",
+                   "survival","tidycmprsk","epiR","blandr","mice","sandwich",
                    "broom","broom.mixed","purrr","scales","forcats","flextable"))
 ```
 
@@ -108,6 +108,10 @@ That single source() runs all four analysis scripts in order:
 - `code/ABTRISE_345_outcomes_c.R`
 - `code/ABTRISE_06_benchmarking_c.R`
 
+### How long the R part takes
+
+Covariates with gaps are imputed 20 times, so most models are fitted 20 times. macOS and Linux use up to 8 cores. Windows uses one. About 1,100 synthetic hospitalizations took 10 minutes on 8 cores. A large site should plan for hours, and longer on Windows.
+
 ## Pipeline steps
 
 | # | Script | Language | Description |
@@ -136,11 +140,16 @@ That single source() runs all four analysis scripts in order:
 │   ├── ABTRISE_06_benchmarking_c.R  # R: hospital benchmarking (A6)
 │   ├── ABTRISE_run_all.R             # R orchestrator
 │   ├── helper/                       # support modules (cohort rules, CONSORT, parameters)
+│   │   ├── plan.R                    # R: definitions of the analysis plan (events, time zero, ICU type)
+│   │   ├── imputation.R              # R: multiple imputation of missing covariates
+│   │   ├── models.R                  # R: fits, pools and records every model of A3 to A6
+│   │   ├── flowsheet.R               # R: flowsheet coverage and the references of the A2 sensitivities
+│   │   └── outcomes.R                # R: added sensitivity analyses of section 4.7
 │   └── extra/                        # auxiliary notebooks
 ├── config/abtrise_params.yaml        # all analysis parameters (one file)
 ├── docs/DECISION_LOG.md              # decisions and Excel-to-code deviations
 ├── docs/variable_crosswalk.csv       # Excel rows -> code file and line
-├── tests/                            # uv run pytest
+├── tests/                            # uv run pytest; Rscript tests/test_outcomes.R and tests/test_models.R
 ├── clif_config_template.json         # config template (copy to clif_config.json)
 ├── run_all.sh                        # pipeline runner (macOS/Linux)
 ├── run_all.ps1                       # pipeline runner (Windows)

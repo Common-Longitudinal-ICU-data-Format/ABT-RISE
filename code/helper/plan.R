@@ -1,5 +1,5 @@
-# Pieces of the analysis plan v8 that more than one script needs.
-# ABTRISE_01_setup_c.R loads them. tests/test_outcomes.R checks them.
+# Pieces of the analysis plan v8 that more than one script needs: events, covariates, reference patient.
+# ABTRISE_01_setup_c.R loads them. tests/test_outcomes.R and tests/test_models.R check them.
 
 # ---- extubation and death, the events of Analysis 3 ------------------------------
 # Plan: "Outcomes built in R". An extubation is a live extubation unless the patient died before it or within
@@ -47,20 +47,114 @@ day_events <- function(days, hosp) {
 # Cumulative incidence of live extubation and of death on each day (Aalen-Johansen, not adjusted).
 # Whole days only: an individual event time never leaves the site.
 # The plan names tidycmprsk::cuminc. survfit gives the same estimate, and also works without a death.
-daily_incidence <- function(d) {
-  fit <- survfit(Surv(time_fg, event_fg) ~ 1, data = d)
-  day <- summary(fit, times = 0:FOLLOW_UP_DAYS, extend = TRUE)
-  bind_rows(lapply(c("extubated", "died"), function(outcome) {
+cumulative_incidence <- function(time, event, at) {
+  fit <- survfit(Surv(time, event) ~ 1)
+  points <- summary(fit, times = at, extend = TRUE)
+  bind_rows(lapply(levels(event)[-1], function(outcome) {
     state <- match(outcome, fit$states)
-    tibble::tibble(outcome = outcome, time = day$time, estimate = day$pstate[, state],
-                   std.error = day$std.err[, state], conf.low = day$lower[, state], conf.high = day$upper[, state],
-                   n.risk = day$n.risk[, 1], n.event = day$n.event[, state])
+    tibble::tibble(outcome = outcome, time = points$time, estimate = points$pstate[, state],
+                   std.error = points$std.err[, state], conf.low = points$lower[, state], conf.high = points$upper[, state],
+                   n.risk = points$n.risk[, 1], n.event = points$n.event[, state])
   }))
 }
 
+daily_incidence <- function(d) cumulative_incidence(d$time_fg, d$event_fg, 0:FOLLOW_UP_DAYS)
+
+# ---- awakening after an SAT (descriptive) -------------------------------------------
+# File 1 has one interruption per primary SAT day: the first. Events: 1 = reached, 2 = died first,
+# 0 = follow-up ended. An interruption is the unit, so the standard errors are not reported.
+
+awakening_summary <- function(days) {
+  days <- filter(days, !is.na(awakening_4h))
+  count_awake <- function(d) summarise(d, n_interruptions = n(), n_awake_4h = sum(awakening_4h),
+                                       pct_awake_4h = round(100 * mean(awakening_4h), 1), .groups = "drop")
+  bind_rows(mutate(count_awake(days), hospital_id = "all"),
+            mutate(count_awake(group_by(days, hospital_id)), hospital_id = as.character(hospital_id))) %>%
+    mutate(sat_definition = "primary", .before = 1) %>% relocate(hospital_id, .after = sat_definition)
+}
+
+HOURS_AFTER_SAT <- c(1, 2, 4, 8, 12, 24)
+
+interruption_times <- function(days) {
+  one <- function(name, time, event) {
+    known <- !is.na(time) & !is.na(event)
+    time <- time[known]
+    event <- factor(event[known], levels = 0:2, labels = c("ended", "reached", "died"))
+    reached <- time[event == "reached"]
+    cumulative_incidence(time, event, HOURS_AFTER_SAT) %>%
+      filter(outcome == "reached") %>%
+      transmute(measure = name, hours = time, cumulative_incidence = round(estimate, 4)) %>%
+      mutate(n_interruptions = length(time), n_reached = length(reached), median_hours = median(reached),
+             q1_hours = quantile(reached, .25, names = FALSE), q3_hours = quantile(reached, .75, names = FALSE))
+  }
+  bind_rows(one("RASS >= 0", days$time_to_RASS0_h, days$RASS0_event),
+            one("sedative or opioid restarted", days$time_to_reinit_h, days$reinit_event))
+}
+
+# ---- covariates at time zero --------------------------------------------------------
+# Plan: the value on the calendar day of the intubation. File 1 holds it on the row whose prior day
+# is that date. SOFA, FiO2 and PEEP as numbers, any vasopressor and any sedation as 0 or 1.
+TIME_ZERO <- c("SOFA_bl", "FiO2_bl", "PEEP_bl", "vaso_bl", "sedation_bl")
+
+time_zero <- function(days) {
+  days %>%
+    filter(as.Date(icu_day_date) - 1 == as.Date(vent_start_date)) %>%
+    transmute(hospitalization_id, SOFA_bl = SOFA_prior, FiO2_bl = FiO2_prior, PEEP_bl = PEEP_prior,
+              vaso_bl = as.integer(NEE_prior), sedation_bl = as.integer(sedation_prior))
+}
+
+# ---- type of the index ICU ------------------------------------------------------------
+# Plan: 0/1 indicators with the medical ICU as reference. Anything outside the five types is "other".
+# CLIF 2.1 has finer types. Mixed neurological and neurosurgical units count as neuro, cardiothoracic
+# units as cardiac (D-54, for the statistician to confirm). icu_type_coding.csv shows the coding of each site.
+ICU_TYPE <- c(medical_icu = "medical", surgical_icu = "surgical", general_icu = "general",
+              neuro_icu = "neuro", mixed_neuro_icu = "neuro", neurosurgical_icu = "neuro",
+              cardiac_icu = "cardiac", mixed_cardiothoracic_icu = "cardiac", cardiothoracic_surgical_icu = "cardiac")
+ICU_TYPES <- c("medical", "surgical", "general", "neuro", "cardiac", "other")
+ICU_INDICATORS <- paste0("icu_", ICU_TYPES[-1])
+
+icu_type <- function(location_type) {
+  known <- tolower(trimws(as.character(location_type)))
+  factor(if_else(is.na(known) | known == "", NA_character_, coalesce(unname(ICU_TYPE[known]), "other")), levels = ICU_TYPES)
+}
+
+add_icu_indicators <- function(data) {
+  for (type in ICU_TYPES[-1]) data[[paste0("icu_", type)]] <- as.integer(data$icu_type == type)
+  data
+}
+
 # ---- the reference patient of Analysis 6 ------------------------------------------
-# Site median of each number, most frequent value of each category (interim rule of the plan).
+# Site median of each number, more common value of each 0/1 and category (interim rule of the plan).
 reference_patient <- function(data, covariates) {
-  typical <- function(v) if (is.numeric(v)) median(v, na.rm = TRUE) else names(which.max(table(v)))
+  typical <- function(v) {
+    if (is.numeric(v) && !all(v %in% c(0, 1, NA))) return(median(v, na.rm = TRUE))
+    common <- names(which.max(table(v)))
+    if (is.numeric(v)) as.numeric(common) else common
+  }
   as.data.frame(lapply(data[covariates], typical))
+}
+
+# ---- delivered or never delivered (Table 1b) ----------------------------------------
+# Standardized mean difference, delivered minus never delivered: the difference divided by the
+# square root of the mean of the two variances.
+smd <- function(delivered, never) {
+  spread <- sqrt((var(delivered, na.rm = TRUE) + var(never, na.rm = TRUE)) / 2)
+  if (is.na(spread) || spread == 0) return(NA_real_)
+  (mean(delivered, na.rm = TRUE) - mean(never, na.rm = TRUE)) / spread
+}
+
+compare_groups <- function(data, received, variables) {
+  received <- as.logical(received)
+  describe <- function(v) {
+    v <- v[!is.na(v)]
+    if (!length(v)) return("")
+    if (all(v %in% 0:1)) return(sprintf("%d (%.1f%%)", as.integer(sum(v)), 100 * mean(v)))
+    paste0(signif(median(v), 3), " (", signif(quantile(v, .25), 3), "-", signif(quantile(v, .75), 3), ")")
+  }
+  bind_rows(lapply(variables, function(name) {
+    v <- as.numeric(data[[name]])
+    tibble::tibble(variable = name, n_delivered = sum(received), n_never = sum(!received),
+                   delivered = describe(v[received]), never_delivered = describe(v[!received]),
+                   n_missing = sum(is.na(v)), smd = round(smd(v[received], v[!received]), 3))
+  }))
 }

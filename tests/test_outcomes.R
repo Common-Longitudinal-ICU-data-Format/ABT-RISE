@@ -5,6 +5,8 @@ library(dplyr)
 library(survival)
 source("code/helper/outcomes.R")
 source("code/helper/plan.R")
+library(stringr)
+source("code/helper/flowsheet.R")
 set.seed(20261230)
 
 # ---- 600 patients in 20 hospitals ----------------------------------------------
@@ -124,8 +126,18 @@ stopifnot(all(curve$time %in% 0:28), at_28[["extubated"]] > 3/9 - 1e-8, at_28[["
 nobody_died <- daily_incidence(filter(coded, event_fg != "died"))
 stopifnot(nrow(nobody_died) == 58, all(nobody_died$estimate[nobody_died$outcome == "died"] == 0))
 
-typical <- reference_patient(data.frame(age = c(40, 60, 90), sex = c("Male", "Female", "Male"), CCI = 9), c("age", "sex"))
-stopifnot(identical(typical$age, 60), identical(typical$sex, "Male"), ncol(typical) == 2)
+# ---- awakening after an SAT ----------------------------------------------------------
+# Four interruptions: awake after 2 h and 6 h, died after 3 h, follow-up ended after 5 h.
+sat_days <- data.frame(hospital_id = c("A", "A", "B", "B", "B"), awakening_4h = c(1, 0, 0, 0, NA),
+                       time_to_RASS0_h = c(2, 6, 3, 5, NA), RASS0_event = c(1, 1, 2, 0, NA),
+                       time_to_reinit_h = c(1, 1, 3, 5, NA), reinit_event = c(1, 1, 2, 0, NA))
+awake <- awakening_summary(sat_days)
+stopifnot(awake$n_interruptions == c(4, 2, 2), awake$pct_awake_4h == c(25, 50, 0))
+times <- interruption_times(sat_days)
+rass <- times[times$measure == "RASS >= 0", ]
+stopifnot(rass$n_interruptions[1] == 4, rass$n_reached[1] == 2, rass$median_hours[1] == 4,
+          abs(rass$cumulative_incidence[rass$hours == 4] - .25) < 1e-3,
+          abs(rass$cumulative_incidence[rass$hours == 24] - .75) < 1e-3)     # the one censored at 5 h may still wake up
 
 days <- data.frame(hospitalization_id = c(1, 1, 3, 3, 5, 5), vent_day = c(4, 5, 5, 6, 9, 10), extubated = c(0, 1, 1, 0, 0, 0))
 days <- day_events(days, coded)
@@ -138,7 +150,26 @@ scripts <- file.path("code", c("ABTRISE_01_setup_c.R", "ABTRISE_02_criterion_c.R
 for (script in scripts) invisible(parse(script))
 stopifnot(!any(grepl('"cluster(hospital_id)"', readLines(scripts[3], warn = FALSE), fixed = TRUE)))  # crr() reads it as a covariate
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
-stopifnot(grepl("TWO-PART MODEL", a4, fixed = TRUE),                     # the plan's A4 primary
-          grepl("nbinom2", a4, fixed = TRUE),
-          grepl("tidycmprsk::crr", a4, fixed = TRUE) || grepl("crr(", a4, fixed = TRUE))
+stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
+          grepl('"logistic", "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE))
+
+# ---- flowsheets of Analysis 2 ------------------------------------------------------------
+# Five eligible days: delivered twice; delivery refused; only a failed screen; only "screen not performed"; empty.
+charted <- data.frame(hospital_id = c("A", "A", "A", "B", "B"), SAT_eligible = 1, flowsheet_SAT = c(1, 0, 0, 0, 0),
+                      SAT_delivered_primary = c(1, 0, 0, 1, 0),
+                      sat_delivery_pass_fail_raw = c("Pass", NA, NA, NA, NA), sat_delivery_performed_raw = c(NA, "No - refused", NA, NA, NA),
+                      sat_screen_pass_fail_raw = c(NA, NA, "Fail", NA, NA), sat_screen_performed_raw = c(NA, NA, NA, "No", NA),
+                      sat_delivery_pass_fail_count = c(2, 0, 0, 0, 0))
+charted <- add_flowsheet_columns(charted, "SAT")
+stopifnot(charted$SAT_screen_union == c(1, 0, 1, 0, 0), charted$SAT_delivery_charted == c(TRUE, TRUE, FALSE, FALSE, FALSE),
+          charted$SAT_any_charted == c(TRUE, TRUE, TRUE, TRUE, FALSE),
+          says_yes(c("Yes", " passed - tolerated", "1.0", "no", "0", "10", NA)) == c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+coverage <- flowsheet_coverage(charted, "SAT")
+stopifnot(identical(coverage$hospital_id, c("all", "A", "B")), coverage$pct_any_field == c(80, 100, 50), coverage$n_delivery_charted == c(2, 2, 0))
+several <- multiplicity(charted, "SAT", "SAT_delivered_primary")
+stopifnot(several$n_days_several_deliveries == 1, several$day_level_recall == 1, several$event_level_recall == .5)
+# A site whose File 1 has no raw fields charts nothing, and the reference is the flowsheet label.
+bare <- add_flowsheet_columns(charted[c("hospital_id", "SAT_eligible", "flowsheet_SAT")], "SAT")
+stopifnot(!bare$SAT_any_charted, bare$SAT_screen_union == bare$flowsheet_SAT)
+
 cat("Synthetic outcome models passed\n")
