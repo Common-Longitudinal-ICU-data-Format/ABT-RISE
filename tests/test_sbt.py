@@ -71,6 +71,7 @@ def test_every_controlled_mode_is_eligible(mode):
     ({**AC, "nee": 0.21}, "hemo_unstable"),
     ({**AC, "nee": None}, None),                                   # no vasopressor charted passes
     ({**AC, "nee_unconverted": True}, "unknown"),                  # a dose that is not known cannot show stability
+    ({**AC, "nee": 0.21, "nee_unconverted": True}, "hemo_unstable"),   # the known doses alone are over the limit
     ({**AC, "fio2_set": None, "peep_set": None, "spo2": None}, None),   # a respiratory value not charted passes
     ({**AC, "nee_unconverted": True, "peep_set": 8.1}, "resp_unstable"),   # a value that fails settles it
     ({**AC, "rocuronium": 5.0}, "paralytic"),
@@ -112,6 +113,14 @@ def test_the_mode_is_needed_only_some_time_before_the_mark(rows, eligible):
     assert (out["is_eligible"], out["no_controlled_mode"]) == (eligible, not eligible)
     assert out["eligibility_failure_reason"] == (None if eligible else "no_controlled_mode")
     assert not result(*rows, p=P.replace(sbt__mode_whole_time=True))["is_eligible"]
+
+
+@pytest.mark.parametrize("support, reason", [("2 02:50", "unknown"), ("2 03:15", "no_controlled_mode")])
+def test_an_unknown_dose_does_not_move_the_mark(support, reason):
+    """Full support only from 03:15 fails the day whatever the dose was: the hours would be reached at 03:00."""
+    unknown = {"nee_unconverted": True}
+    out = result(("1 21:00", {**PS5, **unknown}), (support, {**AC, **unknown}), ("2 06:00", {**AC, **unknown}))
+    assert (out["is_indeterminate"], out["eligibility_failure_reason"]) == (reason == "unknown", reason)
 
 
 def test_a_trial_that_starts_before_the_mark_is_not_a_delivery():

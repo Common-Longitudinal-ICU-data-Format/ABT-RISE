@@ -8,7 +8,7 @@ from pathlib import Path
 
 import polars as pl
 
-from helper.localtime import wall_clock
+from helper.localtime import LAST_YEAR, wall_clock
 from helper.params import Params
 
 CATEGORY = {
@@ -40,7 +40,22 @@ def columns_at_site(table: str, cfg: dict, p: Params) -> list[str]:
     missing = [c for c in spec["required"] if c not in present]
     if missing:
         raise ValueError(f"clif_{table}: required column(s) missing: {missing}")
-    return [c for c in spec["required"] + spec["optional"] if c in present]
+    columns = [c for c in spec["required"] + spec["optional"] if c in present]
+    _refuse_shifted_times_without_a_zone(table, columns, cfg)
+    return columns
+
+
+def _refuse_shifted_times_without_a_zone(table: str, columns: list[str], cfg: dict) -> None:
+    """clifpy reads such a time as local time by the polars rules, which are an hour off in a shifted summer (D-50)."""
+    data = _scan(table, cfg)
+    naive = [c for c in columns if isinstance(kind := data.collect_schema()[c], pl.Datetime) and kind.time_zone is None]
+    if not naive:
+        return
+    latest = data.select(pl.col(naive).dt.year().max()).collect().row(0, named=True)
+    shifted = [c for c, year in latest.items() if year is not None and year >= LAST_YEAR]
+    if shifted:
+        raise ValueError(f"clif_{table}: {shifted} reach {LAST_YEAR} or later and have no time zone. "
+                         "Write them as UTC times with a time zone, as CLIF asks")
 
 
 def names_at_site(table: str, wanted: list[str], cfg: dict, p: Params) -> list[str]:

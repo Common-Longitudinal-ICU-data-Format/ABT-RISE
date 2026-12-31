@@ -28,18 +28,30 @@ x$liberation_time <- ifelse(died == 1, runif(n, 3, 25), 28 - vfd)
 x$index_imv_hours <- c(landmark, rep(96, n - 1))                         # the first leaves IMV at the landmark
 
 # ---- mean difference, mortality and survivors -----------------------------------
+# The one row of a model term. A term that is missing stops the test instead of passing unseen.
+term_row <- function(fit, term) {
+  row <- fit[which(fit$term == term), ]
+  stopifnot(nrow(row) == 1, is.finite(row$estimate))
+  row
+}
+SAT <- "SAT_prop_final_primary"
+SBT <- "SBT_prop_final_2min"
+
 d <- exposure_data(x)
 r <- analyse_vfd(d)
+for (fit in r) for (term in c(SAT, SBT)) term_row(fit, term)
 stopifnot(nrow(d) == n, sum(d$no_sat) == 10, all(r$overall$n == n),
           all(r$survivors$n == sum(died == 0)),
           all(r$overall$scale == "days"), all(r$mortality$scale == "odds ratio"),
-          abs(r$survivors$estimate[r$survivors$term == "SAT_prop_final_primary"] - 8) < 1)
+          abs(term_row(r$survivors, SAT)$estimate - 8) < 1)
 
 one_hospital <- analyse_vfd(transform(d, hospital_id = 1))
-stopifnot(all(one_hospital$overall$n_hospitals == 1), all(is.finite(one_hospital$overall$std.error)))
+stopifnot(term_row(one_hospital$overall, SAT)$n_hospitals == 1, term_row(one_hospital$overall, SAT)$variance == "HC3",
+          all(is.finite(one_hospital$overall$std.error)))
 
 nobody_died <- analyse_vfd(transform(d, death_28d = 0))
-stopifnot(is.na(nobody_died$mortality$estimate), all(is.finite(nobody_died$overall$estimate)))
+stopifnot(nrow(nobody_died$mortality) == 1, is.na(nobody_died$mortality$estimate),
+          is.finite(term_row(nobody_died$overall, SAT)$estimate))
 
 # The two endpoints are read from their own columns.
 later_death <- transform(x, death_28d_disposition = 0)
@@ -49,6 +61,7 @@ stopifnot(sum(exposure_data(later_death, endpoint = "disposition")$death_28d) ==
 # ---- landmark -------------------------------------------------------------------
 stopifnot(nrow(landmark_cohort(x)) == n - 1)                             # all but the first patient
 fg <- liberation_model(x)
+for (term in c(SAT, SBT)) term_row(fg$tidy, term)
 stopifnot(fg$n == n - 1, min(fg$curve$day) == 2, max(fg$curve$day) <= 28,   # days from intubation
           all(diff(fg$curve$extubated) >= -1e-9))
 stopifnot(liberation_model(transform(x, index_imv_hours = landmark))$n == 0)
@@ -60,6 +73,15 @@ states <- data.frame(hospitalization_id = c(1, 1, 1, 2, 2, 3), start = c(0, 2, 4
 p <- state_probabilities(states)
 stopifnot(abs(p$dead[3] - 1/3) < 1e-8, abs(p$imv[4] - 2/3) < 1e-8,
           all(abs(p$imv + p$off + p$dead - 1) < 1e-8))
+
+# A site with few or no transitions must not stop the script.
+only_censored <- data.frame(hospitalization_id = 1:2, start = 0, stop = c(3, 7), state = "imv", event = "censored")
+stopifnot(nrow(state_probabilities(only_censored)) == 28, all(is.na(state_probabilities(only_censored)$imv)))
+stopifnot(all(is.na(state_probabilities(states[0, ])$imv)))
+one_extubation <- state_probabilities(transform(only_censored, event = c("off", "censored")))
+stopifnot(abs(one_extubation$off[one_extubation$day == 3] - 1/2) < 1e-8)
+nobody_dies <- liberation_model(transform(x, liberation_event = ifelse(liberation_event == "died", "censored", liberation_event)))
+stopifnot(nrow(nobody_dies$curve) > 0, all(nobody_dies$curve$died %in% c(0, NA)))
 
 # ---- delivery by day --------------------------------------------------------------
 daily <- summarise_delivery_by_day(data.frame(vent_day = 1, SAT_eligible = c(0, 1), SBT_eligible = 0,

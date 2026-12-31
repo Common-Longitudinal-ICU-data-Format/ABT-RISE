@@ -44,16 +44,17 @@ def held_in_night(held: pl.DataFrame, days: pl.DataFrame, hours: float) -> pl.Da
 def night_eligibility(wide: pl.DataFrame, days: pl.DataFrame, state: pl.Expr, hours: float) -> pl.DataFrame:
     """Adds eligible_time, is_eligible and is_indeterminate from a row state that is true, false or null (not known).
 
-    Eligible: the state is known to hold for `hours` in a row inside the night.
+    Eligible: the state is known to hold for `hours` in a row inside the night, first at eligible_time.
     Indeterminate: not eligible, but it would be if every row that is not known held.
+    Its hours would first be reached at possible_time.
     Otherwise the day is not eligible, whatever the missing values were.
     """
     known = held_in_night(spells(wide, state.fill_null(False)), days, hours)
-    possible = held_in_night(spells(wide, state.fill_null(True)), days, hours)
+    possible = held_in_night(spells(wide, state.fill_null(True)), days, hours).rename({"eligible_time": "possible_time"})
     eligible = pl.col("eligible_time").is_not_null()
-    return days.join(known, on=DAY, how="left").with_columns(
+    return days.join(known, on=DAY, how="left").join(possible, on=DAY, how="left").with_columns(
         eligible.alias("is_eligible"),
-        (~eligible & pl.col(DAY).is_in(possible[DAY].implode())).alias("is_indeterminate"))
+        (~eligible & pl.col("possible_time").is_not_null()).alias("is_indeterminate"))
 
 
 def any_in_night(wide: pl.DataFrame, days: pl.DataFrame, **conditions: pl.Expr) -> pl.DataFrame:

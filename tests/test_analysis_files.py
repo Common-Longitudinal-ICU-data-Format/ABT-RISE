@@ -12,7 +12,7 @@ from helper.params import load_params  # noqa: E402
 
 P = load_params()
 INTUBATION = datetime(2020, 1, 1, 12)
-PRIOR = ["propofol", "lorazepam", "midazolam", "fentanyl", "morphine", "hydromorphone", "bzd", "opioid", "nmb"]
+PRIOR = ["propofol", "lorazepam", "midazolam", "ketamine", "dexmedetomidine", "fentanyl", "morphine", "hydromorphone", "bzd", "opioid", "nmb"]
 
 
 def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=None, outcome=0, **extra):
@@ -81,8 +81,9 @@ def test_extubated_follows_the_day_outcome(outcome, extubated):
 
 
 @pytest.mark.parametrize("given, sedation", [({}, 0), ({"nmb_prior": True}, 1), ({"opioid_prior": True}, 1),
+                                             ({"ketamine_prior": True}, 1), ({"dexmedetomidine_prior": True}, 1),
                                              ({"propofol_prior": False}, 0)])
-def test_sedation_prior_includes_paralytics(given, sedation):
+def test_sedation_prior_counts_every_sedative_and_the_paralytics(given, sedation):
     f1, _ = build([sat_day(**given)], [sbt_day()])
     assert f1["sedation_prior"].item() == sedation
     assert f1["nmb_prior_flag"].item() == int(given.get("nmb_prior", False))
@@ -180,6 +181,20 @@ def test_two_death_sources_are_combined_and_nobody_is_dropped(category, death, d
     assert row["VFD_28_linked"] is not None
 
 
+@pytest.mark.parametrize("death, died", [(-1, 0), (1, 1)])
+def test_a_recorded_death_before_the_intubation_is_a_wrong_record(death, died):
+    """Discharged alive 20 h after intubation, so the 24 h window alone would accept the first one."""
+    row = score([(0, 12)], 20, "Home", death)[0]
+    assert (row["death_28d_linked"], row["death_time_conflict"]) == (died, not died)
+
+
+def test_the_linked_days_keep_their_exact_value():
+    """2 days, 23 hours and 59 minutes free: the count model must read 2 complete days, not 3."""
+    row = score([(0, 600 + 1/60)])[0]
+    assert row["VFD_28"] == 3.0
+    assert row["VFD_28_linked"] == pytest.approx(3 - 1/1440) and int(row["VFD_28_linked"]) == 2
+
+
 def test_recurrent_states_and_late_competitor():
     row, states = score([(0, 120), (240, 650)], 700, "Expired")
     assert (row["liberation_event"], row["liberation_time"]) == ("censored", 28)
@@ -210,9 +225,9 @@ def test_first_hours_window():
     """2.19: from intubation up to, but not including, 24 h later."""
     drugs = P("medications.sedatives") + P("medications.opioids") + ["max_paralytics"]
 
-    def row(hours, fio2, nee=None, paralytic=None):
+    def row(hours, fio2, nee=None, paralytic=None, unknown=False):
         return {"hospitalization_id": "H1", "recorded_dttm": INTUBATION + timedelta(hours=hours), "fio2_set": fio2,
-                "peep_set": 5.0, "nee": nee, **{d: None for d in drugs}, "max_paralytics": paralytic}
+                "peep_set": 5.0, "nee": nee, "nee_unconverted": unknown, **{d: None for d in drugs}, "max_paralytics": paralytic}
 
     wide = frame([row(-1, 1.0, nee=0.3, paralytic=1.0), row(0, 0.4), row(10, 0.6), row(24, 1.0, nee=0.1)])
     out = rules.first_hours(wide, cohort("H1"), P).row(0, named=True)
@@ -220,6 +235,10 @@ def test_first_hours_window():
     wide = frame([row(0, 0.4), row(2, 0.4, nee=0.05, paralytic=0.1)])
     out = rules.first_hours(wide, cohort("H1"), P).row(0, named=True)
     assert (out["vaso_24h"], out["sedation_24h"]) == (1, 1)
+    # A vasopressor at a dose that is not known is still a vasopressor.
+    out = rules.first_hours(frame([row(0, 0.4, unknown=True)]), cohort("H1"), P).row(0, named=True)
+    assert out["vaso_24h"] == 1
+
 
 def test_confirmation_must_precede_landmark():
     """The switch is 3 minutes before the landmark: held 2 minutes by then, but not yet 5."""
@@ -230,6 +249,16 @@ def test_confirmation_must_precede_landmark():
     assert row["SBT_prop_final_2min_landmark"] == 1
     assert row["SBT_prop_final_5min_landmark"] == 0
     assert row["SBT_prop_final_5min_28d"] == 1
+
+
+def test_the_landmark_holds_in_the_summer_of_a_shifted_year():
+    """The same 3 minutes in July 2150, where polars alone has no daylight saving time and would be an hour late."""
+    landmark = timedelta(hours=P("analysis_files.landmark_hours"))
+    intubation = pl.Series([datetime(2150, 7, 10, 16)], dtype=pl.Datetime("us", "UTC"))     # noon in New York
+    who = cohort("H1").with_columns(intubation.dt.convert_time_zone("America/New_York").alias("intubation_time_instant"))
+    switch = datetime(2150, 7, 10, 12) + landmark - timedelta(minutes=3)
+    row = rules.window_exposures(frame([sbt_day(at=switch, done=1)]), who, "SBT", P).row(0, named=True)
+    assert (row["SBT_prop_final_2min_landmark"], row["SBT_prop_final_5min_landmark"]) == (1, 0)
 
 
 def test_elapsed_daylight_saving_and_compass_rounding():

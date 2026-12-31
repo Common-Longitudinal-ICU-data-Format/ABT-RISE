@@ -13,7 +13,6 @@ from helper.params import load_params  # noqa: E402
 
 P = load_params()
 DRUGS = P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")
-LAPSE = ["sedatives_lapse", "opioids_lapse"]   # true on the row where a dose of the group lapses
 WHEN = pl.Datetime("us")
 
 
@@ -24,13 +23,13 @@ def t(text):
 
 
 def wide_table(*rows):
-    """Rows of (time, device, {drug: dose}); doses are what runs at that time. A lapse is {flag: True} on its row."""
+    """Rows of (time, device, {drug: dose}); doses are what runs at that time. A drug left out has lapsed or never ran."""
     return pl.DataFrame(
         [{"hospitalization_id": "H1", "recorded_dttm": t(when), "device_category": device,
-          **{d: doses.get(d) for d in DRUGS}, **{u: doses.get(u, False) for u in LAPSE}}
+          **{d: doses.get(d) for d in DRUGS}}
          for when, device, doses in rows],
         schema={"hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "device_category": pl.Utf8,
-                **{d: pl.Float64 for d in DRUGS}, **{u: pl.Boolean for u in LAPSE}})
+                **{d: pl.Float64 for d in DRUGS}})
 
 
 def day_table(episode_end=None):
@@ -47,7 +46,7 @@ def result(*rows, episode_end=None, p=P):
 
 
 PROP, FENT, OFF = {"propofol": 20.0}, {"fentanyl": 50.0}, {"propofol": 0.0, "fentanyl": 0.0}
-LAPSES = {"sedatives_lapse": True}   # the propofol entries ended: from this row on it is taken as stopped
+LAPSED = {}   # the propofol entries ended: from this row on it is taken as stopped
 NIGHT = [("1 21:00", "imv", PROP), ("2 05:30", "imv", PROP)]
 
 
@@ -85,7 +84,7 @@ def test_days_that_are_not_ventilator_days_are_never_eligible():
 
 def test_a_lapsed_dose_no_longer_counts_as_running():
     """The propofol entries end at 01:00 and resume at 05:30: under 5 hours of sedation in the night."""
-    out = result(NIGHT[0], ("2 01:00", "imv", LAPSES), NIGHT[1])
+    out = result(NIGHT[0], ("2 01:00", "imv", LAPSED), NIGHT[1])
     assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "too_short")
     assert out["SAT_primary_delivery"] is None
 
@@ -98,14 +97,48 @@ def test_opioid_only_days_are_eligible_and_flagged():
 # -- delivery ------------------------------------------------------------------
 def test_a_lapse_is_never_a_stop():
     """Nobody charted when the infusion ended, so three hours without it are still not an SAT."""
-    out = result(*NIGHT, ("2 09:00", "imv", LAPSES), ("2 12:00", "imv", {}))
+    out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 12:00", "imv", LAPSED))
     assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "lapsed")
+
+
+@pytest.mark.parametrize("end, delivered, why", [("2 11:29", 0, "not_held"), ("2 11:30", 1, None)])
+def test_a_stop_charted_after_the_lapse_counts_from_that_stop(end, delivered, why):
+    """The entries ended at 09:00, and the stop was charted at 11:00. The 30 minutes start at the stop."""
+    out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 11:00", "imv", {"propofol": 0.0}), (end, "imv", PROP))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (delivered, why)
+    assert out["SAT_primary_delivery_time"] == (t("2 11:00") if delivered else None)
+
+
+def test_a_first_entry_of_zero_is_not_a_stop():
+    """Fentanyl was never running, so its 0 at 10:00 says nothing about the propofol that lapsed at 09:00."""
+    out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 10:00", "imv", {"fentanyl": 0.0}), ("2 12:00", "imv", {"fentanyl": 0.0}))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "lapsed")
+
+
+def test_a_drug_that_lapses_beside_a_running_one_is_no_interruption():
+    """Propofol lapses at 09:00 and fentanyl runs on: the sedatives lapsed, the sedation as a whole never ended."""
+    out = result(("1 21:00", "imv", {**PROP, **FENT}), ("2 09:00", "imv", FENT), ("2 12:00", "imv", FENT))
+    assert (out["SAT_primary_delivery_failure"], out["SAT_modified_delivery_failure"]) == ("no_stop", "lapsed")
+
+
+def test_an_opioid_only_day_gives_both_definitions_the_same_reason():
+    """There is no sedative to stop, so the modified definition can be met only through the primary one."""
+    out = result(("1 21:00", "imv", FENT), ("2 09:00", "imv", LAPSED), ("2 12:00", "imv", LAPSED))
+    assert (out["SAT_primary_delivery_failure"], out["SAT_modified_delivery_failure"]) == ("lapsed", "lapsed")
+
+
+def test_opioid_only_describes_the_night_and_a_sedative_stopped_later_still_counts():
+    """D-26. Propofol starts at 06:00 and stops at 07:00 while fentanyl runs on: a modified SAT."""
+    both = {**PROP, **FENT}
+    out = result(("1 21:00", "imv", FENT), ("2 05:30", "imv", FENT), ("2 06:00", "imv", both),
+                 ("2 07:00", "imv", {"propofol": 0.0, **FENT}), ("2 12:00", "imv", {"propofol": 0.0, **FENT}))
+    assert out["opioid_only"] and (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 1)
 
 
 def test_a_charted_stop_counts_although_another_drug_lapsed_earlier():
     """Fentanyl lapses at 08:00 while propofol runs on. The propofol stop at 09:00 is charted."""
     both = {"propofol": 20.0, "fentanyl": 50.0}
-    out = result(("1 21:00", "imv", both), ("2 05:30", "imv", both), ("2 08:00", "imv", {**PROP, "opioids_lapse": True}),
+    out = result(("1 21:00", "imv", both), ("2 05:30", "imv", both), ("2 08:00", "imv", PROP),
                  ("2 09:00", "imv", {"propofol": 0.0}), ("2 12:00", "imv", {"propofol": 0.0}))
     assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_time"]) == (1, t("2 09:00"))
 

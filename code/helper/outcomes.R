@@ -149,7 +149,10 @@ daily_probabilities <- function(fit, days, states) {
 }
 
 # Aalen-Johansen probabilities of being on IMV, off IMV or dead, with returns to IMV.
+# NA at a site where no transition was observed: there is nothing to estimate.
 state_probabilities <- function(states) {
+  if (!any(states$event != "censored"))
+    return(data.frame(day = 1:28, imv = NA_real_, off = NA_real_, dead = NA_real_))
   states$state <- factor(states$state, levels = c("imv", "off", "dead"))
   states$event <- factor(states$event, levels = c("censored", "imv", "off", "dead"))
   fit <- survfit(Surv(start, stop, event) ~ 1, data = states, id = hospitalization_id, istate = state,

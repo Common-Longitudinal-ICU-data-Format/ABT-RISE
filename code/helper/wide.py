@@ -5,7 +5,7 @@ Crosswalk: P13-P23 and fixes C4, C5. Polars in, polars out. No eligibility here.
 import polars as pl
 
 from helper.params import Params, all_medications
-from helper.trial_contract import carried, limit_carry
+from helper.trial_contract import NO_DOSE, limit_carry
 
 ID = "hospitalization_id"
 KEY = [ID, "recorded_dttm"]
@@ -53,32 +53,36 @@ def flowsheets(rows: pl.DataFrame, p: Params) -> pl.DataFrame:
 
 
 def doses(meds: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """P13-P15. One dose column per medication.
+    """P13-P15. One dose column per medication, in the terms of trial_contract.limit_carry.
 
     A stop, or a charted dose of 0, is dose 0. A bag or rate change is charted as a stop and a start at the same
-    time; the running dose is kept, not the average with the 0 of the stop. For the
-    NEE agents, <name>_unconverted is true when the only dose at that time has no usable unit.
+    time; the running dose is kept, not the average with the 0 of the stop.
+
+    For the NEE agents a charted dose above 0 that has no usable unit is NO_DOSE, and <name>_unconverted
+    is 1 until the next entry of the drug. That also holds beside the stop of a bag change: the drug runs on.
     """
-    stopped = (pl.col("mar_action_category") == p("medications.stop_action")).fill_null(False) | (pl.col("med_dose") == 0).fill_null(False)
-    meds = meds.with_columns(pl.when(stopped).then(0.0).otherwise("med_dose_converted").alias("_dose"))
+    charted, converted = pl.col("med_dose"), pl.col("med_dose_converted")
+    stopped = ((pl.col("mar_action_category") == p("medications.stop_action")) | (charted == 0)).fill_null(False)
+    pressor = pl.col("med_category").is_in(list(p("medications.nee_weights")))
+    failed = (pressor & ~stopped & (charted > 0) & converted.is_null()).fill_null(False)
+    meds = meds.with_columns(
+        failed.alias("_failed"), pl.when(stopped).then(0.0).when(failed).then(NO_DOSE).otherwise(converted).alias("_dose"))
 
     def dose(n):
         d = pl.col("_dose").filter(pl.col("med_category") == n)
         return pl.coalesce(d.filter(d > 0).mean(), d.max()).alias(n)
 
     def unconverted(n):
-        """True: a dose above 0 without a converted value. False: a usable dose or a stop. Null: not charted."""
+        """1: only a dose without a usable unit runs. 0: a usable dose or only a stop. Null: not charted."""
         mine = pl.col("med_category") == n
-        usable = pl.col("_dose").filter(mine).is_not_null().any()
-        failed = ((pl.col("med_dose") > 0) & pl.col("_dose").is_null()).filter(mine).any()
-        return pl.when(usable).then(False).when(failed).then(True).alias(f"{n}{UNCONVERTED}")
+        usable = (pl.col("_dose").filter(mine) > 0).any()
+        entry = pl.col("_dose").filter(mine).is_not_null().any()
+        return pl.when(entry).then((pl.col("_failed").filter(mine).any() & ~usable).cast(pl.Float64)).alias(n + UNCONVERTED)
 
     return meds.group_by(KEY).agg(
         *(dose(n) for n in all_medications(p)), *(unconverted(n) for n in p("medications.nee_weights")))
 
 
-# True on the row where a dose of the group lapses (trial_contract.limit_carry). An SAT needs a charted stop.
-LAPSE = {"sedatives_lapse": "medications.sedatives", "opioids_lapse": "medications.opioids"}
 GROUPS = ("medications.sedatives", "medications.opioids", "medications.paralytics", "medications.nee_weights")
 
 
@@ -108,18 +112,15 @@ def entry_gaps(doses: pl.DataFrame, p: Params) -> pl.DataFrame:
 def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """Keep the last charted value until the next one, within a hospitalization.
 
-    A running dose is carried for at most medications.carry_hours. After that the infusion is
-    taken as stopped, at a time nobody charted (limit_carry: the LAPSE flags mark that moment and
-    expiry_row the rows added for it). Ventilator settings are dropped when the device changes,
+    A running dose, and the flag of a dose that could not be converted, is carried for at most
+    medications.carry_hours. After that the infusion is taken as stopped, at a time nobody charted
+    (limit_carry: the dose is null, and expiry_row marks the rows added for it). Ventilator settings are dropped when the device changes,
     and pressure support also when the mode changes: a setting of the previous device or mode
     no longer applies.
     """
-    hours = p("medications.carry_hours")
-    lapse_flags = {flag: list(p(drugs)) for flag, drugs in LAPSE.items()}
     unconverted = [n + UNCONVERTED for n in p("medications.nee_weights")]
     return (
-        limit_carry(wide, all_medications(p), lapse_flags, hours)
-        .with_columns(carried(flag, hours) for flag in unconverted)
+        limit_carry(wide, all_medications(p) + unconverted, p("medications.carry_hours"))
         .with_columns(pl.col(p("wide.forward_fill_columns")).forward_fill().over(ID))
         .with_columns(pl.col("device_category").rle_id().over(ID).alias("_device_run"))
         .with_columns(pl.col(p("wide.forward_fill_same_device")).forward_fill().over(ID, "_device_run"))
@@ -132,8 +133,9 @@ def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
 def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """P16-P19, C4. Call after carry_forward(), so every running infusion is seen on every row.
 
-    nee_unconverted: nee is not known, because a vasopressor runs at a dose that could not be
-    converted. Like a dose, that lasts for at most medications.carry_hours.
+    nee_unconverted: a vasopressor runs at a dose that could not be converted, so nee holds only
+    the other vasopressors and the true value is higher. Like a dose, that lasts for at most
+    medications.carry_hours.
     """
     sedatives, sedation = p("medications.sedatives"), p("medications.sedatives") + p("medications.opioids")
     weights = p("medications.nee_weights")
@@ -144,5 +146,5 @@ def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
         pl.max_horizontal(p("medications.paralytics")).fill_null(0).alias("max_paralytics"),
         pl.when(pl.any_horizontal(pl.col(c).is_not_null() for c in weights))
         .then(pl.sum_horizontal(pl.col(c).fill_null(0) * w for c, w in weights.items())).alias("nee"),
-        pl.any_horizontal(pl.col(c + UNCONVERTED).fill_null(False) for c in weights).alias("nee_unconverted"),
+        pl.any_horizontal((pl.col(c + UNCONVERTED) > 0).fill_null(False) for c in weights).alias("nee_unconverted"),
     ).drop(c + UNCONVERTED for c in weights)

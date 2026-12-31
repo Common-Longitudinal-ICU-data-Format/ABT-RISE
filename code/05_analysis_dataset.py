@@ -15,13 +15,12 @@ def _():
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
-    from helper.localtime import instant
     from helper.params import ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return P, PHI, SHARE, SITE, cfg, cohort_rules, compute_sofa_polars, instant, pl, rules
+    return P, PHI, SHARE, SITE, cfg, cohort_rules, compute_sofa_polars, pl, rules
 
 
 @app.cell
@@ -33,20 +32,21 @@ def _(P, PHI, pl):
         raise ValueError("sat_day_level.parquet and sbt_day_level.parquet hold different days: run steps 03 and 04 again")
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
-        columns=["hospitalization_id", "recorded_dttm", "fio2_set", "peep_set", "nee", "max_paralytics", "expiry_row"]
+        columns=["hospitalization_id", "recorded_dttm", "fio2_set", "peep_set", "nee", "nee_unconverted", "max_paralytics", "expiry_row"]
         + P("medications.sedatives") + P("medications.opioids")).filter(~pl.col("expiry_row"))
     print(f"Cohort: {cohort.height:,} hospitalizations; ventilator days: {sat_days['is_vent_day'].sum():,}")
     return cohort, sat_days, sbt_days, wide
 
 
 @app.cell
-def _(P, PHI, cfg, cohort, compute_sofa_polars, instant, pl, rules, wide):
+def _(P, PHI, cfg, cohort, compute_sofa_polars, pl, rules, wide):
     # First hours after intubation (2.19). SOFA from clifpy, as for SOFA_prior (P35, P36).
-    _start = cohort.select("hospitalization_id", pl.col("intubation_time").alias("start_dttm")).drop_nulls()
+    # The window is elapsed time, so it is added to the instant and not to the local clock.
+    _start = cohort.select("hospitalization_id", pl.col("intubation_time_instant").alias("start_dttm")).drop_nulls()
     _tz, _first = cfg["timezone"], pl.duration(hours=P("analysis_files.first_hours"))
     _sofa = compute_sofa_polars(
         data_directory=str(PHI / "clif_cohort"),
-        cohort_df=_start.with_columns(instant(pl.col("start_dttm"), _tz), instant(pl.col("start_dttm") + _first, _tz).alias("end_dttm")),
+        cohort_df=_start.with_columns((pl.col("start_dttm") + _first).alias("end_dttm")),
         filetype="parquet", id_name="hospitalization_id", extremal_type="worst",
         fill_na_scores_with_zero=True, remove_outliers=True, timezone=_tz,
     )

@@ -1,8 +1,8 @@
 """Site local time, also for sites whose dates are shifted far into the future (MIMIC).
 
-polars 1.44 has no daylight saving time from 2100 on, so it shows summer times there one hour early. The
-instants themselves are right. Only turning an instant into local time, or local time into an instant, goes
-wrong. The two functions here do that with Python's zoneinfo rules, which hold in every year.
+polars has no daylight saving time from 2100 on (seen in 1.38.1, the locked version, and in 1.44.2), so it
+shows summer times there one hour early. The instants themselves are right. Only turning an instant into
+local time, or local time into an instant, goes wrong. The two functions here do that with Python's zoneinfo rules, which hold in every year.
 Columns that end before 2037 take the plain polars path.
 """
 from datetime import datetime, timedelta, timezone
@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 
 LAST_YEAR = 2037   # from here on, use zoneinfo: some time zone tables end this year, that of polars in 2099
+RULE_YEARS = 1900, 2400   # clock changes are looked up for these years; a placeholder such as 9999 lies outside
 WHEN = pl.Datetime("us")
 
 
@@ -42,18 +43,19 @@ def _shifted_years(times: pl.Series) -> tuple[int, int] | None:
     """The years to cover, or None when polars gets every one of these times right."""
     if times.null_count() == len(times) or times.dt.year().max() < LAST_YEAR:
         return None
-    return times.dt.year().min() - 1, times.dt.year().max() + 1
+    first, last = RULE_YEARS
+    return max(times.dt.year().min() - 1, first), min(times.dt.year().max() + 1, last)
 
 
 def to_wall_clock(times: pl.Series) -> pl.Series:
     """Site local time, without a zone, of a column that has the site's zone."""
     years = _shifted_years(times)
     if years is None:
-        return times.dt.replace_time_zone(None)
+        return times.dt.replace_time_zone(None).cast(WHEN)
     utc = times.dt.convert_time_zone("UTC").dt.replace_time_zone(None).cast(WHEN)
     changes = clock_changes(times.dtype.time_zone, *years)
     if not changes:
-        return times.dt.replace_time_zone(None)
+        return times.dt.replace_time_zone(None).cast(WHEN)
     starts = [datetime(1, 1, 1), *(at for at, _, _ in changes)]
     offsets = [changes[0][1], *(after for _, _, after in changes)]
     return (utc + _offsets(utc, starts, offsets)).alias(times.name)

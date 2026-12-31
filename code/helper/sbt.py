@@ -37,9 +37,10 @@ def respiratory_stable(p: Params) -> pl.Expr:
 
 
 def hemodynamic_stable(p: Params) -> pl.Expr:
-    """P28. No vasopressor charted passes. Null (not known) when a running dose could not be converted."""
-    within_limit = (pl.col("nee") <= p("sbt.nee_max")).fill_null(True)
-    return pl.when(~pl.col("nee_unconverted").fill_null(False)).then(within_limit)
+    """P28. No vasopressor charted passes. A running dose that could not be converted makes it not known (null),
+    unless the other vasopressors alone are over the limit."""
+    over_limit = (pl.col("nee") > p("sbt.nee_max")).fill_null(False)
+    return pl.when(over_limit).then(False).when(~pl.col("nee_unconverted").fill_null(False)).then(True)
 
 
 def full_support(p: Params) -> pl.Expr:
@@ -81,19 +82,20 @@ def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFra
     """P29, 3.2. Adds eligible_time, is_eligible, is_indeterminate, the failure flags and the first reason.
 
     The controlled mode or high pressure support is needed only at some time of the night before
-    the hours are reached (DEV-13), unless sbt.mode_whole_time is true. A failure flag means that
-    the condition, on its own, was not known to be met. has_paralytics means any paralytic in the
-    night. Null off ventilator days.
+    the hours are reached (DEV-13), or would be reached on an indeterminate day, unless
+    sbt.mode_whole_time is true. A failure flag means that the condition, on its own, was not met,
+    whatever a dose that is not known was. has_paralytics means any paralytic in the night. Null off
+    ventilator days.
     """
     hours = p("sbt.eligibility_hours")
     vent_day = pl.when("is_vent_day")
     out = night_eligibility(wide, days, eligible_state(p), hours)
     out = out.join(any_in_night(wide, days, has_paralytics=running(p, "paralytics")), on=DAY, how="left")
     for name, condition in conditions(p).items():
-        alone = held_in_night(spells(wide, condition), days, hours)
+        alone = held_in_night(spells(wide, condition.fill_null(True)), days, hours)
         out = out.with_columns(vent_day.then(~pl.col(DAY).is_in(alone[DAY].implode())).alias(name))
     if not p("sbt.mode_whole_time"):
-        until = pl.coalesce("eligible_time", "night_end")
+        until = pl.coalesce("eligible_time", "possible_time", "night_end")
         seen = (out.filter("is_vent_day").select(ID, DAY, "night_start", until.alias("_until"))
                 .join(spells(wide, full_support(p)), on=ID)
                 .filter(pl.col("start") < pl.col("_until"), pl.col("end") > pl.col("night_start")))
@@ -106,7 +108,7 @@ def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFra
     why = why.when("is_indeterminate").then(pl.lit("unknown")).when("has_paralytics").then(pl.lit("paralytic"))
     for name in ("resp_unstable", "hemo_unstable", "no_controlled_mode"):
         why = why.when(name).then(pl.lit(name))
-    return out.with_columns(
+    return out.drop("possible_time").with_columns(
         (~pl.col("is_eligible")).alias("no_6h_window"),  # the Excel name (3.2); the hours are in the YAML
         why.otherwise(pl.lit("too_short")).alias("eligibility_failure_reason"))
 

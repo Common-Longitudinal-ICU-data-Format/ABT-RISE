@@ -21,13 +21,15 @@ Your analysis plan v8 decides the models. An earlier commit of this pull request
 | Change | Before | Now | Why |
 |---|---|---|---|
 | VFD-28 (DEV-15) | 28 minus the first extubation day | Days from the final liberation to day 28. The liberation must last at least 48 hours by day 28, and a reintubation resets it | Adapted from Yehya 2019, which asks for more than 48 hours. Matches CLIF Compass, so the paper and the dashboard report the same number |
-| 28-day death (D-49) | Any recorded death | Death within 28 days of intubation, from two sources combined: an expired discharge, or a recorded death time. A recorded death more than 24 hours before a live discharge is ignored. Nobody is dropped | Your plan's definition. Death records are incomplete and disagree between sources (Wang 2026), and a composite is closer to the truth (Curtis 2018). `death_time_conflict` counts the disagreements per site |
+| 28-day death (D-49) | Any recorded death | Death within 28 days of intubation, from two sources combined: an expired discharge, or a recorded death time. A recorded death more than 24 hours before a live discharge, or before the intubation, is ignored. Nobody is dropped | Your plan's definition. Death records are incomplete and disagree between sources (Wang 2026), and a composite is closer to the truth (Curtis 2018). `death_time_conflict` counts the disagreements per site |
 | Sedatives for an SAT (DEV-17) | Propofol, lorazepam, midazolam | Also ketamine and dexmedetomidine: every continuous sedative must stop | The trials interrupted all sedative infusions (Kress 2000, Girard 2008). The one chart-validated EHR phenotype counts both drugs as sedatives (King 2026) |
-| How long a charted dose runs (DEV-18) | Until the next entry, without limit | 12 hours. After that the infusion is taken as stopped, at a time nobody charted. That moment is never read as a stop, so it cannot make an SAT | Stops are often not charted (King 2026). No published standard gives the hours. 12 covers charting once per shift, and step 02 now writes `dose_entry_gaps.csv` so each site can check it |
+| How long a charted dose runs (DEV-18) | Until the next entry, without limit | 12 hours. After that the infusion is taken as stopped, at a time nobody charted. That moment is never read as a stop, so it cannot make an SAT. A stop charted later counts from the time it was charted | Stops are often not charted (King 2026). No published standard gives the hours. 12 covers charting once per shift, and step 02 now writes `dose_entry_gaps.csv` so each site can check it |
 | A vasopressor dose that could not be converted (DEV-19) | The night failed the hemodynamic check | The SBT day is indeterminate (`is_indeterminate`), a third category. R still reads it as not eligible, so no model changes | Shinkins 2013 recommends reporting inconclusive results explicitly instead of folding them into positive or negative |
 | Full support before an SBT (DEV-20) | The row just before the switch | 60 unbroken minutes | A brief return to a controlled mode for suctioning or transport is not the start of a trial. No study sets this threshold. One hour is the period of rest on the ventilator tested in a randomized trial (Fernandez 2017), which we use by analogy |
 
-Each of DEV-17 to DEV-20 has a one-line setting that returns to the plan's rule, listed in `docs/DECISION_LOG.md`.
+DEV-17, DEV-18 and DEV-20 each have a one-line setting that returns to the plan's rule, listed in `docs/DECISION_LOG.md`. DEV-19 needs a code change.
+
+One covariate follows from DEV-17: `sedation_prior`, and so `sedation_mean`, now also counts ketamine and dexmedetomidine. The plan names propofol, benzodiazepines, opioids and paralytics. `sedation_24h` already counted all sedatives, so the two would not have matched.
 
 ## 3. Added sensitivity analyses (section 4.7 of the outcome script)
 
@@ -41,14 +43,14 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 ## 4. What we need from you
 
 1. **Negative binomial for survivor VFDs.** Survivors' VFDs are left-skewed (most are near 20 to 27). Lo 2025 notes a negative binomial fits that poorly and used a beta-binomial. A 2025 simulation found the count part of hurdle negative binomial models rejected too rarely (2.5% at a nominal 5%) and recommended a multistate model (Renard Triché 2025). Please check the fit. Modeling ventilator days among survivors instead would keep your two-part structure with a shape the model suits.
-2. **Whole days.** VFD-28 from step 05 is in hundredths of a day. The setup script takes `floor()` for your count model, because `nbinom2` warns on non-integer counts. Is that the rounding you want?
+2. **Whole days.** The setup script takes `floor()` of the exact VFD-28 for your count model, because `nbinom2` warns on non-integer counts. Is that the rounding you want?
 3. **The reference "Hajage, NEJM Evidence 2025".** PubMed lists no article by Hajage in NEJM Evidence. Hajage 2025 is in AJRCCM and is about multistate models. Which paper did you mean?
 4. **Your 2026-12-08 scripts.** The scripts in the repository predate them: no time-zero covariates, no 12-hour rule for a live extubation, no multiple imputation, and the Fine–Gray model competes with any recorded death. We left all of that alone. Please send your versions; section 4.7 and the three setup changes below move over unchanged.
 5. **Specification version.** The definitions changed, so the coordinating center should not pool these results with ones made under specification 2026-12-08.
 
 ## 5. The three places the setup script changed
 
-- `VFD_28` and `death_28d` are set from the linked endpoint, with `floor()` for the count model. The disposition values stay available as `VFD_28_disposition` and `death_28d_disposition`.
+- `VFD_28` and `death_28d` are set from the linked endpoint, with `floor()` for the count model. The disposition values stay available as `VFD_28_disposition` and `death_28d_disposition`. `alive_28d` and `survivor_28d` now mean alive at day 28 by `death_28d`. Before, they used `death_flag`, any recorded death.
 - A vasopressor at a dose that is not known counts as a vasopressor in the `NEE_prior` and `NEE_mean` recodes. Before, it read as no vasopressor.
 - Delivery by ventilator day uses eligible days as its denominator, and the line styles of the 2-minute and 5-minute SBT in that figure were swapped.
 

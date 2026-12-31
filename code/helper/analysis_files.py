@@ -59,7 +59,8 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame) -> pl.Data
         *(pl.col(source).alias(name) for name, source in PRIOR.items()),
         # A vasopressor ran at a dose that is not known: NEE_prior does not show it.
         pl.col("nee_unknown_prior").fill_null(False).cast(pl.Int8).alias("NEE_unknown_prior"),
-        _given("propofol_prior", "bzd_prior", "opioid_prior", "nmb_prior").alias("sedation_prior"),
+        _given("propofol_prior", "bzd_prior", "ketamine_prior", "dexmedetomidine_prior", "opioid_prior", "nmb_prior")
+        .alias("sedation_prior"),
         *(_given(f"{a}_prior").alias(f"{a}_prior_flag") for a in AGENTS),
         *AWAKENING,
     ).sort(ID, "vent_day")
@@ -74,7 +75,8 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame) -> pl.Data
 def first_hours(wide: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
     """2.19 without SOFA: the first hours after intubation, summarised like the prior-day columns.
 
-    FiO2 and PEEP medians, vaso = NEE above 0, sedation = any sedative, opioid or paralytic (as 1.20d).
+    FiO2 and PEEP medians, vaso = NEE above 0 or a vasopressor at a dose that is not known, sedation =
+    any sedative, opioid or paralytic (as 1.20d).
     Only rows of the wide table count; it starts at the intubation or before.
     """
     hours = p("analysis_files.first_hours")
@@ -86,7 +88,7 @@ def first_hours(wide: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataF
         .group_by(ID).agg(
             pl.col("fio2_set").median().alias("FiO2_24h"),
             pl.col("peep_set").median().alias("PEEP_24h"),
-            (pl.col("nee") > 0).fill_null(False).any().cast(pl.Int8).alias("vaso_24h"),
+            ((pl.col("nee") > 0).fill_null(False) | pl.col("nee_unconverted")).any().cast(pl.Int8).alias("vaso_24h"),
             pl.any_horizontal(pl.col(drugs) > 0).fill_null(False).any().cast(pl.Int8).alias("sedation_24h"),
         )
     )
@@ -147,19 +149,22 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
     # the two are combined and nobody is dropped for a disagreement:
     #   - An expired discharge is the death. The patient died in hospital, at the discharge time.
     #   - After a live discharge a recorded death counts, unless it lies before that discharge by
-    #     more than the in-hospital window. Such a record cannot be right, so it is ignored.
+    #     more than the in-hospital window, or before the intubation. Such a record cannot be right,
+    #     so it is ignored.
     # death_time_conflict marks every disagreement beyond the window, for the site to count.
     window = pl.duration(hours=p("death.in_hospital_window_hours"))
     in_hospital = pl.col("_expired")
-    before_live_discharge = ~in_hospital & (death < left - window)
+    impossible = ~in_hospital & ((death < left - window) | (death < start))
     far_from_expired_discharge = in_hospital & ((death < left - window) | (death > left + window))
-    conflict = (before_live_discharge | far_from_expired_discharge).fill_null(False)
-    linked = pl.when(in_hospital).then(left).when(~before_live_discharge).then(death)
+    conflict = (impossible | far_from_expired_discharge).fill_null(False)
+    linked = pl.when(in_hospital).then(left).when(~impossible).then(death)
     summary = (clock.join(last, on=ID, how="left")
                .select(
                    ID, (_days(pl.col("imv_outcome_time") - start) * 24).alias("index_imv_hours"),
                    pl.when(valid).then(died.cast(pl.Int8)).alias("death_28d"),
                    pl.when(valid).then(pl.when(success).then(_rounded_days(free)).otherwise(0.0)).alias("VFD_28"),
+                   # Not rounded: the count model takes the complete days of this one.
+                   pl.when(valid).then(pl.when(success).then(_days(free)).otherwise(0.0)).alias("_exact_days"),
                    (~valid | (~pl.col("_expired") & (left < cutoff)) | pl.col("_open").fill_null(False))
                    .alias("vfd_incomplete"),
                    conflict.alias("death_time_conflict"),
@@ -170,8 +175,9 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
                    pl.when(valid).then(_days(pl.when(success).then("_final").otherwise(stop) - start)).alias("liberation_time"),
                )
                .with_columns(pl.when(pl.col("death_28d_linked").is_not_null())
-                             .then(pl.when(pl.col("death_28d_linked") == 1).then(0.0).otherwise("VFD_28"))
-                             .alias("VFD_28_linked")))
+                             .then(pl.when(pl.col("death_28d_linked") == 1).then(0.0).otherwise("_exact_days"))
+                             .alias("VFD_28_linked"))
+               .drop("_exact_days"))
 
     # Counting-process intervals (start, stop]. Death takes priority over a coincident switch.
     runs = runs.with_columns(begin.shift(-1).over(ID).alias("_next"))

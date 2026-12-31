@@ -12,6 +12,7 @@ from helper.params import all_medications, load_params  # noqa: E402
 
 P = load_params()
 UNCONVERTED = [n + rules.UNCONVERTED for n in P("medications.nee_weights")]
+NOT_CONVERTED = 999.0
 
 
 def t(hour, minute=0):
@@ -19,12 +20,13 @@ def t(hour, minute=0):
 
 
 def med_table(*rows):
-    """Rows of (time, medication, action, dose)."""
+    """Rows of (time, medication, action, dose). The dose NOT_CONVERTED was charted, without a usable unit."""
     return pl.DataFrame(
         [("H1", *r) for r in rows], orient="row",
         schema={"hospitalization_id": pl.Utf8, "recorded_dttm": pl.Datetime("us"), "med_category": pl.Utf8,
                 "mar_action_category": pl.Utf8, "med_dose_converted": pl.Float64}).with_columns(
-        pl.col("med_dose_converted").alias("med_dose"))
+        pl.col("med_dose_converted").alias("med_dose"),
+        pl.when(pl.col("med_dose_converted") != NOT_CONVERTED).then("med_dose_converted").alias("med_dose_converted"))
 
 
 def vent_table(*rows):
@@ -81,16 +83,28 @@ def test_nee_adds_every_running_vasopressor():
 
 def test_a_vasopressor_dose_without_a_usable_unit_is_flagged_until_the_next_dose():
     """DEV-14. A failed conversion is null in med_dose_converted; the charted dose is in med_dose."""
-    meds = med_table((t(1), "norepinephrine", "start", 0.1), (t(2), "norepinephrine", "start", None),
-                     (t(3), "propofol", "start", 20.0), (t(4), "norepinephrine", "start", 0.1),
-                     (t(5), "norepinephrine", "start", None), (t(6), "norepinephrine", "stop", None),
-                     (t(7), "norepinephrine", "start", None), (t(8), "norepinephrine", None, None))
-    meds = meds.with_columns(pl.Series("med_dose", [0.1, 9.0, 20.0, 0.1, 9.0, None, 9.0, 0.0]))
-    empty = vent_table().drop(all_medications(P) + UNCONVERTED)
-    joined = empty.join(rules.doses(meds, P), on=rules.KEY, how="full", coalesce=True)
-    out = rules.dose_summaries(rules.carry_forward(joined, P), P)
+    out = running((t(1), "norepinephrine", "start", 0.1), (t(2), "norepinephrine", "start", NOT_CONVERTED),
+                  (t(3), "propofol", "start", 20.0), (t(4), "norepinephrine", "start", 0.1),
+                  (t(5), "norepinephrine", "start", NOT_CONVERTED), (t(6), "norepinephrine", "stop", None),
+                  (t(7), "norepinephrine", "start", NOT_CONVERTED), (t(8), "norepinephrine", None, 0.0))
     assert out["nee_unconverted"].to_list() == [False, True, True, False, True, False, True, False]
     assert out["nee"][7] == 0.0
+
+
+def test_a_dose_that_could_not_be_converted_replaces_the_earlier_dose():
+    """Norepinephrine 0.3 is not known to run on once a newer dose is charted. Vasopressin still counts."""
+    out = running((t(1), "norepinephrine", "start", 0.3), (t(2), "vasopressin", "start", 0.04),
+                  (t(3), "norepinephrine", "start", NOT_CONVERTED))
+    assert out["nee"].to_list() == pytest.approx([0.3, 0.4, 0.1])
+    assert out["nee_unconverted"].to_list() == [False, False, True]
+
+
+@pytest.mark.parametrize("new_dose, nee, unknown", [(0.1, 0.1, False), (NOT_CONVERTED, 0.0, True)])
+def test_a_vasopressor_bag_change_is_not_a_stop(new_dose, nee, unknown):
+    """A stop and a start at 02:00. A new dose that could not be converted leaves the vasopressor not known."""
+    out = running((t(1), "norepinephrine", "start", 0.3), (t(2), "norepinephrine", "stop", 0.0),
+                  (t(2), "norepinephrine", "start", new_dose))
+    assert (out["nee"][1], out["nee_unconverted"][1]) == (nee, unknown)
 
 
 def test_settings_do_not_cross_a_device_or_mode_change():
@@ -144,14 +158,13 @@ def test_a_running_dose_is_carried_to_the_limit_then_it_lapses():
     assert out["recorded_dttm"].to_list() == [t(1), t(7), t(9)]
     assert out["expiry_row"].to_list() == [False, True, False]
     assert out["ketamine"].to_list() == [10., None, None]
-    assert out["sedatives_lapse"].to_list() == [False, True, False]     # the moment of the lapse only
 
 
 def test_the_limit_covers_charting_once_per_shift():
     """Fentanyl verified at 08:00 and again at 20:00 is known all day with the 12 h limit of the YAML."""
     assert P("medications.carry_hours") == 12
     out = running((t(8), "fentanyl", "start", 50.), (t(20), "fentanyl", "start", 50.), (t(23), "propofol", "start", 2.))
-    assert out["recorded_dttm"].to_list() == [t(8), t(20), t(23)] and not out["opioids_lapse"].any()
+    assert out["recorded_dttm"].to_list() == [t(8), t(20), t(23)] and out["fentanyl"].to_list() == [50., 50., 50.]
 
 
 def test_a_newer_entry_or_a_stop_keeps_the_dose_known():
@@ -159,7 +172,6 @@ def test_a_newer_entry_or_a_stop_keeps_the_dose_known():
                   (t(20), "fentanyl", "start", 2.), p=SIX_HOURS)
     assert out["recorded_dttm"].to_list() == [t(1), t(6), t(11), t(20)]
     assert out["propofol"].to_list() == [10., 10., 0., 0.]
-    assert not out["sedatives_lapse"].any()
 
 
 def test_a_lapsed_vasopressor_is_taken_as_stopped():
@@ -169,13 +181,11 @@ def test_a_lapsed_vasopressor_is_taken_as_stopped():
 
 
 def test_a_dose_that_could_not_be_converted_is_not_known_only_up_to_the_limit():
-    meds = med_table((t(1), "norepinephrine", "start", None), (t(5), "propofol", "start", 2.), (t(9), "propofol", "start", 2.))
-    meds = meds.with_columns(pl.Series("med_dose", [9.0, 2.0, 2.0]))
-    empty = vent_table().drop(all_medications(P) + UNCONVERTED)
-    joined = empty.join(rules.doses(meds, SIX_HOURS), on=rules.KEY, how="full", coalesce=True)
-    out = rules.dose_summaries(rules.carry_forward(joined, SIX_HOURS), SIX_HOURS)
-    assert out["recorded_dttm"].to_list() == [t(1), t(5), t(9)]
-    assert out["nee_unconverted"].to_list() == [True, True, False]
+    """The limit falls at 07:00, between two charted times, and gets its own row."""
+    out = running((t(1), "norepinephrine", "start", NOT_CONVERTED), (t(5), "propofol", "start", 2.),
+                  (t(9), "propofol", "start", 2.), p=SIX_HOURS)
+    assert out["recorded_dttm"].to_list() == [t(1), t(5), t(7), t(9)]
+    assert out["nee_unconverted"].to_list() == [True, True, False, False]
 
 
 def test_entry_gaps_show_how_many_running_doses_would_lapse():

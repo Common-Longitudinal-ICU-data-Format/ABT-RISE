@@ -8,7 +8,8 @@ import polars as pl
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import localtime  # noqa: E402
+from helper import elements, localtime  # noqa: E402
+from helper.params import load_params  # noqa: E402
 
 NAME = "America/New_York"
 ZONE = ZoneInfo(NAME)
@@ -51,3 +52,31 @@ def test_missing_times_stay_missing():
     assert localtime.to_wall_clock(aware([None, datetime(2150, 7, 1, tzinfo=timezone.utc)])).null_count() == 1
     assert localtime.to_wall_clock(aware([None])).to_list() == [None]
     assert localtime.to_instant(pl.Series([None, datetime(2150, 7, 1)]), NAME).null_count() == 1
+
+
+@pytest.mark.parametrize("unit", ["ms", "us", "ns"])
+@pytest.mark.parametrize("year", [2024, 2150])
+def test_every_time_unit_is_accepted(unit, year):
+    times = aware([datetime(year, 7, 1, 12, tzinfo=timezone.utc)]).dt.cast_time_unit(unit)
+    out = pl.DataFrame({"time": times}).select(localtime.wall_clock(pl.col("time")))
+    assert out["time"].to_list() == [datetime(year, 7, 1, 8)]
+
+
+def test_a_placeholder_date_does_not_stop_the_run():
+    """Some sources write 9999-12-31 for an open end. The other times keep their right local time."""
+    out = localtime.to_wall_clock(aware([datetime(2150, 7, 1, 12, tzinfo=timezone.utc), datetime(9999, 12, 31, tzinfo=timezone.utc)]))
+    assert out[0] == datetime(2150, 7, 1, 8) and out[1].year == 9999
+
+
+@pytest.mark.parametrize("year, zone, accepted", [(2150, "UTC", True), (2150, None, False), (2024, None, True)])
+def test_shifted_source_times_need_a_zone(tmp_path, year, zone, accepted):
+    """clifpy reads a time without a zone as local time, with the polars rules: an hour off in a shifted summer."""
+    time = pl.Series([datetime(year, 7, 1, 12)], dtype=pl.Datetime("us")).dt.replace_time_zone(zone)
+    pl.DataFrame({"hospitalization_id": ["H1"], "recorded_dttm": time, "assessment_category": ["rass"]}).write_parquet(
+        tmp_path / "clif_patient_assessments.parquet")
+    site = {"data_directory": tmp_path, "filetype": "parquet"}
+    if accepted:
+        assert "recorded_dttm" in elements.columns_at_site("patient_assessments", site, load_params())
+    else:
+        with pytest.raises(ValueError, match="recorded_dttm.*time zone"):
+            elements.columns_at_site("patient_assessments", site, load_params())
