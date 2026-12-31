@@ -107,9 +107,11 @@ dispersion_flag <- function(value) case_when(
   is.na(value) ~ "not available", value > 2 ~ "HIGH -- investigate",
   value > 1.5 ~ "MODERATE -- structurally expected in ICU LOS", TRUE ~ "ok")
 
-# The coefficients of one model with the columns every coefficient file has.
+# The coefficients of one model with the columns every coefficient file has. n_hospitals counts the rows of the model.
+# hospital_variance is the variance of the random intercept, or theta of the gamma frailty in the Cox model.
 coefficients_of <- function(fitted, ...) {
-  mutate(fitted$tidy, model = fitted$name, n = fitted$n, single_hosp = single_hospital, n_hospitals = n_hospitals, ...)
+  mutate(fitted$tidy, model = fitted$name, n = fitted$n, single_hosp = fitted$n_hospitals < 2, n_hospitals = fitted$n_hospitals,
+         hospital_variance = fitted$hospital_variance, hospital_icc = hospital_icc(fitted), ...)
 }
 
 # The SAT and SBT rows of a model, labelled for a figure.
@@ -185,7 +187,7 @@ df_patients <- df_hosp %>%
 # censoring here (code/helper/plan.R). Fine-Gray handles the competing risk.
 df_dt <- df_pp %>%
   group_by(hospitalization_id) %>%
-  filter(vent_day <= min(vent_day[extubated == 1 | died_today == 1], 28, na.rm = TRUE)) %>%
+  filter(vent_day <= min(vent_day[extubation_day == 1 | died_today == 1], 28, na.rm = TRUE)) %>%
   ungroup() %>%
   mutate(tstart = vent_day - 1, tstop = vent_day)
 
@@ -212,8 +214,8 @@ a3_fg  <- fit_fine_gray("A3_secondary_finegray", imputed$patients)
 
 a3_variance <- tibble(
   model = a3_dt$name, re_term = "hospital_id", variance = a3_dt$hospital_variance, sd = sqrt(variance),
-  icc = variance / (variance + pi^2 / 3), n_hospitals = n_hospitals, single_hosp = single_hospital,
-  model_type = if (single_hospital) "glm_fallback" else "glmer", warnings = paste(a3_dt$warnings, collapse = "; ")
+  icc = hospital_icc(a3_dt), n_hospitals = a3_dt$n_hospitals, single_hosp = n_hospitals < 2,
+  model_type = if_else(a3_dt$estimator == "binomial_glm", "glm_fallback", a3_dt$estimator), warnings = paste(a3_dt$warnings, collapse = "; ")
 )
 
 # Cumulative incidence of live extubation and death: whole days only, no individual times.
@@ -280,7 +282,7 @@ vfd_desc <- df_a4 %>%
     q3_vfd     = quantile(VFD_28, 0.75),
     pct_vfd0   = round(mean(VFD_28 == 0) * 100, 1),
     pct_vfd28  = round(mean(VFD_28 == 28) * 100, 1),
-    pct_death  = round(mean(death_flag == 1, na.rm = TRUE) * 100, 1),
+    pct_death  = round(mean(alive_28d == 0) * 100, 1),       # within 28 days, as in the models
     .groups    = "drop"
   ) %>%
   mutate(model = "A4_descriptive_VFD28")
@@ -314,7 +316,8 @@ a4_alternatives <- bind_rows(lapply(names(EPISODE_ALTERNATIVES), function(label)
 # --- 4.6 Without the hospital term (Section 7) ------------------------------------
 
 a4_alive_patient_only <- fit_alive("A4_part1_alive28d_patient_only_glm", imputed$patients, hospital = FALSE)
-a4_vfd_patient_only   <- fit_vfd("A4_part2_VFD_patient_only_glm", imputed$patients, hospital = FALSE)
+a4_vfd_patient_only   <- fit_model("A4_part2_VFD_patient_only_glm", "nb_glm", "VFD_28", EPISODE_EXPOSURES, covariates_episode,
+                                   survivors(imputed$patients), hospital = FALSE)
 
 # --- 4.5 Exports --------------------------------------------------------------
 
@@ -325,8 +328,8 @@ export_csv(vfd_desc,                  "A4_VFD_outcomes/tables", "vfd28_descripti
 export_csv(vfd_percentiles,           "A4_VFD_outcomes/figures", "A4_fig_vfd_distribution.csv")
 export_csv(a4_alternatives,           "A4_VFD_outcomes/models", "A4_sensitivity_coefs.csv")
 export_csv(
-  bind_rows(coefficients_of(a4_alive_patient_only, part = "Part1_alive28d", model_type = "binomial_glm"),
-            coefficients_of(a4_vfd_patient_only, part = "Part2_VFD_survivors", model_type = "negative_binomial_glm")) %>%
+  bind_rows(coefficients_of(a4_alive_patient_only, part = "Part1_alive28d", model_type = a4_alive_patient_only$estimator),
+            coefficients_of(a4_vfd_patient_only, part = "Part2_VFD_survivors", model_type = a4_vfd_patient_only$estimator)) %>%
     mutate(adjustment = "patient_only_no_hospital_RE"),
   "A4_VFD_outcomes/models", "A4_patient_only_coefs.csv")
 
@@ -423,7 +426,9 @@ a5_alternatives <- bind_rows(lapply(names(EPISODE_ALTERNATIVES), function(label)
 
 # --- 5.5 Without the hospital term (Section 7) ------------------------------------
 
-a5_los_patient_only       <- fit_los("A5_ICU_LOS_patient_only_glm", a5_patients, hospital = FALSE)
+# Plan: a standard negative binomial (glm.nb), an approximation of the zero-truncated one.
+a5_los_patient_only       <- fit_model("A5_ICU_LOS_patient_only_glm", "nb_glm", "ICU_LOS", EPISODE_EXPOSURES, covariates_episode,
+                                       a5_patients, hospital = FALSE)
 a5_mortality_patient_only <- fit_mortality("A5_mortality_patient_only_glm", a5_patients, hospital = FALSE)
 
 # --- 5.4 Exports --------------------------------------------------------------
@@ -435,8 +440,8 @@ export_csv(coefficients_of(a5_any_death), "A5_mort_outcomes/models", "A5_mortali
 export_csv(a5_alternatives,               "A5_mort_outcomes/models", "A5_sensitivity_coefs.csv")
 export_csv(los_percentiles,               "A5_mort_outcomes/figures", "A5_fig_los_distribution.csv")
 export_csv(
-  bind_rows(coefficients_of(a5_los_patient_only, outcome = "ICU_LOS", model_type = "zero_truncated_negative_binomial_glm"),
-            coefficients_of(a5_mortality_patient_only, outcome = "mortality", model_type = "binomial_glm")) %>%
+  bind_rows(coefficients_of(a5_los_patient_only, outcome = "ICU_LOS", model_type = a5_los_patient_only$estimator),
+            coefficients_of(a5_mortality_patient_only, outcome = "mortality", model_type = a5_mortality_patient_only$estimator)) %>%
     mutate(adjustment = "patient_only_no_hospital_RE"),
   "A5_mort_outcomes/models", "A5_patient_only_coefs.csv")
 
@@ -529,7 +534,8 @@ export_csv(bind_rows(u65_rows(u65_los, outcome = "ICU_LOS"), u65_rows(u65_mortal
 # Mirrors: Figure 2, Plotkin et al., JAMA Health Forum 2024
 #   (DOI:10.1001/jamahealthforum.2024.0636)
 # The main models with and without the hospital term. No model is fitted here.
-# At a single-hospital site both series are the same model.
+# At a single-hospital site both series are the same model, except A5 LOS: without hospitals
+# it is a standard negative binomial (plan), not the zero-truncated one.
 # =============================================================================
 
 cat("============================================================\n")
@@ -579,9 +585,9 @@ fig_adj_comparison <- ggplot(
     x        = NULL,
     y        = "Effect Estimate (OR or IRR; log scale)",
     caption  = paste0(
-      "Dashed line = null (reference = 1). Error bars = 95% CI (Wald).\n",
+      "Dashed line = null (reference = 1). Error bars = 95% CI (Wald). ICU LOS without hospitals: standard NB, not zero-truncated.\n",
       if (single_hospital)
-        "NOTE: Single-hospital site -- no hospital term can be estimated; both series are the same model.\n"
+        "NOTE: Single-hospital site -- no hospital term can be estimated in either series.\n"
       else
         paste0("Hospital random intercept in the second series | n_hospitals = ", n_hospitals, ".\n"),
       "Reference: Plotkin et al., JAMA Health Forum 2024 (DOI:10.1001/jamahealthforum.2024.0636)."

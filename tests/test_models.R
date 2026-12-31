@@ -26,14 +26,21 @@ stopifnot(identical(as.character(type), c("medical", "surgical", "neuro", "cardi
 coded <- add_icu_indicators(data.frame(icu_type = type))
 stopifnot(identical(coded$icu_surgical, c(0L, 1L, 0L, 0L, 0L, NA)), all(rowSums(coded[1:5, ICU_INDICATORS]) == c(0, 1, 1, 1, 1)))
 
+stopifnot(identical(known_sex(c("Female", " male", "Unknown", NA)), c("Female", "Male", NA, NA)))
+
 # ---- reference patient, delivered or never delivered --------------------------------
 typical <- reference_patient(data.frame(age = c(40, 60, 90, 61), vaso = c(0, 1, 1, 1), sex = c("Male", "Female", "Male", "Male")),
                              c("age", "vaso", "sex"))
 stopifnot(typical$age == 60.5, typical$vaso == 1, typical$sex == "Male")
+unknown <- reference_patient(data.frame(CCI = NA_real_, sex = NA_character_, SOFA_prior = c(0, 1, 1)), c("CCI", "sex", "SOFA_prior"))
+stopifnot(nrow(unknown) == 1, is.na(unknown$CCI), is.na(unknown$sex), unknown$SOFA_prior == 1)
 stopifnot(near(smd(c(2, 4, 6), c(1, 3, 5)), 0.5), is.na(smd(c(1, 1), c(1, 1))))
 table_1b <- compare_groups(data.frame(age = c(60, 70, 80, 50, 60, 70), female = c(1, 1, 0, 0, 0, NA)),
                            c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE), c("age", "female"))
 stopifnot(table_1b$smd[1] == 1, table_1b$delivered[2] == "2 (66.7%)", table_1b$n_missing[2] == 1)
+# CCI is a number in both columns, also when one group has only the values 0 and 1.
+few_values <- compare_groups(data.frame(CCI = c(0, 1, 1, 2, 3, 3)), rep(c(TRUE, FALSE), each = 3), "CCI")
+stopifnot(few_values$delivered == "1 (0.5-1)", few_values$never_delivered == "3 (2.5-3)")
 
 # ---- 1,200 patients in 6 hospitals ----------------------------------------------------
 n <- 1200
@@ -84,6 +91,34 @@ fine_gray <- quiet(fit_model("fg", "finegray", "event_fg", exposures, c("age", "
 by_hand <- tidycmprsk::crr(Surv(time, event_fg) ~ SAT + SBT + age + sex, data = x, failcode = "extubated")
 stopifnot(near(fine_gray$tidy$log_estimate, by_hand$cmprsk$coef), identical(fine_gray$tidy$term, c("SAT", "SBT", "age", "sexMale")))
 
+# Without hospitals the plan has glm.nb. Where it fails, quasi-Poisson.
+no_hospitals <- quiet(fit_model("glm.nb", "nb_glm", "ICU_LOS", exposures, "age", x, hospital = FALSE))
+stopifnot(near(no_hospitals$tidy$log_estimate, coef(MASS::glm.nb(ICU_LOS ~ SAT + SBT + age, x)), 1e-5),
+          no_hospitals$estimator == "negative_binomial_glm", stays$estimator == "glmmTMB")
+fractions <- mutate(x, ICU_LOS = if_else(row_number() == 1, -1, as.numeric(ICU_LOS)))      # glm.nb refuses, and so does Poisson
+stopifnot(quiet(fit_model("impossible", "nb_glm", "ICU_LOS", exposures, "age", fractions, hospital = FALSE))$status == "not fitted")
+
+# The Cox model reports theta, the logistic model the intraclass correlation.
+stopifnot(cox$hospital_variance >= 0, is.na(hospital_icc(cox)), near(hospital_icc(mixed), mixed$hospital_variance / (mixed$hospital_variance + pi^2 / 3)))
+
+# Nothing is called fitted that has no answer: no death, no extubation, an exposure that never varies.
+no_death <- quiet(fit_model("no death", "logistic", "death_in_hosp", exposures, "age", mutate(x[x$hospital_id == "H1", ], death_in_hosp = 0)))
+no_extubation <- quiet(fit_model("no extubation", "cox", "extub_live", exposures, "age", mutate(x, extub_live = 0), response = "Surv(time, extub_live)"))
+for (model in list(no_death, no_extubation)) stopifnot(model$status == "not fitted", is.na(model$tidy$estimate), nzchar(model$tidy$warnings))
+no_sbt <- quiet(fit_model("no SBT", "logistic", "death_in_hosp", exposures, "age", mutate(x, SBT = 0)))
+stopifnot(no_sbt$status == "fitted", is.finite(no_sbt$tidy$estimate[no_sbt$tidy$term == "SAT"]), is.na(no_sbt$tidy$estimate[no_sbt$tidy$term == "SBT"]))
+
+# Nobody in one group of a 0/1 covariate has the event: its coefficient is infinite, so it is left out.
+x$unsedated <- as.integer(seq_len(n) %in% sample(n, 40))
+x$event_fg[x$unsedated == 1] <- "died"
+separated <- quiet(fit_model("separated", "finegray", "event_fg", exposures, c("age", "unsedated"), x, response = "Surv(time, event_fg)"))
+stopifnot(separated$status == "fitted", separated$covariates == "age", tail(records$checks$reason, 1) == "nobody in one group has the event")
+
+# The hospital term follows the rows of the model. Hospital H2 has no CCI, so one hospital is left.
+left <- quiet(fit_model("one left", "logistic", "death_in_hosp", exposures, "CCI",
+                        mutate(x[x$hospital_id %in% c("H1", "H2"), ], CCI = if_else(hospital_id == "H2", NA, CCI))))
+stopifnot(left$status == "fitted", left$n_hospitals == 1, left$estimator == "binomial_glm")
+
 # A model that cannot be fitted says so and does not stop the script.
 nobody <- quiet(fit_model("nobody", "finegray", "event_fg", exposures, "age", mutate(x, event_fg = factor("censored", levels(event_fg))),
                           response = "Surv(time, event_fg)"))
@@ -91,11 +126,15 @@ stopifnot(all(is.na(nobody$tidy$estimate)), identical(nobody$tidy$term, exposure
 
 # ---- the records ----------------------------------------------------------------------------
 spec <- records$specs[records$specs$model == "mortality", ]
-stopifnot(nrow(records$specs) == 6, spec$n_events == sum(x$death_in_hosp), spec$n_rows == n, spec$n_hospitals == 6,
+stopifnot(spec$n_events == sum(x$death_in_hosp), spec$n_rows == n, spec$n_hospitals == 6,
           spec$covariates_dropped == "icu_other; age_twice; empty", spec$reference_levels == "sex=Female; icu_type=medical",
           spec$random_effects == "(1 | hospital_id)", spec$missing_data == "complete rows", spec$status == "fitted",
           records$specs$random_effects[records$specs$model == "fg"] == "none",
           records$specs$status[records$specs$model == "nobody"] == "not fitted")
+# The type that the ICU indicators are compared with is the one that is left.
+no_medical <- data.frame(icu_type = rep(c("surgical", "general"), 50)) %>% add_icu_indicators()
+stopifnot(reference_levels("icu_surgical", no_medical) == "icu_type=general",
+          reference_levels("icu_surgical", add_icu_indicators(data.frame(icu_type = ICU_TYPES))) == "icu_type=medical+general+neuro+cardiac+other")
 covariance <- records$covariances[records$covariances$model == "mortality", ]
 stopifnot(nrow(covariance) == 7^2, near(covariance$covariance[covariance$term_1 == "SAT" & covariance$term_2 == "SAT"],
                                         mixed$tidy$std.error[mixed$tidy$term == "SAT"]^2))
@@ -110,6 +149,20 @@ theirs <- summary(mice::pool(mice::as.mira(fits), dfcom = Inf))
 ours <- ratio_table(rubin(lapply(fits, fixed_effects)))
 stopifnot(near(ours$log_estimate, theirs$estimate), near(ours$std.error, theirs$std.error), near(ours$p.value, theirs$p.value, 1e-4))
 
+# Copies are pooled by the name of the coefficient, never by its place.
+swapped <- lapply(fits, fixed_effects)
+swapped[[2]] <- list(b = rev(swapped[[2]]$b), V = swapped[[2]]$V[5:1, 5:1])
+stopifnot(near(rubin(swapped)$b, rubin(lapply(fits, fixed_effects))$b), near(rubin(swapped)$V, rubin(lapply(fits, fixed_effects))$V))
+# A covariate that one copy cannot estimate is left out of all of them, and the categories are the same in all.
+two <- list(mutate(x, other = rnorm(n)), mutate(x, other = 2 * age))
+both_copies <- quiet(fit_model("two copies", "logistic", "death_in_hosp", exposures, c("age", "other"), two))
+stopifnot(both_copies$status == "fitted", both_copies$covariates == "age")
+categories <- same_categories(list(data.frame(sex = c("F", "M")), data.frame(sex = c("E", "M"))), "sex")
+stopifnot(identical(levels(categories[[1]]$sex), c("E", "F", "M")), identical(levels(categories[[2]]$sex), c("E", "F", "M")))
+different <- quiet(fit_model("different", "logistic", "death_in_hosp", exposures, "sex",
+                             list(x, x, mutate(x, sex = if_else(sex == "Male", "Unknown", sex)))))
+stopifnot(all(is.finite(different$tidy$estimate)) || different$status != "fitted")
+
 # Gaps are filled, everything else stays, and an empty column stays empty.
 gaps$empty <- NA_real_
 gaps$SAT[1:3] <- NA
@@ -117,6 +170,10 @@ copies <- fill_gaps(gaps, c("age", "CCI", "empty"), c("SAT", "SBT", "death_in_ho
 stopifnot(length(copies) == 2, !anyNA(copies[[1]]$CCI), all(is.na(copies[[1]]$empty)), sum(is.na(copies[[1]]$SAT)) == 3,
           identical(copies[[1]]$age, gaps$age), !identical(copies[[1]]$CCI, copies[[2]]$CCI),
           identical(copies[[1]]$CCI[!is.na(gaps$CCI)], gaps$CCI[!is.na(gaps$CCI)]))
+
+# A column with one value has nothing to impute from: it keeps its gap, and the model leaves it out.
+one_value <- mutate(gaps, vaso_bl = c(NA, rep(0, n - 1)))
+stopifnot(sum(is.na(fill_gaps(one_value, c("CCI", "vaso_bl"), "SAT", 2, 1)[[1]]$vaso_bl)) == 1, !length(to_fill(one_value, "vaso_bl")))
 
 # Patients and their days. A day takes the covariates of its own patient and copy.
 hosp <- transform(x, SAT_prop_final_primary = SAT, SBT_prop_final_2min = SBT, alive_28d = 1 - death_in_hosp, VFD_28 = 10, time_fg = time,
@@ -128,17 +185,21 @@ hosp$icu_type[201:220] <- NA
 hosp <- add_icu_indicators(hosp)
 day_rows <- transform(hosp[rep(seq_len(n), 2), c("hospitalization_id", "hospital_id", "age", "sex", "CCI")], vent_day = rep(1:2, each = n),
                       SOFA_prior = rep(hosp$SOFA_bl, 2), FiO2_prior = runif(2 * n, .3, .9), PEEP_prior = 5, sedation_prior = 1,
+                      vent_start_date = as.Date("2100-01-01"), icu_day_date = as.Date("2100-01-01") + rep(1:2, each = n),
                       NEE_prior = 0, SAT_eligible = 1, SBT_eligible = 1, SAT_delivered_primary = rbinom(2 * n, 1, .5),
                       SBT_delivered_2min = 0, extub_live = 0, died_today = 0)
 day_rows$SOFA_prior[1:50] <- NA
+hosp$SOFA_bl[1:50] <- NA                     # the same measurement: day 1 is the day of the intubation
+day_rows$SOFA_prior[n + 1:50] <- NA
 N_IMPUTATIONS <- 3
 both <- quiet(impute_covariates(hosp, day_rows))
 second <- both$days[[2]]
+stopifnot(identical(second$SOFA_prior[1:n], both$patients[[2]]$SOFA_bl))
 stopifnot(length(both$patients) == 3, length(both$days) == 3, !anyNA(both$patients[[1]]$CCI), !anyNA(second$SOFA_prior),
           identical(second$hospitalization_id, day_rows$hospitalization_id),
           identical(second$CCI, both$patients[[2]]$CCI[match(second$hospitalization_id, both$patients[[2]]$hospitalization_id)]),
           all(rowSums(both$patients[[1]][ICU_INDICATORS]) == (both$patients[[1]]$icu_type != "medical")))
-stopifnot(length(quiet(impute_covariates(filter(hosp, !is.na(CCI), !is.na(icu_type)), filter(day_rows, !is.na(SOFA_prior))))$days) == 1)
+stopifnot(length(quiet(impute_covariates(filter(hosp, !is.na(CCI), !is.na(icu_type), !is.na(SOFA_bl)), filter(day_rows, !is.na(SOFA_prior))))$days) == 1)
 
 imputed <- quiet(fit_model("imputed", "logistic", "death_in_hosp", exposures, c("age", "CCI"), both$patients))
 observed <- quiet(fit_model("observed", "logistic", "death_in_hosp", exposures, c("age", "CCI"), hosp))
@@ -147,6 +208,8 @@ stopifnot(imputed$n == n, observed$n == n - 200, tail(records$specs$missing_data
 # Analysis 6 has covariates but no exposure.
 no_exposure <- quiet(fit_model("benchmark", "logistic", "death_in_hosp", character(0), c("age", "CCI"), x,
                                per_fit = function(fit, data) nrow(data)))
+failed <- quiet(fit_model("benchmark", "logistic", "death_in_hosp", character(0), "age", mutate(x, death_in_hosp = 1)))
+stopifnot(nrow(failed$tidy) == 1, is.na(failed$tidy$estimate), grepl("one value only", failed$tidy$warnings))
 stopifnot(no_exposure$tidy$term == c("(Intercept)", "age", "CCI"), no_exposure$per_fit[[1]] == n)
 
 # A site without any usable row still finishes the script.

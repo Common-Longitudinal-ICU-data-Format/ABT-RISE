@@ -221,10 +221,8 @@ df_hosp_raw <- df_hosp_raw %>%
          death_28d             = death_28d_linked,
          VFD_28                = floor(VFD_28_linked))
 
-# Added on 2026-12-30: a vasopressor ran at a dose that is not known. Files made
-# before that have no such column, which reads as no such dose.
-if (!"NEE_unknown_prior" %in% names(df_pp_raw))  df_pp_raw$NEE_unknown_prior  <- 0L
-if (!"NEE_unknown_mean" %in% names(df_hosp_raw)) df_hosp_raw$NEE_unknown_mean <- 0
+if (!all(c("extubation_day", "vaso_prior", "sat_screen_done", "sat_delivery_count") %in% names(df_pp_raw)))
+  stop("File 1 was made by an older version: run steps 03 to 05 again")
 
 cat("File 1 (person-period):   ", nrow(df_pp_raw), "rows,",
     n_distinct(df_pp_raw$hospitalization_id), "hospitalizations\n")
@@ -439,7 +437,7 @@ cat("-- 2.4 Person-period file preparation\n")
 
 # The events of Analysis 3 (live extubation, death) and the ICU type indicators: code/helper/plan.R
 df_hosp_raw <- episode_events(df_hosp_raw) %>%
-  mutate(icu_type = icu_type(location_type)) %>%
+  mutate(icu_type = icu_type(location_type), sex = known_sex(sex)) %>%
   add_icu_indicators()
 
 df_pp <- df_pp_raw %>%
@@ -460,11 +458,12 @@ df_pp <- df_pp_raw %>%
     SBT_eligible           = as.integer(SBT_eligible),
     hospital_type          = as.factor(hospital_type),
     location_type          = as.factor(location_type),
-    # NEE_prior: recoded binary (NA=0 -- missing vasopressor data in ICU EHR
+    # NEE_prior: any vasopressor on the prior day, 0/1. File 1 holds it as vaso_prior, because the
+    # median dose of a day is 0 when a vasopressor ran for less than half of it. A vasopressor at
+    # a dose that is not known counts. No data on the prior day = 0 (missing vasopressor data in ICU EHR
     # almost certainly means no vasopressor administered; avoids complete case
     # loss from NEE missingness)
-    # A vasopressor at a dose that is not known (NEE_unknown_prior) is a vasopressor.
-    NEE_prior = if_else(coalesce(NEE_prior, 0) == 0 & coalesce(NEE_unknown_prior, 0) == 0, 0L, 1L),
+    NEE_prior = as.integer(coalesce(vaso_prior, 0) == 1),
     # Derived flag: age < 65 (mirrors df_hosp$age_u65; used in SA_age65)
     age_u65   = as.integer(age < 65)
   )
@@ -497,7 +496,7 @@ df_hosp <- df_hosp_raw %>%
     death_flag      = as.integer(death_flag),
     hospital_type   = as.factor(hospital_type),
     location_type   = as.factor(location_type),
-    NEE_mean        = if_else(coalesce(NEE_mean, 0) == 0 & coalesce(NEE_unknown_mean, 0) == 0, 0L, 1L),
+    NEE_mean        = as.integer(coalesce(vaso_mean, 0) > 0),   # any vasopressor during the episode
     # Derived flag: age < 65 (used in SA sensitivity analysis and Table 1)
     age_u65         = as.integer(age < 65),
     extubated_28d   = as.integer(extubation_flag == 1 & coalesce(time_to_extubation <= 28, FALSE))
@@ -1063,23 +1062,17 @@ export_csv(icu_coding, "diagnostics", "icu_type_coding.csv")
 
 # --- 2.10 Flowsheet gate detection (Analysis 2 and A6 CCC) ------------------
 # Derived from data -- sites do not configure manually.
-# site_has_flowsheet_sat / _sbt = TRUE if at least one positive flowsheet
-# event (== 1) exists on eligible-day rows. A column of all 0s means the
-# site does not document that trial in their flowsheet -- all-zero reference
-# data produces spurious accuracy/specificity with zero sensitivity, so we
-# require evidence that the site actually records the trial.
+# site_has_flowsheet_sat / _sbt = TRUE if a delivery field is charted on at least one eligible day,
+# also when every entry says "no": such a site documents the trial. A site without any entry has a label
+# of 0 on every day, which would give a spurious specificity, so Analysis 2 skips it.
 
 cat("-- 2.8 Flowsheet gate detection\n")
 
-site_has_flowsheet_sat <- df_pp %>%
-  filter(SAT_eligible == 1) %>%
-  pull(flowsheet_SAT) %>%
-  { any(. == 1L, na.rm = TRUE) }
-
-site_has_flowsheet_sbt <- df_pp %>%
-  filter(SBT_eligible == 1) %>%
-  pull(flowsheet_SBT) %>%
-  { any(. == 1L, na.rm = TRUE) }
+site_has_flowsheet <- function(trial) {
+  any(is_charted(filter(df_pp, .data[[paste0(trial, "_eligible")]] == 1), trial, DELIVERY_FIELDS))
+}
+site_has_flowsheet_sat <- site_has_flowsheet("SAT")
+site_has_flowsheet_sbt <- site_has_flowsheet("SBT")
 
 cat("site_has_flowsheet_sat:", site_has_flowsheet_sat, "\n")
 cat("site_has_flowsheet_sbt:", site_has_flowsheet_sbt, "\n")

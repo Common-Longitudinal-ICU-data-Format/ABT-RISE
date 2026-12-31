@@ -109,6 +109,8 @@ hospital_estimates <- function(reference) function(fit, data) {
 
 # Hospital rates. The BLUP is an empirical Bayes estimate: small hospitals shrink towards the mean.
 # risk_adj_rate is the delivery rate of the reference patient at that hospital (Rogers et al. 2013).
+# Its limits hold the uncertainty of the hospital effect only, not that of the reference patient's rate. They
+# compare hospitals with each other and are too narrow for the rate itself.
 # Over imputed copies: the mean, and the variance within plus between copies.
 hospital_rates <- function(label, model, days) {
   raw <- days %>%
@@ -156,13 +158,13 @@ run_a6 <- function(label, trial, days, observed, covariates = covariates_a6) {
     tidy     = mutate(model$tidy, trial = label, n = model$n),
     re_stats = tibble(
       trial       = label,
-      model_type  = if (single_hospital) "glm_fallback" else "glmer",
+      model_type  = if_else(model$estimator == "binomial_glm", "glm_fallback", model$estimator),
       sigma2_hosp = round(variance, 6),
       sd_hosp     = round(sqrt(variance), 6),
       vpc_icc     = round(variance / (variance + pi^2 / 3), 4),
       MOR         = round(exp(sqrt(2 * variance) * qnorm(0.75)), 4),
-      n_hospitals = n_distinct(model$data$hospital_id),
-      single_hosp = single_hospital,
+      n_hospitals = model$n_hospitals,
+      single_hosp = model$n_hospitals < 2,
       warnings    = paste(model$warnings, collapse = "; ")),
     blups       = hospital_rates(label, model, model$data),
     icc_patient = patient_clustering(label, model),

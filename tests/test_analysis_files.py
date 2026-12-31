@@ -22,8 +22,9 @@ def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=N
            "SAT_primary_delivery_time": INTUBATION if primary else None,
            "SAT_modified_delivery_time": INTUBATION if modified else None,
            "is_eligible": eligible if vent else None, "SAT_primary_delivery": primary, "SAT_modified_delivery": modified,
-           "sat_ground_truth": 0, "sat_delivery_pass_fail_count": 0, "outcome": outcome,
-           "sofa_prior": 3, "fio2_prior": 0.4, "peep_prior": 5.0, "nee_prior": None, "nee_unknown_prior": False,
+           "sat_ground_truth": 0, "sat_delivery_pass_fail_count": 0, "sat_delivery_count": 0, "sat_screen_done": 0,
+           "outcome": outcome, "extubation_day": outcome == 2,
+           "sofa_prior": 3, "fio2_prior": 0.4, "peep_prior": 5.0, "nee_prior": None, "nee_unknown_prior": False, "vaso_prior": False,
            **{f"sat_{f}_raw": None for f in rules.FIELDS}, **{f"{d}_prior": None for d in PRIOR},
            **{c: None for c in rules.AWAKENING}}
     return {**row, **extra}
@@ -33,7 +34,7 @@ def sbt_day(hosp="H1", day=1, eligible=True, done=None, at=None, **extra):
     return {"hosp_id_icu_day": f"{hosp}_{day}", "hospitalization_id": hosp, "is_eligible": eligible,
             "eligible_time": at, "SBT_delivery_2min_primary_time": at if done else None,
             "SBT_delivery_5min_secondary_time": at if done else None, "SBT_delivery_2min_primary": done, "SBT_delivery_5min_secondary": done,
-            "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
+            "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, "sbt_delivery_count": 0, "sbt_screen_done": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
 
 
 def frame(rows):
@@ -78,6 +79,15 @@ def test_extubated_follows_the_day_outcome(outcome, extubated):
     """1.18: death (3) outranks extubation (2) on the same day."""
     f1, _ = build([sat_day(outcome=outcome)], [sbt_day()])
     assert f1["extubated"].item() == extubated
+
+
+def test_day_flags_beyond_the_excel():
+    """Extubated at 06:00 and dead at 21:00: 1.18 is 0, the extubation day is 1. Other flags pass through."""
+    f1, f2 = build([sat_day(outcome=3, extubation_day=True, vaso_prior=True, sat_screen_done=1, sat_delivery_count=2)], [sbt_day()])
+    row = f1.row(0, named=True)
+    assert (row["extubated"], row["extubation_day"], row["vaso_prior"]) == (0, 1, 1)
+    assert (row["sat_screen_done"], row["sat_delivery_count"], row["sbt_delivery_count"]) == (1, 2, 0)
+    assert f2["vaso_mean"].item() == 1.0
 
 
 @pytest.mark.parametrize("given, sedation", [({}, 0), ({"nmb_prior": True}, 1), ({"opioid_prior": True}, 1),

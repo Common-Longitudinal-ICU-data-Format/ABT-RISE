@@ -71,12 +71,20 @@ def any_in_night(wide: pl.DataFrame, days: pl.DataFrame, **conditions: pl.Expr) 
 def flowsheet_days(assessments: pl.DataFrame, days: pl.DataFrame, trial: str) -> pl.DataFrame:
     """1.14-1.17 for trial 'sat' or 'sbt': label, last charted text and number of entries, per ICU day.
 
+    Two columns beyond the Excel, because the last text of a day hides the earlier ones:
+    screen_done = a screen result or screen performed = yes at any time of the day, and
+    delivery_count = the number of different times at which a delivery was charted.
+
     Label 1 = delivery pass/fail charted with any value, or delivery performed = yes. Screening
     fields never count. Nothing charted = 0. Step 01 has already mapped yes / no to 1 / 0.
     """
     fields = [f"{trial}_{x}" for x in ("screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed")]
     pass_fail, performed = f"{trial}_delivery_pass_fail", f"{trial}_delivery_performed"
     field, text = pl.col("assessment_category"), pl.col("_text")
+    screen_pass_fail, screen_performed = f"{trial}_screen_pass_fail", f"{trial}_screen_performed"
+    yes = (pl.col("numerical_value") == 1).fill_null(False)
+    delivery = (field == pass_fail) | ((field == performed) & yes)
+    screen = (field == screen_pass_fail) | ((field == screen_performed) & yes)
     charted = (
         assessments.filter(field.is_in(fields))
         .with_columns(pl.coalesce("categorical_value", pl.col("numerical_value").cast(pl.Utf8)).alias("_text"),
@@ -86,12 +94,14 @@ def flowsheet_days(assessments: pl.DataFrame, days: pl.DataFrame, trial: str) ->
         .group_by(ID, "icu_day_date", maintain_order=True).agg(
             *(text.filter(field == f).last().alias(f"{f}_raw") for f in fields),
             (field == pass_fail).sum().cast(pl.Int64).alias(f"{pass_fail}_count"),
-            ((field == pass_fail) | ((field == performed) & (pl.col("numerical_value") == 1))).any()
-            .cast(pl.Int8).alias(f"{trial}_ground_truth"))
+            pl.col("recorded_dttm").filter(delivery).n_unique().cast(pl.Int64).alias(f"{trial}_delivery_count"),
+            delivery.any().cast(pl.Int8).alias(f"{trial}_ground_truth"),
+            screen.any().cast(pl.Int8).alias(f"{trial}_screen_done"))
     )
     return (
         days.select(ID, DAY, "icu_day_date").join(charted, on=[ID, "icu_day_date"], how="left")
-        .with_columns(pl.col(f"{pass_fail}_count", f"{trial}_ground_truth").fill_null(0))
+        .with_columns(pl.col(f"{pass_fail}_count", f"{trial}_delivery_count", f"{trial}_ground_truth",
+                             f"{trial}_screen_done").fill_null(0))
         .drop(ID, "icu_day_date")
     )
 
@@ -102,6 +112,7 @@ def prior_day(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     Rows added for a lapsed dose (expiry_row) are not charted, so they are left out.
     nee_unknown_prior: the vasopressor dose was not known at some time of that day, so
     nee_prior does not show all of it.
+    vaso_prior: any vasopressor on that day. The median is 0 when it ran for less than half of the rows.
     """
     sedatives, opioids = p("medications.sedatives"), p("medications.opioids")
 
@@ -114,6 +125,7 @@ def prior_day(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
             "fio2_prior": "fio2_set", "peep_prior": "peep_set", "nee_prior": "nee",
             "rass_prior": "rass", "gcs_prior": "gcs_total"}.items()),
         pl.col("nee_unconverted").any().alias("nee_unknown_prior"),
+        ((pl.col("nee") > 0).fill_null(False) | pl.col("nee_unconverted")).any().alias("vaso_prior"),
         *(given([drug]).alias(f"{drug}_prior") for drug in sedatives + opioids),
         given(p("medications.benzodiazepines")).alias("bzd_prior"),
         given(opioids).alias("opioid_prior"),
@@ -122,13 +134,18 @@ def prior_day(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
 
 
 def day_outcome(days: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """P34, 1.18: 3 = date of death, else 2 = date of extubation, else 0."""
+    """P34, 1.18: 3 = date of death, else 2 = date of extubation, else 0.
+
+    extubation_day: the date of extubation, also when the patient died later that day. Analysis 3
+    needs it, because its rule for a terminal extubation counts 12 hours, not the calendar day.
+    """
     expired = pl.col("discharge_category").str.to_lowercase() == p("death.expired_category")
     died = pl.coalesce("death_dttm", pl.when(expired).then("discharge_dttm"))
     day = pl.col("icu_day_date")
+    extubation_day = (pl.col("extubation_time").dt.date() == day).fill_null(False)
     return (
         days.select(ID, DAY, "icu_day_date")
         .join(cohort.select(ID, "death_dttm", "discharge_dttm", "discharge_category", "extubation_time"), on=ID)
         .select(DAY, pl.when(died.dt.date() == day).then(3)
-                .when(pl.col("extubation_time").dt.date() == day).then(2).otherwise(0).alias("outcome"))
+                .when(extubation_day).then(2).otherwise(0).alias("outcome"), extubation_day.alias("extubation_day"))
     )

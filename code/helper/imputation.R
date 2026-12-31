@@ -7,9 +7,15 @@
 N_IMPUTATIONS <- 20      # White 2011: at least as many as the percentage of incomplete rows
 IMPUTATION_SEED <- 20261231
 
-# Copies of `data` in which the gaps of `targets` are filled. A column that is empty at this site stays empty.
+# The targets with gaps that can be filled. A column with one value or none gives nothing to impute from. It keeps
+# its gaps, and check_covariates() leaves it out of the models.
+to_fill <- function(data, targets) {
+  targets[vapply(data[targets], function(v) anyNA(v) && n_distinct(v, na.rm = TRUE) > 1, logical(1))]
+}
+
+# Copies of `data` in which the gaps of `targets` are filled.
 fill_gaps <- function(data, targets, predictors, copies, seed) {
-  gaps <- targets[vapply(data[targets], function(v) anyNA(v) && !all(is.na(v)), logical(1))]
+  gaps <- to_fill(data, targets)
   if (!length(gaps)) return(rep(list(data), copies))
   model_data <- data[union(targets, intersect(predictors, names(data)))] %>%
     mutate(across(where(is.character), factor)) %>%
@@ -33,14 +39,24 @@ DAY_PREDICTORS <- c("vent_day", "sedation_prior", "NEE_prior", "SAT_eligible", "
                     "SBT_delivered_2min", "extub_live", "died_today", "age", "SOFA_bl", "FiO2_bl", "PEEP_bl",
                     "patient_SOFA", "patient_FiO2", "patient_PEEP", "hospital_id")
 
-has_gaps <- function(data, targets) any(vapply(data[targets], function(v) anyNA(v) && !all(is.na(v)), logical(1)))
+# The day after the intubation: its prior-day values are the values at time zero.
+MEASURED_TWICE <- c(SOFA_prior = "SOFA_bl", FiO2_prior = "FiO2_bl", PEEP_prior = "PEEP_bl")
+copy_time_zero <- function(days) {
+  first <- as.Date(days$icu_day_date) - 1 == as.Date(days$vent_start_date)
+  for (name in names(MEASURED_TWICE)) {
+    gap <- first & is.na(days[[name]])
+    days[[name]][gap] <- days[[MEASURED_TWICE[name]]][gap]
+  }
+  days
+}
 
 # The imputed copies both levels share: list(patients = , days = ), one element per copy.
 impute_covariates <- function(hosp, days) {
-  copies <- if (has_gaps(hosp, PATIENT_TARGETS) || has_gaps(days, DAY_TARGETS)) N_IMPUTATIONS else 1
+  copies <- if (length(to_fill(hosp, PATIENT_TARGETS)) || length(to_fill(days, DAY_TARGETS))) N_IMPUTATIONS else 1
   patients <- lapply(fill_gaps(hosp, PATIENT_TARGETS, PATIENT_PREDICTORS, copies, IMPUTATION_SEED), add_icu_indicators)
 
-  # A day takes the patient's values of the same copy, and the patient's mean over the other charted days.
+  # A day takes the patient's values of the same copy. The patient's mean over the charted days stands for what
+  # the days of one patient have in common; mice itself treats the days as independent.
   days <- days %>% group_by(hospitalization_id) %>%
     mutate(patient_SOFA = mean(SOFA_prior, na.rm = TRUE), patient_FiO2 = mean(FiO2_prior, na.rm = TRUE),
            patient_PEEP = mean(PEEP_prior, na.rm = TRUE), across(starts_with("patient_"), ~ if_else(is.nan(.x), NA, .x))) %>%
@@ -49,7 +65,7 @@ impute_covariates <- function(hosp, days) {
   filled_days <- lapply(seq_len(copies), function(i) {
     d <- days %>% select(-any_of(from_patient)) %>%
       left_join(select(patients[[i]], hospitalization_id, all_of(from_patient)), by = "hospitalization_id")
-    fill_gaps(d, DAY_TARGETS, DAY_PREDICTORS, 1, IMPUTATION_SEED + i)[[1]]
+    fill_gaps(copy_time_zero(d), DAY_TARGETS, DAY_PREDICTORS, 1, IMPUTATION_SEED + i)[[1]]
   })
   cat("Imputed copies of the covariates:", copies, if (copies == 1) "(nothing is missing)", "\n\n")
   list(patients = patients, days = filled_days)

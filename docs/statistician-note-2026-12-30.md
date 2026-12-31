@@ -4,7 +4,7 @@ This covers the pull request [ABT-RISE #6](https://github.com/Common-Longitudina
 
 ## The short version
 
-Your analysis plan v8 (the Excel file) decides the models, and it is the only specification we worked from. The R scripts in the repository were older than the plan. On 2026-12-31 we corrected what gave a wrong number and wrote what was missing, so the scripts now follow the plan text except for the two items in section 4. To do this, the model part of `ABTRISE_345_outcomes_c.R` and of `ABTRISE_06_benchmarking_c.R` was rewritten: every model now goes through one function, `fit_model()` in `code/helper/models.R`. **Please review these scripts as new code.** Section 5 lists each change.
+Your analysis plan v8 (the Excel file) decides the models, and it is the only specification we worked from. The R scripts in the repository were older than the plan. On 2026-12-31 we corrected what gave a wrong number and wrote what was missing, so the scripts now follow the plan text except for the two items in section 4. To do this, the model part of `ABTRISE_345_outcomes_c.R` and of `ABTRISE_06_benchmarking_c.R` was rewritten: every model of the plan now goes through one function, `fit_model()` in `code/helper/models.R`. The added sensitivities of section 3 are fitted separately. **Please review these scripts as new code.** Section 5 lists each change.
 
 What also changed is the outcome definition (VFD-28), four rules of the SAT and SBT signatures, and how two death sources are combined (section 2).
 
@@ -50,8 +50,9 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 4. **Review of the new code.** Does it do what you meant? The choices the plan leaves open are in the table "Added on 2026-12-31" in section 5.
 5. **ICU type.** The plan names medical, surgical, general, neuro and cardiac units. CLIF 2.1 has finer types. We count mixed neurological and neurosurgical units as neuro, cardiothoracic units as cardiac, and everything else as other. Each site's coding is in `icu_type_coding.csv`. Is that right?
 6. **Two items not written.** Risk-standardized rates in A6, because the plan marks the choice as undecided. `derived_qc_daylevel.csv`, because the plan says the check needs revising. Please tell us what you want.
-7. **Specification version.** It is now `2026-12-31`. Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to it. The definitions changed, so do not pool these results with ones made under 2026-12-08.
-8. **Your reading script.** The coefficient files have new columns: `log_estimate`, `warnings` and `n`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file.
+7. **Imputation.** The daily rows are imputed one by one, with each patient's averages as predictors. An imputation with patients as a level would be stricter and much slower. Is this enough?
+8. **Specification version.** It is now `2026-12-31`. Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to it. The definitions changed, so do not pool these results with ones made under 2026-12-08.
+9. **Your reading script.** The coefficient files have new columns: `log_estimate`, `warnings` and `n`. `hospital_variance` and `hospital_icc` are new too. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file.
 
 ## 5. What changed in the R scripts
 
@@ -92,7 +93,20 @@ Points for you that we did not change:
 | Awakening after an SAT | Awake within 4 hours, and time to a RASS of 0 or higher and to the restart of sedation, with death competing | Reported at 1, 2, 4, 8, 12 and 24 hours |
 | A6 | Pooled hospital effects, reference profile | Site medians, or the more common category |
 | Records for pooling | `model_specs_*.csv`, `covariate_checks_*.csv` and `model_vcov_*.csv` | Covariances on the log scale |
+| Multiple trials on a day, screens | File 1 has the number of delivery times and whether a screen was charted. The number of trials found is a lower limit, because the signature sees at most one a day | None |
 | Diagnostics | Deaths around day 28, covariate summaries and quality flags, Table 1b as standardized differences, and the number of patients in each model | None |
+
+### Corrected after a review of the new code (D-55)
+
+| Where | Now | Why |
+|---|---|---|
+| A3, live extubation | Uses `extubation_day`, new in File 1. The plan's `extubated` is unchanged | `extubated` is 0 when the patient dies later on the same date. A patient extubated at 08:00 who dies at 23:00 is a live extubation by the 12-hour rule |
+| Vasopressor covariate | Any vasopressor on the day (`vaso_prior`, `vaso_mean`, new in the files) | `NEE_prior` is a median. It is 0 when a vasopressor ran for less than half of the day |
+| Sex | Any value other than Female or Male is missing and is imputed | A third group of a few patients cannot be estimated |
+| Flowsheet gate in A2 | A site is in when a delivery field was charted on an eligible day | A site that charts only "No" was left out |
+| 0/1 covariates | Dropped and listed when nobody in one group has the event | The coefficient is infinite. The model still reported numbers |
+| Convergence | An imputed copy counts only when its fit converged. `status` says fitted, fitted on some copies, or not fitted | Before, only errors were caught |
+| A4 and A5 at one hospital, and the patient-only version of A4 | `glm.nb`, quasi-Poisson where that fails | The plan's model without hospitals. For survivors' VFDs it often reports that it cannot find the dispersion, see question 1 |
 
 Two technical points. In the mixed logistic models each number is divided by its standard deviation during the fit, because `glmer` did not converge well otherwise. The reported coefficients are per original unit. A model that cannot be fitted now leaves empty estimates and the reason in `warnings`, and the script goes on.
 
@@ -104,9 +118,9 @@ Two technical points. In the mixed logistic models each number is divided by its
 
 ## 6. How it was checked
 
-- 294 Python tests, `Rscript tests/test_outcomes.R` and `Rscript tests/test_models.R` pass on synthetic patients.
+- 298 Python tests, `Rscript tests/test_outcomes.R` and `Rscript tests/test_models.R` pass on synthetic patients.
 - The same 4,500 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
-- Steps 01 to 05 ran on the synthetic CLIF release (synth_clif_10k) on 2026-12-31 with the final code. That release has almost no usable death times and no flowsheet data. The R scripts therefore ran on copies with made-up deaths, flowsheet entries and gaps in the covariates: four hospitals, four hospitals of which some deliver less often, and one hospital without flowsheets. All four scripts completed each time. `epiR` could not be installed there, so a simple stand-in computed the CCC. The models have not been fitted on site data.
+- Steps 01 to 05 ran on the synthetic CLIF release (synth_clif_10k) on 2026-12-31 with the final code. That release has almost no usable death times and no flowsheet data. The R scripts therefore ran on copies with made-up deaths, flowsheet entries and gaps in the covariates: four hospitals, one hospital without flowsheets, and a hard case (no Charlson score, one ICU type, no SBT opportunity, only "No" charted, nobody awake). All four scripts completed each time. `epiR` could not be installed there, so a simple stand-in computed the CCC. The models have not been fitted on site data.
 
 ## 7. What that synthetic run showed
 

@@ -1,6 +1,10 @@
 # Pieces of the analysis plan v8 that more than one script needs: events, covariates, reference patient.
 # ABTRISE_01_setup_c.R loads them. tests/test_outcomes.R and tests/test_models.R check them.
 
+# ---- numbers and flags -------------------------------------------------------------
+# These are numbers, also at a small site where only the values 0 and 1 occur. Every other number is a 0/1 flag.
+is_quantity <- function(names) grepl("^(age$|CCI$|SOFA_|FiO2_|PEEP_)", names)
+
 # ---- extubation and death, the events of Analysis 3 ------------------------------
 # Plan: "Outcomes built in R". An extubation is a live extubation unless the patient died before it or within
 # 12 hours after it. Such a terminal extubation counts as a death.
@@ -35,11 +39,13 @@ episode_events <- function(hosp) {
 
 # One row per ventilator day. A death on ventilator day d lies between d - 1 and d
 # days after intubation. The death time is a fraction, so it never equals a whole day.
+# extubation_day is the date of the extubation. File 1 also has `extubated`, which is 0 when the patient died
+# later that day. The 12-hour rule decides here, as in episode_events(), so A3 has one event definition.
 day_events <- function(days, hosp) {
   days %>%
     left_join(select(hosp, hospitalization_id, terminal_extub, days_to_death_linked), by = "hospitalization_id") %>%
     mutate(
-      extub_live = as.integer(extubated == 1 & !terminal_extub),
+      extub_live = as.integer(extubation_day == 1 & !terminal_extub),
       died_today = as.integer(coalesce(vent_day - 1 < days_to_death_linked & days_to_death_linked <= vent_day, FALSE))
     )
 }
@@ -47,7 +53,16 @@ day_events <- function(days, hosp) {
 # Cumulative incidence of live extubation and of death on each day (Aalen-Johansen, not adjusted).
 # Whole days only: an individual event time never leaves the site.
 # The plan names tidycmprsk::cuminc. survfit gives the same estimate, and also works without a death.
+# Without any event the incidence is 0, and without any patient it is not known.
 cumulative_incidence <- function(time, event, at) {
+  if (all(event == levels(event)[1])) {
+    incidence <- if (length(time)) 0 else NA_real_
+    at_risk <- vapply(at, function(t) sum(time >= t), 0)
+    return(bind_rows(lapply(levels(event)[-1], function(outcome) {
+      tibble::tibble(outcome = outcome, time = at, estimate = incidence, std.error = NA_real_,
+                     conf.low = NA_real_, conf.high = NA_real_, n.risk = at_risk, n.event = 0)
+    })))
+  }
   fit <- survfit(Surv(time, event) ~ 1)
   points <- summary(fit, times = at, extend = TRUE)
   bind_rows(lapply(levels(event)[-1], function(outcome) {
@@ -103,6 +118,13 @@ time_zero <- function(days) {
               vaso_bl = as.integer(NEE_prior), sedation_bl = as.integer(sedation_prior))
 }
 
+# ---- sex --------------------------------------------------------------------------------
+# Plan: female or male. "Unknown" and other entries are missing values, which are imputed.
+known_sex <- function(sex) {
+  sex <- str_to_title(trimws(as.character(sex)))
+  if_else(sex %in% c("Female", "Male"), sex, NA_character_)
+}
+
 # ---- type of the index ICU ------------------------------------------------------------
 # Plan: 0/1 indicators with the medical ICU as reference. Anything outside the five types is "other".
 # CLIF 2.1 has finer types. Mixed neurological and neurosurgical units count as neuro, cardiothoracic
@@ -126,12 +148,14 @@ add_icu_indicators <- function(data) {
 # ---- the reference patient of Analysis 6 ------------------------------------------
 # Site median of each number, more common value of each 0/1 and category (interim rule of the plan).
 reference_patient <- function(data, covariates) {
-  typical <- function(v) {
-    if (is.numeric(v) && !all(v %in% c(0, 1, NA))) return(median(v, na.rm = TRUE))
+  typical <- function(name) {
+    v <- data[[name]]
+    if (all(is.na(v))) return(if (is.numeric(v)) NA_real_ else NA_character_)
+    if (is_quantity(name)) return(median(v, na.rm = TRUE))
     common <- names(which.max(table(v)))
     if (is.numeric(v)) as.numeric(common) else common
   }
-  as.data.frame(lapply(data[covariates], typical))
+  as.data.frame(lapply(setNames(covariates, covariates), typical))
 }
 
 # ---- delivered or never delivered (Table 1b) ----------------------------------------
@@ -145,16 +169,16 @@ smd <- function(delivered, never) {
 
 compare_groups <- function(data, received, variables) {
   received <- as.logical(received)
-  describe <- function(v) {
+  describe <- function(v, name) {
     v <- v[!is.na(v)]
     if (!length(v)) return("")
-    if (all(v %in% 0:1)) return(sprintf("%d (%.1f%%)", as.integer(sum(v)), 100 * mean(v)))
+    if (!is_quantity(name)) return(sprintf("%d (%.1f%%)", as.integer(sum(v)), 100 * mean(v)))
     paste0(signif(median(v), 3), " (", signif(quantile(v, .25), 3), "-", signif(quantile(v, .75), 3), ")")
   }
   bind_rows(lapply(variables, function(name) {
     v <- as.numeric(data[[name]])
     tibble::tibble(variable = name, n_delivered = sum(received), n_never = sum(!received),
-                   delivered = describe(v[received]), never_delivered = describe(v[!received]),
+                   delivered = describe(v[received], name), never_delivered = describe(v[!received], name),
                    n_missing = sum(is.na(v)), smd = round(smd(v[received], v[!received]), 3))
   }))
 }

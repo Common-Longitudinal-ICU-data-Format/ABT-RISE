@@ -312,6 +312,27 @@ def test_flowsheet_label(field, text, number, label, count):
     assert (out["sat_ground_truth"], out["sat_delivery_pass_fail_count"], out[f"{field}_raw"]) == (label, count, text)
 
 
+def test_flowsheet_entries_of_one_day_are_not_reduced_to_the_last():
+    """A screen done at 08:00 and not at 12:00 was done. Two deliveries charted as performed are two."""
+    entries = [("2 08:00", "sat_screen_performed", 1.0), ("2 12:00", "sat_screen_performed", 0.0),
+               ("2 09:00", "sat_delivery_performed", 1.0), ("2 09:00", "sat_delivery_pass_fail", 0.0),
+               ("2 15:00", "sat_delivery_performed", 1.0), ("2 18:00", "sat_delivery_performed", 0.0)]
+    charted = pl.DataFrame([("H1", t(when), field, number, None) for when, field, number in entries], orient="row", schema={
+        "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8,
+        "numerical_value": pl.Float64, "categorical_value": pl.Utf8})
+    out = trials.flowsheet_days(charted, day_table(), "sat").row(0, named=True)
+    assert (out["sat_screen_done"], out["sat_delivery_count"], out["sat_delivery_pass_fail_count"]) == (1, 2, 1)
+    nothing = trials.flowsheet_days(charted.clear(), day_table(), "sat").row(0, named=True)
+    assert (nothing["sat_screen_done"], nothing["sat_delivery_count"]) == (0, 0)
+
+
+def test_the_extubation_day_does_not_depend_on_a_death():
+    cohort = pl.DataFrame([{"hospitalization_id": "H1", "death_dttm": t("2 21:00"), "discharge_dttm": t("2 21:00"),
+                            "discharge_category": "Expired", "extubation_time": t("2 06:00")}])
+    out = trials.day_outcome(day_table(), cohort, P).row(0, named=True)
+    assert (out["outcome"], out["extubation_day"]) == (3, True)
+
+
 def test_death_outranks_extubation_on_the_same_day():
     def outcome(**changes):
         row = {"hospitalization_id": "H1", "death_dttm": None, "discharge_dttm": t("2 20:00"), "discharge_category": "Home",
@@ -332,6 +353,16 @@ def test_prior_day_is_the_calendar_day_before():
         expiry_row=pl.lit(False), nee_unconverted=pl.lit(False))
     out = trials.prior_day(wide, P).filter(pl.col("icu_day") == 2).row(0, named=True)
     assert (out["peep_prior"], out["propofol_prior"], out["fentanyl_prior"], out["bzd_prior"]) == (6.0, True, False, False)
+
+
+def test_a_short_vasopressor_course_counts():
+    """The median NEE of the day is 0, but a vasopressor ran."""
+    wide = wide_table(("1 08:00", "imv", OFF), ("1 09:00", "imv", OFF), ("1 10:00", "imv", OFF)).with_columns(
+        pl.Series("icu_day", [1, 1, 1], pl.Int32), pl.Series("nee", [0.2, 0.0, 0.0]),
+        *(pl.lit(None, pl.Float64).alias(c) for c in ("fio2_set", "peep_set", "rass", "gcs_total", "max_paralytics")),
+        expiry_row=pl.lit(False), nee_unconverted=pl.lit(False))
+    out = trials.prior_day(wide, P).row(0, named=True)
+    assert (out["nee_prior"], out["vaso_prior"]) == (0.0, True)
 
 
 def test_agreement_table():

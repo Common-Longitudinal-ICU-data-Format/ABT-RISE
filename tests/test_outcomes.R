@@ -139,10 +139,23 @@ stopifnot(rass$n_interruptions[1] == 4, rass$n_reached[1] == 2, rass$median_hour
           abs(rass$cumulative_incidence[rass$hours == 4] - .25) < 1e-3,
           abs(rass$cumulative_incidence[rass$hours == 24] - .75) < 1e-3)     # the one censored at 5 h may still wake up
 
-days <- data.frame(hospitalization_id = c(1, 1, 3, 3, 5, 5), vent_day = c(4, 5, 5, 6, 9, 10), extubated = c(0, 1, 1, 0, 0, 0))
+days <- data.frame(hospitalization_id = c(1, 1, 3, 3, 5, 5), vent_day = c(4, 5, 5, 6, 9, 10), extubation_day = c(0, 1, 1, 0, 0, 0))
 days <- day_events(days, coded)
 stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L)),            # the third patient died 12 h after it
           identical(days$died_today, c(0L, 0L, 0L, 1L, 0L, 1L)))            # days 5.5 and 9.2 are in the 6th and 10th day
+
+# Extubated at 06:00 and dead at 21:00 of the same date: more than 12 hours, so a live extubation in both models.
+same_date <- episode_events(data.frame(hospitalization_id = 1, extubation_flag = 1, time_to_extubation = 2.75, days_to_death_linked = 3.375,
+                                       death_28d = 1, n_vent_days = 3))
+stopifnot(same_date$event_fg == "extubated",
+          day_events(data.frame(hospitalization_id = 1, vent_day = 4, extubation_day = 1), same_date)$extub_live == 1)
+
+# Nobody has an event: the incidence is 0. Nobody at all: it is not known.
+no_event <- interruption_times(data.frame(time_to_RASS0_h = c(3, 9), RASS0_event = 0, time_to_reinit_h = NA_real_, reinit_event = NA))
+stopifnot(nrow(no_event) == 2 * length(HOURS_AFTER_SAT), no_event$n_interruptions == rep(c(2, 0), each = length(HOURS_AFTER_SAT)), all(no_event$cumulative_incidence[no_event$measure == "RASS >= 0"] == 0),
+          all(is.na(no_event$cumulative_incidence[no_event$measure != "RASS >= 0"])))
+empty <- daily_incidence(data.frame(time_fg = numeric(0), event_fg = factor(character(0), c("censored", "extubated", "died"))))
+stopifnot(all(is.na(empty$estimate)), all(empty$n.risk == 0), setequal(names(empty), names(daily_incidence(coded[!is.na(coded$event_fg), ]))))
 
 # ---- the analysis scripts ---------------------------------------------------------
 scripts <- file.path("code", c("ABTRISE_01_setup_c.R", "ABTRISE_02_criterion_c.R", "ABTRISE_345_outcomes_c.R",
@@ -159,11 +172,10 @@ charted <- data.frame(hospital_id = c("A", "A", "A", "B", "B"), SAT_eligible = 1
                       SAT_delivered_primary = c(1, 0, 0, 1, 0),
                       sat_delivery_pass_fail_raw = c("Pass", NA, NA, NA, NA), sat_delivery_performed_raw = c(NA, "No - refused", NA, NA, NA),
                       sat_screen_pass_fail_raw = c(NA, NA, "Fail", NA, NA), sat_screen_performed_raw = c(NA, NA, NA, "No", NA),
-                      sat_delivery_pass_fail_count = c(2, 0, 0, 0, 0))
+                      sat_screen_done = c(0, 0, 1, 0, 0), sat_delivery_count = c(2, 0, 0, 0, 0))
 charted <- add_flowsheet_columns(charted, "SAT")
 stopifnot(charted$SAT_screen_union == c(1, 0, 1, 0, 0), charted$SAT_delivery_charted == c(TRUE, TRUE, FALSE, FALSE, FALSE),
-          charted$SAT_any_charted == c(TRUE, TRUE, TRUE, TRUE, FALSE),
-          says_yes(c("Yes", " passed - tolerated", "1.0", "no", "0", "10", NA)) == c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+          charted$SAT_any_charted == c(TRUE, TRUE, TRUE, TRUE, FALSE))
 coverage <- flowsheet_coverage(charted, "SAT")
 stopifnot(identical(coverage$hospital_id, c("all", "A", "B")), coverage$pct_any_field == c(80, 100, 50), coverage$n_delivery_charted == c(2, 2, 0))
 several <- multiplicity(charted, "SAT", "SAT_delivered_primary")

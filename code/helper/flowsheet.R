@@ -1,16 +1,8 @@
 # The nurses' flowsheets behind Analysis 2: how much is charted, and the references of its sensitivities.
 #
-# File 1 keeps the last charted text of each field and day (<trial>_<screen|delivery>_<pass_fail|performed>_raw)
-# and the number of delivery entries (<trial>_delivery_pass_fail_count). tests/test_outcomes.R checks this file.
-
-# assessments.affirmative_words of config/abtrise_params.yaml (tests/test_docs.py compares them)
-AFFIRMATIVE_WORDS <- c("yes", "true", "pass", "passed")
-
-# The first word says yes, or the charted value is the number 1.
-says_yes <- function(text) {
-  text <- tolower(trimws(text))
-  coalesce(str_extract(text, "^[a-z]+") %in% AFFIRMATIVE_WORDS | grepl("^1(\\.0*)?$", text), FALSE)
-}
+# File 1 keeps, for each day and trial, the last charted text of each field (<trial>_<screen|delivery>_<pass_fail|performed>_raw),
+# whether a screen was charted at any time (<trial>_screen_done) and at how many different times a delivery was
+# charted (<trial>_delivery_count). tests/test_outcomes.R checks this file.
 
 field <- function(days, trial, name) {
   column <- paste0(tolower(trial), "_", name)
@@ -26,7 +18,7 @@ SCREEN_FIELDS   <- c("screen_pass_fail", "screen_performed")
 # Columns for the sensitivities, for example SAT_delivery_charted and SAT_screen_union.
 # Screen union: the trial was delivered, or its screen was done (a charted result counts, pass or fail).
 add_flowsheet_columns <- function(days, trial) {
-  screened <- !is.na(field(days, trial, "screen_pass_fail_raw")) | says_yes(field(days, trial, "screen_performed_raw"))
+  screened <- coalesce(field(days, trial, "screen_done") == 1, FALSE)
   days[[paste0(trial, "_screen_union")]] <- as.integer(coalesce(days[[paste0("flowsheet_", trial)]] == 1, FALSE) | screened)
   days[[paste0(trial, "_delivery_charted")]] <- is_charted(days, trial, DELIVERY_FIELDS)
   days[[paste0(trial, "_any_charted")]] <- is_charted(days, trial, c(DELIVERY_FIELDS, SCREEN_FIELDS))
@@ -49,10 +41,11 @@ flowsheet_coverage <- function(days, trial) {
 
 # ---- several deliveries on one day ---------------------------------------------------
 # The algorithm finds at most one trial a day. Event-level recall counts every charted delivery of a
-# flowsheet-positive day, so it shows what the daily comparison hides.
+# flowsheet-positive day, so it shows what the daily comparison hides. A delivery is a charting time: one trial
+# charted at two times counts twice, so the event-level recall is a lower limit.
 multiplicity <- function(days, trial, delivered) {
   positive <- days[which(days[[paste0(trial, "_eligible")]] == 1 & days[[paste0("flowsheet_", trial)]] == 1), ]
-  events <- pmax(coalesce(as.numeric(field(positive, trial, "delivery_pass_fail_count")), 0), 1)
+  events <- as.numeric(field(positive, trial, "delivery_count"))
   found <- positive[[delivered]] == 1
   tibble::tibble(trial = trial, n_flowsheet_positive_days = nrow(positive), n_days_several_deliveries = sum(events > 1),
                  pct_days_several_deliveries = round(100 * mean(events > 1), 1), n_charted_deliveries = sum(events),
