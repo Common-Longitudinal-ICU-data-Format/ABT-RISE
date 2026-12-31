@@ -80,6 +80,18 @@ function Invoke-Step {
 
     Write-Log "[$($script:Step)/$($script:Total)] $Name"
 
+    # Every step reads the files of the steps before it. After a failure those can be of an earlier run.
+
+    if ($script:Failed -gt 0) {
+
+        Write-Log "  SKIPPED: an earlier step failed"
+
+        Write-Log ""
+
+        return
+
+    }
+
     try {
 
         & $Action 2>&1 | Tee-Object -FilePath $LogFile -Append
@@ -193,6 +205,14 @@ Write-Log ""
 Write-Log "Syncing Python dependencies with uv..."
 
 & uv sync 2>&1 | Tee-Object -FilePath $LogFile -Append
+
+if ($LASTEXITCODE -ne 0) {
+
+    Write-Log "ERROR: uv sync failed, so no step was run."
+
+    exit 1
+
+}
 
 Write-Log ""
 

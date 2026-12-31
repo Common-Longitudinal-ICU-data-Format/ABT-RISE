@@ -23,11 +23,13 @@ def t(text):
 
 
 def wide_table(*rows):
-    """Rows of (time, device, {drug: dose}); doses are what runs at that time."""
+    """Rows of (time, device, {drug: dose}); doses are what runs at that time. A drug left out has lapsed or never ran."""
     return pl.DataFrame(
-        [{"hospitalization_id": "H1", "recorded_dttm": t(when), "device_category": device, **{d: doses.get(d) for d in DRUGS}}
+        [{"hospitalization_id": "H1", "recorded_dttm": t(when), "device_category": device,
+          **{d: doses.get(d) for d in DRUGS}}
          for when, device, doses in rows],
-        schema={"hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "device_category": pl.Utf8, **{d: pl.Float64 for d in DRUGS}})
+        schema={"hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "device_category": pl.Utf8,
+                **{d: pl.Float64 for d in DRUGS}})
 
 
 def day_table(episode_end=None):
@@ -39,13 +41,12 @@ def day_table(episode_end=None):
 
 def result(*rows, episode_end=None, p=P):
     """The finished day for one patient."""
-    wide, days = wide_table(*rows), day_table(episode_end)
-    held = trials.held_in_night(trials.spells(wide, rules.eligible_state(p)), days, p("sat.eligibility_hours"))
-    days = days.join(held, on="hosp_id_icu_day", how="left").with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"))
-    return rules.delivery(wide, days, p).row(0, named=True)
+    wide = wide_table(*rows)
+    return rules.delivery(wide, rules.eligibility(wide, day_table(episode_end), p), p).row(0, named=True)
 
 
 PROP, FENT, OFF = {"propofol": 20.0}, {"fentanyl": 50.0}, {"propofol": 0.0, "fentanyl": 0.0}
+LAPSED = {}   # the propofol entries ended: from this row on it is taken as stopped
 NIGHT = [("1 21:00", "imv", PROP), ("2 05:30", "imv", PROP)]
 
 
@@ -77,10 +78,113 @@ def test_nothing_is_assumed_after_the_last_charted_row():
 
 def test_days_that_are_not_ventilator_days_are_never_eligible():
     days = day_table().with_columns(pl.lit(False).alias("is_vent_day"))
-    assert trials.held_in_night(trials.spells(wide_table(*NIGHT), rules.eligible_state(P)), days, 5).is_empty()
+    out = rules.eligibility(wide_table(*NIGHT), days, P).row(0, named=True)
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "not_vent_day")
+
+
+def test_a_lapsed_dose_no_longer_counts_as_running():
+    """The propofol entries end at 01:00 and resume at 05:30: under 5 hours of sedation in the night."""
+    out = result(NIGHT[0], ("2 01:00", "imv", LAPSED), NIGHT[1])
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "too_short")
+    assert out["SAT_primary_delivery"] is None
+
+
+def test_opioid_only_days_are_eligible_and_flagged():
+    assert result(("1 21:00", "imv", FENT), ("2 05:30", "imv", FENT))["opioid_only"]
+    assert not result(*NIGHT)["opioid_only"]
 
 
 # -- delivery ------------------------------------------------------------------
+def test_a_lapse_is_never_a_stop():
+    """Nobody charted when the infusion ended, so three hours without it are still not an SAT."""
+    out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 12:00", "imv", LAPSED))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "lapsed")
+
+
+@pytest.mark.parametrize("end, delivered, why", [("2 11:29", 0, "not_held"), ("2 11:30", 1, None)])
+def test_a_stop_charted_after_the_lapse_counts_from_that_stop(end, delivered, why):
+    """The entries ended at 09:00, and the stop was charted at 11:00. The 30 minutes start at the stop."""
+    out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 11:00", "imv", {"propofol": 0.0}), (end, "imv", PROP))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (delivered, why)
+    assert out["SAT_primary_delivery_time"] == (t("2 11:00") if delivered else None)
+
+
+@pytest.mark.parametrize("lapse, delivered", [("1 21:59", 0), ("1 22:00", 0), ("1 22:01", 1)])
+def test_a_late_stop_counts_only_for_a_drug_that_still_ran_in_that_night(lapse, delivered):
+    """Fentanyl runs on. A 0 charted at 09:00 for propofol that lapsed before the night only tidies up the chart."""
+    out = result(("1 20:00", "imv", {**PROP, **FENT}), (lapse, "imv", FENT), ("2 09:00", "imv", {**FENT, "propofol": 0.0}),
+                 ("2 12:00", "imv", {**FENT, "propofol": 0.0}))
+    assert (out["opioid_only"], out["SAT_modified_delivery"]) == (not delivered, delivered)
+
+
+def test_a_stop_of_an_earlier_drug_does_not_explain_a_lapse():
+    """Propofol lapsed the evening before, fentanyl lapses at 08:00. The 0 of propofol at 09:00 is no stop of fentanyl."""
+    out = result(("1 20:00", "imv", {**PROP, **FENT}), ("1 21:00", "imv", FENT), ("2 08:00", "imv", LAPSED),
+                 ("2 09:00", "imv", {"propofol": 0.0}), ("2 12:00", "imv", {"propofol": 0.0}))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "lapsed")
+
+
+@pytest.mark.parametrize("before", [[], [("2 08:00", "imv", LAPSED)]])
+def test_a_stop_on_the_last_charted_row_is_a_stop_that_was_not_held(before):
+    out = result(*NIGHT, *before, ("2 09:00", "imv", OFF))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "not_held")
+
+
+@pytest.mark.parametrize("start, eligible_flags", [("2 04:59", (True, False)), ("2 05:00", (False, True))])
+def test_a_drug_started_when_the_night_ends_did_not_run_in_it(start, eligible_flags):
+    out = result(("1 21:00", "imv", FENT), (start, "imv", {**PROP, "rocuronium": 5.0}), ("2 06:00", "imv", PROP))
+    assert out["is_eligible"] and (out["has_paralytics"], out["opioid_only"]) == eligible_flags
+
+
+def test_a_first_entry_of_zero_is_not_a_stop():
+    """Fentanyl was never running, so its 0 at 10:00 says nothing about the propofol that lapsed at 09:00."""
+    out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 10:00", "imv", {"fentanyl": 0.0}), ("2 12:00", "imv", {"fentanyl": 0.0}))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "lapsed")
+
+
+def test_a_drug_that_lapses_beside_a_running_one_is_no_interruption():
+    """Propofol lapses at 09:00 and fentanyl runs on: the sedatives lapsed, the sedation as a whole never ended."""
+    out = result(("1 21:00", "imv", {**PROP, **FENT}), ("2 09:00", "imv", FENT), ("2 12:00", "imv", FENT))
+    assert (out["SAT_primary_delivery_failure"], out["SAT_modified_delivery_failure"]) == ("no_stop", "lapsed")
+
+
+def test_an_opioid_only_day_gives_both_definitions_the_same_reason():
+    """There is no sedative to stop, so the modified definition can be met only through the primary one."""
+    out = result(("1 21:00", "imv", FENT), ("2 09:00", "imv", LAPSED), ("2 12:00", "imv", LAPSED))
+    assert (out["SAT_primary_delivery_failure"], out["SAT_modified_delivery_failure"]) == ("lapsed", "lapsed")
+
+
+def test_opioid_only_describes_the_night_and_a_sedative_stopped_later_still_counts():
+    """D-26. Propofol starts at 06:00 and stops at 07:00 while fentanyl runs on: a modified SAT."""
+    both = {**PROP, **FENT}
+    out = result(("1 21:00", "imv", FENT), ("2 05:30", "imv", FENT), ("2 06:00", "imv", both),
+                 ("2 07:00", "imv", {"propofol": 0.0, **FENT}), ("2 12:00", "imv", {"propofol": 0.0, **FENT}))
+    assert out["opioid_only"] and (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 1)
+
+
+def test_a_charted_stop_counts_although_another_drug_lapsed_earlier():
+    """Fentanyl lapses at 08:00 while propofol runs on. The propofol stop at 09:00 is charted."""
+    both = {"propofol": 20.0, "fentanyl": 50.0}
+    out = result(("1 21:00", "imv", both), ("2 05:30", "imv", both), ("2 08:00", "imv", PROP),
+                 ("2 09:00", "imv", {"propofol": 0.0}), ("2 12:00", "imv", {"propofol": 0.0}))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_time"]) == (1, t("2 09:00"))
+
+
+@pytest.mark.parametrize("still_running", ["ketamine", "dexmedetomidine"])
+def test_every_continuous_sedative_must_stop(still_running):
+    """DEV-17. The trials interrupted every sedative infusion. Propofol stops, the other sedative runs on."""
+    both = {"propofol": 20.0, still_running: 1.0}
+    other_only = {"propofol": 0.0, still_running: 1.0}
+    out = result(("1 21:00", "imv", both), ("2 05:30", "imv", both),
+                 ("2 09:00", "imv", other_only), ("2 12:00", "imv", other_only))
+    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 0)
+
+
+def test_a_patient_on_dexmedetomidine_alone_is_eligible():
+    dex = {"dexmedetomidine": 0.7}
+    assert result(("1 21:00", "imv", dex), ("2 05:30", "imv", dex))["is_eligible"]
+
+
 @pytest.mark.parametrize("restart, delivered, why", [("2 09:30", 1, None), ("2 09:29", 0, "not_held")])
 def test_thirty_minutes_off(restart, delivered, why):
     out = result(*NIGHT, ("2 09:00", "imv", OFF), (restart, "imv", PROP))
@@ -208,6 +312,27 @@ def test_flowsheet_label(field, text, number, label, count):
     assert (out["sat_ground_truth"], out["sat_delivery_pass_fail_count"], out[f"{field}_raw"]) == (label, count, text)
 
 
+def test_flowsheet_entries_of_one_day_are_not_reduced_to_the_last():
+    """A screen done at 08:00 and not at 12:00 was done. Two deliveries charted as performed are two."""
+    entries = [("2 08:00", "sat_screen_performed", 1.0), ("2 12:00", "sat_screen_performed", 0.0),
+               ("2 09:00", "sat_delivery_performed", 1.0), ("2 09:00", "sat_delivery_pass_fail", 0.0),
+               ("2 15:00", "sat_delivery_performed", 1.0), ("2 18:00", "sat_delivery_performed", 0.0)]
+    charted = pl.DataFrame([("H1", t(when), field, number, None) for when, field, number in entries], orient="row", schema={
+        "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8,
+        "numerical_value": pl.Float64, "categorical_value": pl.Utf8})
+    out = trials.flowsheet_days(charted, day_table(), "sat").row(0, named=True)
+    assert (out["sat_screen_done"], out["sat_delivery_count"], out["sat_delivery_pass_fail_count"]) == (1, 2, 1)
+    nothing = trials.flowsheet_days(charted.clear(), day_table(), "sat").row(0, named=True)
+    assert (nothing["sat_screen_done"], nothing["sat_delivery_count"]) == (0, 0)
+
+
+def test_the_extubation_day_does_not_depend_on_a_death():
+    cohort = pl.DataFrame([{"hospitalization_id": "H1", "death_dttm": t("2 21:00"), "discharge_dttm": t("2 21:00"),
+                            "discharge_category": "Expired", "extubation_time": t("2 06:00")}])
+    out = trials.day_outcome(day_table(), cohort, P).row(0, named=True)
+    assert (out["outcome"], out["extubation_day"]) == (3, True)
+
+
 def test_death_outranks_extubation_on_the_same_day():
     def outcome(**changes):
         row = {"hospitalization_id": "H1", "death_dttm": None, "discharge_dttm": t("2 20:00"), "discharge_category": "Home",
@@ -224,9 +349,20 @@ def test_death_outranks_extubation_on_the_same_day():
 def test_prior_day_is_the_calendar_day_before():
     wide = wide_table(("1 08:00", "imv", PROP), ("1 09:00", "imv", OFF), ("2 08:00", "imv", FENT)).with_columns(
         pl.Series("icu_day", [1, 1, 2], pl.Int32), pl.Series("peep_set", [5.0, 7.0, 12.0]),
-        *(pl.lit(None, pl.Float64).alias(c) for c in ("fio2_set", "nee", "rass", "gcs_total", "max_paralytics")))
+        *(pl.lit(None, pl.Float64).alias(c) for c in ("fio2_set", "nee", "rass", "gcs_total", "max_paralytics")),
+        expiry_row=pl.lit(False), nee_unconverted=pl.lit(False))
     out = trials.prior_day(wide, P).filter(pl.col("icu_day") == 2).row(0, named=True)
     assert (out["peep_prior"], out["propofol_prior"], out["fentanyl_prior"], out["bzd_prior"]) == (6.0, True, False, False)
+
+
+def test_a_short_vasopressor_course_counts():
+    """The median NEE of the day is 0, but a vasopressor ran."""
+    wide = wide_table(("1 08:00", "imv", OFF), ("1 09:00", "imv", OFF), ("1 10:00", "imv", OFF)).with_columns(
+        pl.Series("icu_day", [1, 1, 1], pl.Int32), pl.Series("nee", [0.2, 0.0, 0.0]),
+        *(pl.lit(None, pl.Float64).alias(c) for c in ("fio2_set", "peep_set", "rass", "gcs_total", "max_paralytics")),
+        expiry_row=pl.lit(False), nee_unconverted=pl.lit(False))
+    out = trials.prior_day(wide, P).row(0, named=True)
+    assert (out["nee_prior"], out["vaso_prior"]) == (0.0, True)
 
 
 def test_agreement_table():

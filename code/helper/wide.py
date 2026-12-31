@@ -5,6 +5,7 @@ Crosswalk: P13-P23 and fixes C4, C5. Polars in, polars out. No eligibility here.
 import polars as pl
 
 from helper.params import Params, all_medications
+from helper.trial_contract import NO_DOSE, limit_carry
 
 ID = "hospitalization_id"
 KEY = [ID, "recorded_dttm"]
@@ -52,42 +53,75 @@ def flowsheets(rows: pl.DataFrame, p: Params) -> pl.DataFrame:
 
 
 def doses(meds: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """P13-P15. One dose column per medication.
+    """P13-P15. One dose column per medication, in the terms of trial_contract.limit_carry.
 
     A stop, or a charted dose of 0, is dose 0. A bag or rate change is charted as a stop and a start at the same
-    time; the running dose is kept, not the average with the 0 of the stop. For the
-    NEE agents, <name>_unconverted is true when the only dose at that time has no usable unit.
+    time; the running dose is kept, not the average with the 0 of the stop.
+
+    For the NEE agents a charted dose above 0 that has no usable unit is NO_DOSE, and <name>_unconverted
+    is 1 until the next entry of the drug. That also holds beside the stop of a bag change: the drug runs on.
     """
-    stopped = (pl.col("mar_action_category") == p("medications.stop_action")).fill_null(False) | (pl.col("med_dose") == 0).fill_null(False)
-    meds = meds.with_columns(pl.when(stopped).then(0.0).otherwise("med_dose_converted").alias("_dose"))
+    charted, converted = pl.col("med_dose"), pl.col("med_dose_converted")
+    stopped = ((pl.col("mar_action_category") == p("medications.stop_action")) | (charted == 0)).fill_null(False)
+    pressor = pl.col("med_category").is_in(list(p("medications.nee_weights")))
+    failed = (pressor & ~stopped & (charted > 0) & converted.is_null()).fill_null(False)
+    meds = meds.with_columns(
+        failed.alias("_failed"), pl.when(stopped).then(0.0).when(failed).then(NO_DOSE).otherwise(converted).alias("_dose"))
 
     def dose(n):
         d = pl.col("_dose").filter(pl.col("med_category") == n)
-        return pl.coalesce(d.filter(d > 0).mean(), d.max()).alias(n)
+        return pl.coalesce(d.filter(d > 0).mean(), d.filter(d == NO_DOSE).first(), d.max()).alias(n)
 
     def unconverted(n):
-        """True: a dose above 0 without a converted value. False: a usable dose or a stop. Null: not charted."""
+        """1: only a dose without a usable unit runs. 0: a usable dose or only a stop. Null: not charted."""
         mine = pl.col("med_category") == n
-        usable = pl.col("_dose").filter(mine).is_not_null().any()
-        failed = ((pl.col("med_dose") > 0) & pl.col("_dose").is_null()).filter(mine).any()
-        return pl.when(usable).then(False).when(failed).then(True).alias(f"{n}{UNCONVERTED}")
+        usable = (pl.col("_dose").filter(mine) > 0).any()
+        entry = pl.col("_dose").filter(mine).is_not_null().any()
+        return pl.when(entry).then((pl.col("_failed").filter(mine).any() & ~usable).cast(pl.Float64)).alias(n + UNCONVERTED)
 
     return meds.group_by(KEY).agg(
         *(dose(n) for n in all_medications(p)), *(unconverted(n) for n in p("medications.nee_weights")))
 
 
+GROUPS = ("medications.sedatives", "medications.opioids", "medications.paralytics", "medications.nee_weights")
+
+
+def entry_gaps(doses: pl.DataFrame, p: Params) -> pl.DataFrame:
+    """How long a running dose goes without a newer entry, per medication group. Counts and shares only.
+
+    A gap runs from an entry with a dose above 0 to the next entry of the same drug. The table
+    shows whether medications.carry_hours suits the charting of this site (DEV-18): the share of
+    gaps longer than 6, 12 and 24 hours is the share of running doses that would lapse.
+    """
+    time = pl.col("recorded_dttm")
+    hours_to_next = (time.shift(-1).over(ID) - time).dt.total_seconds() / 3600
+    rows = []
+    for group in GROUPS:
+        gaps = pl.concat([
+            doses.filter(pl.col(drug).is_not_null()).sort(KEY)
+            .select(pl.col(drug).alias("dose"), hours_to_next.alias("hours"))
+            .filter(pl.col("dose") > 0, pl.col("hours").is_not_null())
+            for drug in p(group)])["hours"]
+        rows.append({
+            "medication_group": group.removeprefix("medications."), "n_gaps": gaps.len(),
+            "median_hours": gaps.median(), "p95_hours": gaps.quantile(0.95), "p99_hours": gaps.quantile(0.99),
+            **{f"share_over_{limit}h": (gaps > limit).mean() for limit in (6, 12, 24)}})
+    return pl.DataFrame(rows).with_columns(pl.col(pl.Float64).round(3))
+
+
 def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """Keep the last charted value until the next one, within a hospitalization.
 
-    Ventilator settings are dropped when the device changes, and pressure support also
-    when the mode changes: a setting of the previous device or mode no longer applies.
+    A running dose, and the flag of a dose that could not be converted, is carried for at most
+    medications.carry_hours. After that the infusion is taken as stopped, at a time nobody charted
+    (limit_carry: the dose is null, and expiry_row marks the rows added for it). Ventilator settings are dropped when the device changes,
+    and pressure support also when the mode changes: a setting of the previous device or mode
+    no longer applies.
     """
-    always = p("wide.forward_fill_columns")
-    if p("wide.forward_fill_medications"):
-        always = always + all_medications(p) + [n + UNCONVERTED for n in p("medications.nee_weights")]
+    unconverted = [n + UNCONVERTED for n in p("medications.nee_weights")]
     return (
-        wide.sort(KEY)
-        .with_columns(pl.col(always).forward_fill().over(ID))
+        limit_carry(wide, all_medications(p) + unconverted, p("medications.carry_hours"))
+        .with_columns(pl.col(p("wide.forward_fill_columns")).forward_fill().over(ID))
         .with_columns(pl.col("device_category").rle_id().over(ID).alias("_device_run"))
         .with_columns(pl.col(p("wide.forward_fill_same_device")).forward_fill().over(ID, "_device_run"))
         .with_columns(pl.struct("_device_run", "mode_category").rle_id().over(ID).alias("_mode_run"))
@@ -99,7 +133,9 @@ def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
 def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """P16-P19, C4. Call after carry_forward(), so every running infusion is seen on every row.
 
-    nee_unconverted: a vasopressor is running at a dose that could not be converted, so nee is not known.
+    nee_unconverted: a vasopressor runs at a dose that could not be converted, so nee holds only
+    the other vasopressors and the true value is higher. Like a dose, that lasts for at most
+    medications.carry_hours.
     """
     sedatives, sedation = p("medications.sedatives"), p("medications.sedatives") + p("medications.opioids")
     weights = p("medications.nee_weights")
@@ -110,5 +146,5 @@ def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
         pl.max_horizontal(p("medications.paralytics")).fill_null(0).alias("max_paralytics"),
         pl.when(pl.any_horizontal(pl.col(c).is_not_null() for c in weights))
         .then(pl.sum_horizontal(pl.col(c).fill_null(0) * w for c, w in weights.items())).alias("nee"),
-        pl.any_horizontal(pl.col(c + UNCONVERTED).fill_null(False) for c in weights).alias("nee_unconverted"),
+        pl.any_horizontal((pl.col(c + UNCONVERTED) > 0).fill_null(False) for c in weights).alias("nee_unconverted"),
     ).drop(c + UNCONVERTED for c in weights)

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 
+from helper.localtime import LAST_YEAR, wall_clock
 from helper.params import Params
 
 CATEGORY = {
@@ -16,19 +17,29 @@ CATEGORY = {
     "medication_admin_continuous": ("med_category", "med_dose"),
     "patient_assessments": ("assessment_category", "numerical_value"),
 }
+# Discrete fields that are used as matching keys in pipeline rules. Do not
+# normalize demographic/display categories (for example, sex_category): R
+# reports preserve their site labels and do not use them as vocabulary keys.
 STANDARD_COLUMNS = {
-    "location_category", "device_category", "mode_category", "mar_action_category",
+    "location_category", "device_category", "mode_category", "mode_name",
+    "mar_action_category", "discharge_category", "diagnosis_code_format",
     *(category for category, _ in CATEGORY.values()),
 }
 
 
-def _scan(table: str, cfg: dict) -> pl.LazyFrame:
+def _scan(table: str, cfg: dict, **csv_options) -> pl.LazyFrame:
     path = Path(cfg["data_directory"]) / f"clif_{table}.{cfg['filetype']}"
-    return pl.scan_parquet(path) if cfg["filetype"] == "parquet" else pl.scan_csv(path)
+    return pl.scan_parquet(path) if cfg["filetype"] == "parquet" else pl.scan_csv(path, **csv_options)
+
+
+def canonical_value(value: str, column: str, p: Params) -> str:
+    """Canonical spelling for a configured discrete value."""
+    value = value.strip().lower()
+    return p("vocabulary").get(column, {}).get(value, value)
 
 
 def _standard(column: str, p: Params) -> pl.Expr:
-    """Lower case, with CLIF 3.0 names mapped to the names used in this pipeline."""
+    """Lower case, trim whitespace, and map vocabulary aliases."""
     return (pl.col(column).cast(pl.Utf8).str.strip_chars().str.to_lowercase()
             .replace(p("vocabulary").get(column, {})))
 
@@ -39,13 +50,29 @@ def columns_at_site(table: str, cfg: dict, p: Params) -> list[str]:
     missing = [c for c in spec["required"] if c not in present]
     if missing:
         raise ValueError(f"clif_{table}: required column(s) missing: {missing}")
-    return [c for c in spec["required"] + spec["optional"] if c in present]
+    columns = [c for c in spec["required"] + spec["optional"] if c in present]
+    _refuse_shifted_times_without_a_zone(table, columns, cfg)
+    return columns
+
+
+def _refuse_shifted_times_without_a_zone(table: str, columns: list[str], cfg: dict) -> None:
+    """clifpy reads such a time as local time by the polars rules, which are an hour off in a shifted summer (D-50)."""
+    data = _scan(table, cfg, try_parse_dates=True)
+    naive = [c for c in columns if isinstance(kind := data.collect_schema()[c], pl.Datetime) and kind.time_zone is None]
+    if not naive:
+        return
+    latest = data.select(pl.col(naive).dt.year().max()).collect().row(0, named=True)
+    shifted = [c for c, year in latest.items() if year is not None and year >= LAST_YEAR]
+    if shifted:
+        raise ValueError(f"clif_{table}: {shifted} reach {LAST_YEAR} or later and have no time zone. "
+                         "Write them as UTC times with a time zone, as CLIF asks")
 
 
 def names_at_site(table: str, wanted: list[str], cfg: dict, p: Params) -> list[str]:
     """Site spellings of the wanted categories (clifpy filters are case-sensitive)."""
     column = CATEGORY[table][0]
     raw = _scan(table, cfg).select(pl.col(column).cast(pl.Utf8)).unique().collect()
+    wanted = [canonical_value(name, column, p) for name in wanted]
     found = raw.filter(_standard(column, p).is_in(wanted))[column].to_list()
     return found or ["none of the wanted categories"]  # keeps the filter valid, matches no row
 
@@ -93,4 +120,5 @@ AUDIT_SCHEMA = {
 
 def site_wall_clock(df: pl.DataFrame) -> pl.DataFrame:
     """Drop the zone but keep site local time. Use only when writing a file."""
-    return df.with_columns(pl.col(pl.Datetime("us", "*")).dt.replace_time_zone(None))
+    return df.with_columns(wall_clock(pl.col(name)) for name, kind in df.schema.items()
+                           if isinstance(kind, pl.Datetime) and kind.time_zone)

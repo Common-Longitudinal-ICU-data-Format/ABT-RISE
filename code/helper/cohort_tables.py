@@ -9,6 +9,7 @@ from datetime import datetime
 
 import polars as pl
 
+from helper.localtime import local_date
 from helper.params import PARAMS_PATH, ROOT, Params, all_medications
 
 ID = "hospitalization_id"
@@ -94,7 +95,7 @@ def charting_matrix(raw: pl.DataFrame, p: Params, site: str) -> pl.DataFrame:
         values = sub["_value"].value_counts(sort=True)
         out.append({
             "site": site, "assessment_category": field, "n_nonblank_rows": sub.height,
-            "n_days": sub.select(ID, pl.col("recorded_dttm").dt.date()).n_unique() if sub.height else 0,
+            "n_days": sub.select(ID, local_date(pl.col("recorded_dttm"))).n_unique() if sub.height else 0,
             "n_hospitalizations": sub[ID].n_unique(),
             "n_text_only_rows": text_only.height,
             "raw_values": "; ".join(f"{v} ({n})" for v, n in values.iter_rows()),

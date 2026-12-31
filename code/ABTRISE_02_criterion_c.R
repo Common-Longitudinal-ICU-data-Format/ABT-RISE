@@ -15,6 +15,9 @@
 #   - Bootstrap: BCa, hospitalization-level clustering, B = 10,000
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
+#   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
+#     2G patients ventilated for at least 24 h
+#   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
 #
 # COORDINATING CENTER: Rush
 # =============================================================================
@@ -25,6 +28,21 @@ source(here::here("code", "ABTRISE_01_setup_c.R"))
 cat("============================================================\n")
 cat("ANALYSIS 2: Criterion Validity\n")
 cat("============================================================\n\n")
+
+# Results of each run. They stay NULL for a run that is skipped, so the figures and
+# exports below can test for them at a site without flowsheets.
+a2_sat_results <- NULL
+a2_sat_cm <- NULL
+a2_sat_boot <- NULL
+a2_sbt_results <- NULL
+a2_sbt_cm <- NULL
+a2_sbt_boot <- NULL
+a2_sens_results <- NULL
+a2_sens_cm <- NULL
+a2_sens_boot <- NULL
+a2_age_results <- NULL
+a2_age_cm <- NULL
+a2_age_boot <- NULL
 
 # Gate check -- skip entire section if no flowsheet data at this site
 if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
@@ -197,7 +215,8 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     n_hosp        <- n_distinct(df_a2$hospitalization_id)
     cat("    Eligible days (complete pairs):", n_eligible,
         "| Hospitalizations:", n_hosp, "\n")
-    if (n_eligible < 20 | n_hosp < 5) {
+    too_few <- n_eligible < 20 | n_hosp < 5
+    if (too_few) {
       cat("    WARNING: Insufficient data to run bootstrap reliably\n")
       cat("    (need >= 20 eligible days and >= 5 hospitalizations).\n")
       cat("    Point estimates only; CIs set to NA.\n\n")
@@ -301,7 +320,9 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
              n_eligible_days   = n_eligible,
              n_hospitalizations = n_hosp,
              B_bootstrap       = B_BOOTSTRAP,
-             bootstrap_note    = "") %>%
+             ci_lo             = if (too_few) NA_real_ else ci_lo,
+             ci_hi             = if (too_few) NA_real_ else ci_hi,
+             bootstrap_note    = if (too_few) "Too few days or hospitalizations for a confidence interval" else "") %>%
       select(trial, sensitivity_label, ref_var, idx_var, metric,
              estimate, ci_lo, ci_hi, n_boot_valid,
              n_eligible_days, n_hospitalizations, B_bootstrap,
@@ -410,12 +431,59 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     sens_list[["2S2"]] <- res_s2
   }
   
+  # The runs that need the raw flowsheet fields of File 1.
+  #   2S3/2S4: the reference also counts a day on which only the screen was charted (internal QC)
+  #   2S5/2S6: only days with a delivery field charted. An empty day counts as "not delivered" in the
+  #            main analysis, which can flatter the agreement (Begg & Greenes 1983)
+  TRIALS <- list(
+    SAT = list(run = site_has_flowsheet_sat, delivered = "SAT_delivered_primary", union = "2S3_screen_union_SAT", charted = "2S5_charted_days_SAT"),
+    SBT = list(run = site_has_flowsheet_sbt, delivered = "SBT_delivered_2min", union = "2S4_screen_union_SBT", charted = "2S6_charted_days_SBT")
+  )
+  TRIALS <- TRIALS[vapply(TRIALS, `[[`, logical(1), "run")]
+  df_fs <- Reduce(add_flowsheet_columns, names(TRIALS), df_pp)
+
+  for (trial in names(TRIALS)) {
+    if (!any(df_fs[[paste0(trial, "_any_charted")]])) {
+      cat("  SKIP", trial, "charted-days and screen-union runs: File 1 has no raw flowsheet fields.\n")
+      next
+    }
+    run <- TRIALS[[trial]]
+    eligible <- paste0(trial, "_eligible")
+    sens_list[[run$union]] <- run_a2_analysis(trial, paste0(trial, "_screen_union"), run$delivered, eligible, run$union, df_fs)
+    sens_list[[run$charted]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$charted,
+                                                df_fs[df_fs[[paste0(trial, "_delivery_charted")]], ])
+  }
+
   if (length(sens_list) > 0) {
     a2_sens_results <- purrr::map_dfr(sens_list, ~ .x$metrics)
     a2_sens_cm      <- purrr::map_dfr(sens_list, ~ .x$confusion)
     a2_sens_boot    <- purrr::map_dfr(sens_list, ~ .x$boot_dist)
   }
   
+  # ---------------------------------------------------------------------------
+  # 2.4 FLOWSHEET COVERAGE, 2.M SEVERAL DELIVERIES A DAY, 2.G VENTILATED >= 24 H
+  # ---------------------------------------------------------------------------
+
+  export_csv(bind_rows(lapply(names(TRIALS), function(trial) flowsheet_coverage(df_fs, trial))),
+             "A2_criterion/models", "A2_flowsheet_coverage.csv")
+  export_csv(bind_rows(lapply(names(TRIALS), function(trial) multiplicity(df_fs, trial, TRIALS[[trial]]$delivered))),
+             "A2_criterion/models", "A2_multiplicity_assessment.csv")
+
+  # Point estimates only: all patients against those ventilated for at least 24 h.
+  ventilated_24h <- df_hosp$hospitalization_id[which(df_hosp$index_imv_hours >= 24)]
+  metrics_of <- function(days, trial) {
+    eligible <- days[which(days[[paste0(trial, "_eligible")]] == 1), ]
+    unlist(compute_a2_metrics(eligible[[paste0("flowsheet_", trial)]], eligible[[TRIALS[[trial]]$delivered]]))
+  }
+  gate <- bind_rows(lapply(names(TRIALS), function(trial) {
+    everyone <- metrics_of(df_fs, trial)
+    longer   <- metrics_of(filter(df_fs, hospitalization_id %in% ventilated_24h), trial)
+    tibble(trial = trial, metric = names(everyone), all_patients = everyone, ventilated_24h = longer)
+  }))
+  export_csv(gate, "A2_criterion/models", "A2_cohort_gate_sensitivity_wide.csv")
+  export_csv(transmute(gate, trial, metric, delta = ventilated_24h - all_patients),
+             "A2_criterion/models", "A2_cohort_gate_sensitivity_delta.csv")
+
   # ---------------------------------------------------------------------------
   # 2.A AGE-STRATIFIED CRITERION VALIDITY
   # ---------------------------------------------------------------------------
@@ -538,6 +606,7 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     mutate(run_type = "primary")
   if (!is.null(a2_sens_results))
     plot_data_list[["sensitivity"]] <- a2_sens_results %>%
+    filter(sensitivity_label %in% c("2S1_modified_SAT", "2S2_5min_SBT")) %>%
     mutate(run_type = "sensitivity")
   
   if (length(plot_data_list) > 0) {
@@ -950,6 +1019,8 @@ if (nrow(a2_all_fig_data) > 0)
 cat("\nAnalysis 2 complete.\n\n")
 
 # end flowsheet gate
+# The diagnostics below need flowsheet data too, so they stand behind the same gate.
+if (site_has_flowsheet_sat || site_has_flowsheet_sbt) {
 
 
 # =============================================================================
@@ -1776,6 +1847,8 @@ if (!exists("a2_age_results") || is.null(a2_age_results)) {
     cat("indicate age-differential documentation bias in the reference standard.\n\n")
   }
 }
+
+}  # end flowsheet gate of the diagnostics
 
 # Session info ----------------------------------------------------------------
 writeLines(capture.output(sessionInfo()),

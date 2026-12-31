@@ -54,7 +54,8 @@ def _(P, PHI, pl):
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "device_category", "mode_category", "mode_name",
-                 "pressure_support_set", "peep_set", "fio2_set", "spo2", "nee", "nee_unconverted"] + P("medications.paralytics"))
+                 "pressure_support_set", "peep_set", "fio2_set", "spo2", "nee", "nee_unconverted"]
+        + P("medications.paralytics"))
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])
@@ -82,7 +83,7 @@ def _(P, PHI, assessments, icu_days, pl, rules, trials, wide):
         _folder.mkdir(parents=True, exist_ok=True)
         sbt_days.write_parquet(_folder / "sbt_day_level.parquet")
     print(f"sbt_day_level.parquet: {sbt_days.height:,} rows x {sbt_days.width} columns")
-    print(f"SBT-eligible days: {sbt_days['is_eligible'].sum():,}")
+    print(f"SBT-eligible days: {sbt_days['is_eligible'].sum():,}; not known: {sbt_days['is_indeterminate'].sum():,}")
     for _flag in (*rules.DELIVERY, "sbt_ground_truth"):
         print(f"{_flag}: {sbt_days.filter('is_eligible', pl.col(_flag) == 1).height:,} of the eligible days")
     return (sbt_days,)

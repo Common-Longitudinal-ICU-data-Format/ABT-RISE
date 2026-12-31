@@ -15,30 +15,33 @@ def _():
     import json
 
     import polars as pl
-    from clifpy.utils.sofa_polars import compute_sofa_polars
 
     from helper import consort, reports, trials
     from helper import cohort as cohort_rules
     from helper import sat as rules
+    from helper.localtime import instant
     from helper.params import ROOT, load_params, load_site_config
+    from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (SHARE / "sat_standard").mkdir(parents=True, exist_ok=True)
     return (
+        BATCH_SIZE,
         P,
         PHI,
         SHARE,
         SITE,
         cfg,
         cohort_rules,
-        compute_sofa_polars,
         consort,
+        instant,
         json,
         pl,
         reports,
         rules,
         trials,
+        worst_sofa,
     )
 
 
@@ -55,7 +58,7 @@ def _(P, PHI, pl):
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
-                 "gcs_total", "fio2_set", "peep_set"]
+                 "gcs_total", "fio2_set", "peep_set", "nee_unconverted", "expiry_row"]
         + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics"))
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
@@ -65,27 +68,10 @@ def _(P, PHI, pl):
 
 
 @app.cell
-def _(P, icu_days, pl, rules, trials, wide):
+def _(P, icu_days, rules, wide):
     # Eligibility (P26, 1.8)
-    _held = trials.held_in_night(trials.spells(wide, rules.eligible_state(P)), icu_days, P("sat.eligibility_hours"))
-    _night = trials.any_in_night(
-        wide, icu_days, has_paralytics=rules.paralytic_on(P), _sedation=rules.sedation_on(P))
-    _why = (
-        pl.when(~pl.col("is_vent_day")).then(pl.lit("not_vent_day"))
-        .when("is_eligible").then(None)
-        .when("has_paralytics").then(pl.lit("paralytic"))
-        .when("no_sedation").then(pl.lit("no_sedation"))
-        .otherwise(pl.lit("too_short"))
-    )
-    eligible = (
-        icu_days.join(_held, on="hosp_id_icu_day", how="left").join(_night, on="hosp_id_icu_day", how="left")
-        .with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"),
-                      (~pl.col("_sedation")).alias("no_sedation"))
-        .with_columns((~pl.col("is_eligible")).alias("no_6h_window"),  # the Excel name (3.1); the hours are in the YAML
-                      _why.alias("eligibility_failure_reason"))
-        .drop("_sedation")
-    )
-    print(f"SAT-eligible days: {eligible['is_eligible'].sum():,}")
+    eligible = rules.eligibility(wide, icu_days, P)
+    print(f"SAT-eligible days: {eligible['is_eligible'].sum():,}; on opioids only: {eligible['opioid_only'].sum():,}")
     return (eligible,)
 
 
@@ -107,15 +93,14 @@ def _(P, assessments, cohort, eligible, pl, rules, trials, wide):
 
 
 @app.cell
-def _(P, PHI, cfg, compute_sofa_polars, pl, sat, trials, wide):
+def _(BATCH_SIZE, P, PHI, cfg, instant, pl, sat, trials, wide, worst_sofa):
     # Prior calendar day (P35-P41): SOFA from clifpy, the rest from the wide table
     _midnight = pl.col("icu_day_date").cast(pl.Datetime("us"))
-    _sofa = compute_sofa_polars(
-        data_directory=str(PHI / "clif_cohort"),
-        cohort_df=sat.select("hospitalization_id", "hosp_id_icu_day", _midnight.alias("start_dttm"),
-                             (_midnight + pl.duration(days=1)).alias("end_dttm")),
-        filetype="parquet", id_name="hosp_id_icu_day", extremal_type="worst",
-        fill_na_scores_with_zero=True, remove_outliers=True, timezone=cfg["timezone"],
+    _tz = cfg["timezone"]
+    _sofa = worst_sofa(
+        sat.select("hospitalization_id", "hosp_id_icu_day", instant(_midnight, _tz).alias("start_dttm"),
+                   instant(_midnight + pl.duration(days=1), _tz).alias("end_dttm")),
+        "hosp_id_icu_day", str(PHI / "clif_cohort"), _tz, cfg.get("sofa_batch_size", BATCH_SIZE),
     )
     _sofa_prior = (
         sat.select("hospitalization_id", "hosp_id_icu_day", "icu_day")

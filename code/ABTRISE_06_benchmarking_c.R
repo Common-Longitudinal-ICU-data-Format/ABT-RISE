@@ -17,6 +17,9 @@
 #                                          A6_re_variance_mor.csv, A6_blups_risk_adj_rates.csv,
 #                                          A6_icc_patient_diagnostic.csv,
 #                                          A6_hospital_aggregate_summary.csv,
+#                                          A6_reference_profile.csv, A6_complete_case_coefs.csv,
+#                                          A6_ICUtype_glmm_coefs.csv, A6_ICUtype_re_variance_mor.csv,
+#                                          A6_ICUtype_blups_rates.csv (the same models with the ICU type added),
 #                                          A6_SAT_ccc_results.csv, A6_SBT_ccc_results.csv [if flowsheet]
 #   outputs/A6_benchmark_outcomes/figures/  fig_A6_SAT_caterpillar.png, fig_A6_SBT_caterpillar.png,
 #                                          fig_A6_SAT_funnel.png, fig_A6_SBT_funnel.png,
@@ -25,7 +28,8 @@
 #                                          A6_*_ranked_hospitals_data.csv,
 #                                          A6_*_bland_altman_data.csv [if flowsheet]
 #   outputs/diagnostics/                   fig_consort_file1.png, fig_consort_file2.png,
-#                                          session_info_a6.txt, exclusion_waterfall.csv
+#                                          session_info_a6.txt, exclusion_waterfall.csv,
+#                                          model_specs_a6.csv, covariate_checks_a6.csv, model_vcov_a6.csv
 #
 # ANALYSIS 6 DESIGN NOTES:
 #   - Two separate GLMMs: SAT delivery and SBT delivery (eligible vent-days)
@@ -44,6 +48,7 @@
 
 # --- Load setup (runs Sections 0-2 automatically) ----------------------------
 source(here::here("code", "ABTRISE_01_setup_c.R"))
+clear_records()
 
 # SECTION 2-B: ANALYSIS 6 -- HOSPITAL BENCHMARKING
 # =============================================================================
@@ -59,305 +64,152 @@ cat("============================================================\n\n")
 
 cat("-- 6.0 Building Analysis 6 datasets\n\n")
 
-# Covariate set for A6: same time-varying covariates as A3 discrete-time
-# plus baseline covariates. Age/sex/CCI joined from File 2 in Section 2.4.
-# hospital_type and location_type already factored in df_pp.
+# Every eligible day whose delivery is known. Missing covariates are imputed (code/helper/imputation.R);
+# the models on complete rows are the sensitivity. Covariates: covariates_a6, setup Section 2.9.
+SAT <- list(eligible = "SAT_eligible", delivered = "SAT_delivered_primary")
+SBT <- list(eligible = "SBT_eligible", delivered = "SBT_delivered_2min")
 
-# Covariate set for A6: defined in ABTRISE_01_setup.R Section 2.9
-# and available via source(). Reproduced here for reference only:
-#   covariates_a6 <- c("age", "sex", "CCI",
-#                      "SOFA_prior", "FiO2_prior", "PEEP_prior",
-#                      "sedation_prior", "NEE_prior")
+eligible_days <- function(days, trial) {
+  days %>%
+    filter(.data[[trial$eligible]] == 1, !is.na(.data[[trial$delivered]])) %>%
+    mutate(delivered = as.integer(.data[[trial$delivered]]))
+}
+df_a6_sat <- eligible_days(df_pp, SAT)
+df_a6_sbt <- eligible_days(df_pp, SBT)
 
-# --- A6 SAT dataset: eligible SAT days, complete case ----------------------
-df_a6_sat <- df_pp %>%
-  filter(SAT_eligible == 1L) %>%
-  filter(
-    !is.na(SAT_delivered_primary),
-    !is.na(age), !is.na(sex), !is.na(CCI),
-    !is.na(SOFA_prior), !is.na(FiO2_prior), !is.na(PEEP_prior),
-    !is.na(sedation_prior),
-  
-    # NEE_prior: binary-recoded in Section 2.4 (NA=0) -- no NA filter needed
-  ) %>%
-  mutate(delivered = as.integer(SAT_delivered_primary))
+imputed_days <- impute_covariates(df_hosp, filter(df_pp, SAT_eligible == 1 | SBT_eligible == 1))$days
 
-# --- A6 SBT dataset: eligible SBT days, complete case ----------------------
-df_a6_sbt <- df_pp %>%
-  filter(SBT_eligible == 1L) %>%
-  filter(
-    !is.na(SBT_delivered_2min),
-    !is.na(age), !is.na(sex), !is.na(CCI),
-    !is.na(SOFA_prior), !is.na(FiO2_prior), !is.na(PEEP_prior),
-    !is.na(sedation_prior),
-
-  ) %>%
-  mutate(delivered = as.integer(SBT_delivered_2min))
-
-# Log to waterfall
-waterfall <- log_step(waterfall, "6_complete_case_A6_SAT",
-                      "File1", n_distinct(df_a6_sat$hospitalization_id),
-                      n_distinct(df_pp %>% filter(SAT_eligible==1) %>%
-                                   pull(hospitalization_id)) -
-                        n_distinct(df_a6_sat$hospitalization_id),
-                      "A6 SAT: eligible days, complete case on covariates")
-
-waterfall <- log_step(waterfall, "6_complete_case_A6_SBT",
-                      "File1", n_distinct(df_a6_sbt$hospitalization_id),
-                      n_distinct(df_pp %>% filter(SBT_eligible==1) %>%
-                                   pull(hospitalization_id)) -
-                        n_distinct(df_a6_sbt$hospitalization_id),
-                      "A6 SBT: eligible days, complete case on covariates")
-
-cat("A6 SAT dataset:", nrow(df_a6_sat), "eligible days |",
-    n_distinct(df_a6_sat$hospitalization_id), "hospitalizations |",
-    n_distinct(df_a6_sat$hospital_id), "hospitals\n")
-cat("  SAT delivery rate (raw):",
-    round(mean(df_a6_sat$delivered) * 100, 1), "%\n\n")
-
-cat("A6 SBT dataset:", nrow(df_a6_sbt), "eligible days |",
-    n_distinct(df_a6_sbt$hospitalization_id), "hospitalizations |",
-    n_distinct(df_a6_sbt$hospital_id), "hospitals\n")
-cat("  SBT delivery rate (raw):",
-    round(mean(df_a6_sbt$delivered) * 100, 1), "%\n\n")
+for (trial in c("SAT", "SBT")) {
+  days <- if (trial == "SAT") df_a6_sat else df_a6_sbt
+  cat("A6", trial, "dataset:", nrow(days), "eligible days |", n_distinct(days$hospitalization_id), "hospitalizations |",
+      n_distinct(days$hospital_id, na.rm = TRUE), "hospitals | raw delivery rate:", round(mean(days$delivered) * 100, 1), "%\n")
+}
+cat("\n")
 
 # ---------------------------------------------------------------------------
-# 6.1–6.2 GLMM HELPER: run one benchmarking model (SAT or SBT)
+# 6.1-6.2 ONE BENCHMARKING MODEL (SAT or SBT)
 # ---------------------------------------------------------------------------
-# Returns list with: tidy coefficients, RE variance/ICC, BLUPs,
-#   hospital risk-adjusted rates, MOR, VPC, ICC(patient) diagnostic,
-#   convergence warnings
 
-run_a6_glmm <- function(trial_label, data) {
-
-  cat("-- Fitting A6 GLMM:", trial_label, "\n")
-
-  n_hosp_a6 <- n_distinct(data$hospital_id)
-
-  # Apply single-level factor check (same helper as A3–A5)
-  covars_a6_site <- drop_single_level(covariates_a6, data)
-
-  if (length(covars_a6_site) < length(covariates_a6)) {
-    dropped <- setdiff(covariates_a6, covars_a6_site)
-    cat("  NOTE: Dropping single-level covariates:",
-        paste(dropped, collapse = ", "), "\n")
-  }
-
-  f_a6 <- reformulate(
-    termlabels = c(covars_a6_site,
-                   if (!single_hospital) re_hosp),
-    response = "delivered"
-  )
-
-  cat("  Formula:\n"); print(f_a6); cat("\n")
-
-  fit_warnings <- character(0)
-
-  fit <- withCallingHandlers(
-    if (single_hospital) {
-      glm(f_a6, data = data, family = binomial(link = "logit"))
-    } else {
-      glmer(f_a6, data = data, family = binomial(link = "logit"),
-            control = glmerControl(optimizer = "bobyqa",
-                                   optCtrl   = list(maxfun = 2e5)))
-    },
-    warning = function(w) {
-      fit_warnings <<- c(fit_warnings, conditionMessage(w))
-      invokeRestart("muffleWarning")
-    }
-  )
-
-  if (length(fit_warnings) > 0) {
-    cat("  WARNINGS (logged, model retained):\n")
-    cat(paste("    -", fit_warnings, collapse = "\n"), "\n")
-  }
-
-  # --- Fixed effects ---------------------------------------------------------
-  tidy_out <- if (single_hospital) {
-    broom::tidy(fit, conf.int = TRUE, exponentiate = TRUE)
+# What the script needs from each fit: the reference patient's linear predictor, the hospital
+# effects with their conditional variance, and the patient share of the residual variance.
+# A reference patient of a group in which nobody was delivered has the rate 0: -Inf on the log scale (see models.R).
+hospital_estimates <- function(reference) function(fit, data, certain_effect) {
+  reference$certain <- certain_effect(reference)
+  if (inherits(fit, "glmerMod")) {
+    effects <- lme4::ranef(fit, condVar = TRUE)$hospital_id
+    hospitals <- tibble(hospital_id = rownames(effects), blup = effects[, 1], variance = attr(effects, "postVar")[1, 1, ])
+    at_reference <- unname(predict(fit, reference, re.form = NA))
   } else {
-    broom.mixed::tidy(fit, conf.int = TRUE, exponentiate = TRUE,
-                      effects = "fixed")
+    hospitals <- NULL
+    at_reference <- unname(predict(fit, reference))
   }
-
-  # --- RE variance, VPC/ICC, MOR --------------------------------------------
-  if (!single_hospital) {
-    vc        <- as.data.frame(VarCorr(fit))
-    sigma2_u  <- vc$vcov[1]          # hospital-level variance
-    sigma2_e  <- pi^2 / 3            # logistic residual variance (standard)
-    vpc       <- sigma2_u / (sigma2_u + sigma2_e)
-    mor       <- exp(sqrt(2 * sigma2_u) * 0.6745)
-
-    re_stats <- tibble(
-      trial          = trial_label,
-      model_type     = "glmer",
-      sigma2_hosp    = round(sigma2_u, 6),
-      sd_hosp        = round(sqrt(sigma2_u), 6),
-      vpc_icc        = round(vpc, 4),
-      MOR            = round(mor, 4),
-      n_hospitals    = n_hosp_a6,
-      single_hosp    = FALSE,
-      warnings       = paste(fit_warnings, collapse = "; ")
-    )
-
-    cat("  Hospital-level variance (sigma2_u):", round(sigma2_u, 4), "\n")
-    cat("  VPC/ICC:", round(vpc, 4),
-        "| MOR:", round(mor, 4), "\n\n")
-
-  } else {
-    re_stats <- tibble(
-      trial          = trial_label,
-      model_type     = "glm_fallback",
-      sigma2_hosp    = NA_real_,
-      sd_hosp        = NA_real_,
-      vpc_icc        = NA_real_,
-      MOR            = NA_real_,
-      n_hospitals    = n_hosp_a6,
-      single_hosp    = TRUE,
-      warnings       = paste(fit_warnings, collapse = "; ")
-    )
-    cat("  Single-hospital site: RE variance = NA, MOR = NA\n\n")
-  }
-
-  # --- BLUPs and risk-adjusted hospital rates --------------------------------
-  # BLUPs = empirical Bayes shrinkage estimates (ranef())
-  # Risk-adjusted rate = plogis(intercept + BLUP_j) -- the predicted
-  # probability for a "reference patient" at hospital j
-  # (Rogers et al. 2013: standard for provider profiling)
-
-  if (!single_hospital) {
-    blups <- ranef(fit)$hospital_id[, 1, drop = TRUE]
-    hosp_ids_model <- rownames(ranef(fit)$hospital_id)
-    intercept <- fixef(fit)[["(Intercept)"]]
-
-    blup_df <- tibble(
-      trial             = trial_label,
-      hospital_id       = hosp_ids_model,
-      blup              = blups,
-      blup_se           = sqrt(attr(ranef(fit, condVar = TRUE)$hospital_id,
-                                    "postVar")[1, 1, ]),
-      risk_adj_rate     = plogis(intercept + blups),
-      risk_adj_rate_lo  = plogis(intercept + blups -
-                                   1.96 * sqrt(attr(
-                                     ranef(fit, condVar = TRUE)$hospital_id,
-                                     "postVar")[1, 1, ])),
-      risk_adj_rate_hi  = plogis(intercept + blups +
-                                   1.96 * sqrt(attr(
-                                     ranef(fit, condVar = TRUE)$hospital_id,
-                                     "postVar")[1, 1, ]))
-    ) %>%
-      # Join raw delivery rate for comparison
-      left_join(
-        data %>%
-          group_by(hospital_id) %>%
-          summarise(n_eligible   = n(),
-                    n_delivered  = sum(delivered),
-                    raw_rate     = mean(delivered),
-                    .groups = "drop"),
-        by = "hospital_id"
-      ) %>%
-      arrange(risk_adj_rate)
-
-    cat("  BLUPs computed for", nrow(blup_df), "hospitals.\n")
-    cat("  Risk-adjusted rate range: [",
-        round(min(blup_df$risk_adj_rate), 3), ",",
-        round(max(blup_df$risk_adj_rate), 3), "]\n\n")
-
-  } else {
-    # Single-hospital: one row with NA BLUPs; raw rate still informative
-    blup_df <- data %>%
-      group_by(hospital_id) %>%
-      summarise(n_eligible  = n(),
-                n_delivered = sum(delivered),
-                raw_rate    = mean(delivered),
-                .groups     = "drop") %>%
-      mutate(trial            = trial_label,
-             blup             = NA_real_,
-             blup_se          = NA_real_,
-             risk_adj_rate    = NA_real_,
-             risk_adj_rate_lo = NA_real_,
-             risk_adj_rate_hi = NA_real_)
-
-    cat("  Single-hospital site: BLUPs = NA\n\n")
-  }
-
-  # --- ICC(patient) diagnostic -----------------------------------------------
-  # Computed from model residuals using the latent variable approach:
-  # CC reviews across sites to assess whether 3-level model is warranted
-
-  cat("  Computing ICC(patient) diagnostic...\n")
-
-  resid_df <- data %>%
-    mutate(.fitted  = predict(fit, type = "response"),
-           .resid_p = (delivered - .fitted) /
-                        sqrt(.fitted * (1 - .fitted) + 1e-8)) %>%
-    group_by(hospitalization_id) %>%
-    summarise(patient_mean_resid = mean(.resid_p, na.rm = TRUE),
-              .groups = "drop")
-
-  var_patient   <- var(resid_df$patient_mean_resid, na.rm = TRUE)
-  var_total_approx <- var(
-    data %>%
-      mutate(.fitted = predict(fit, type = "response"),
-             .resid_p = (delivered - .fitted) /
-                          sqrt(.fitted * (1 - .fitted) + 1e-8)) %>%
-      pull(.resid_p),
-    na.rm = TRUE
-  )
-
-  icc_patient <- if (var_total_approx > 0)
-    round(var_patient / var_total_approx, 4) else NA_real_
-
-  cat("  ICC(patient) [diagnostic]:", icc_patient, "\n")
-  if (!is.na(icc_patient) && icc_patient > 0.05)
-    cat("  NOTE: ICC(patient) > 0.05 -- flag for CC review.",
-        "3-level model may be warranted at pooled analysis.\n")
-  cat("\n")
-
-  icc_patient_out <- tibble(
-    trial               = trial_label,
-    icc_patient         = icc_patient,
-    var_patient_resid   = round(var_patient, 6),
-    var_total_resid     = round(var_total_approx, 6),
-    note = if (!is.na(icc_patient) && icc_patient > 0.05)
-      "ICC(patient) > 0.05 -- flag for CC review; 3-level model may be warranted"
-    else if (!is.na(icc_patient))
-      "ICC(patient) <= 0.05 -- 2-level model adequate"
-    else
-      "ICC(patient) could not be computed"
-  )
-
-  list(
-    tidy         = tidy_out %>% mutate(trial = trial_label,
-                                       warnings = paste(fit_warnings,
-                                                        collapse = "; ")),
-    re_stats     = re_stats,
-    blups        = blup_df,
-    icc_patient  = icc_patient_out,
-    fit          = fit,
-    fit_warnings = fit_warnings
-  )
+  expected <- predict(fit, type = "response")
+  residual <- (data$delivered - expected) / sqrt(expected * (1 - expected) + 1e-8)
+  list(reference = if (reference$certain == 0) at_reference else sign(reference$certain) * Inf, hospitals = hospitals,
+       var_patient = var(tapply(residual, data$hospitalization_id, mean)), var_total = var(residual))
 }
 
-# ---------------------------------------------------------------------------
-# 6.1 SAT BENCHMARKING GLMM
-# ---------------------------------------------------------------------------
+# The mean over the copies. A rate that is certain in some copies only has no mean.
+mean_reference <- function(values) if (n_distinct(is.finite(values)) > 1) NA_real_ else mean(values)
+
+# Hospital rates. The BLUP is an empirical Bayes estimate: small hospitals shrink towards the mean.
+# risk_adj_rate is the delivery rate of the reference patient at that hospital (Rogers et al. 2013).
+# Its limits hold the uncertainty of the hospital effect only, not that of the reference patient's rate. They
+# compare hospitals with each other and are too narrow for the rate itself.
+# Over imputed copies: the mean, and the variance within plus between copies.
+hospital_rates <- function(label, model, days) {
+  raw <- days %>%
+    filter(!is.na(hospital_id)) %>%
+    group_by(hospital_id = as.character(hospital_id)) %>%
+    summarise(n_eligible = n(), n_delivered = sum(delivered), raw_rate = mean(delivered), .groups = "drop")
+  copies <- bind_rows(lapply(model$per_fit, function(fit) if (!is.null(fit$hospitals)) mutate(fit$hospitals, reference = fit$reference)))
+  if (!nrow(copies)) {   # one hospital, or no model: the raw rate only
+    return(mutate(raw, trial = label, blup = NA_real_, blup_se = NA_real_, risk_adj_rate = NA_real_,
+                  risk_adj_rate_lo = NA_real_, risk_adj_rate_hi = NA_real_, ref_rate = NA_real_, .before = 1))
+  }
+  m <- length(model$per_fit)
+  between <- function(v) if (m > 1) (1 + 1 / m) * var(v) else 0
+  copies %>%
+    group_by(hospital_id) %>%
+    summarise(trial = label, blup_se = sqrt(mean(variance) + between(blup)), blup = mean(blup), reference = mean_reference(reference),
+              .groups = "drop") %>%
+    mutate(risk_adj_rate = plogis(reference + blup), risk_adj_rate_lo = plogis(reference + blup - 1.96 * blup_se),
+           risk_adj_rate_hi = plogis(reference + blup + 1.96 * blup_se), ref_rate = plogis(reference)) %>%
+    select(trial, hospital_id, blup, blup_se, risk_adj_rate, risk_adj_rate_lo, risk_adj_rate_hi, ref_rate) %>%
+    left_join(raw, by = "hospital_id") %>%
+    arrange(risk_adj_rate)
+}
+
+# Patient clustering left in the residuals. The model has no patient term, as in A3 to A5.
+patient_clustering <- function(label, model) {
+  mean_of <- function(part) if (length(model$per_fit)) mean(vapply(model$per_fit, `[[`, 0, part)) else NA_real_
+  icc <- mean_of("var_patient") / mean_of("var_total")
+  tibble(trial = label, icc_patient = round(icc, 4), var_patient_resid = round(mean_of("var_patient"), 6),
+         var_total_resid = round(mean_of("var_total"), 6),
+         note = case_when(is.na(icc) ~ "ICC(patient) could not be computed",
+                          icc > 0.05 ~ "ICC(patient) > 0.05 -- flag for CC review; 3-level model may be warranted",
+                          TRUE ~ "ICC(patient) <= 0.05 -- 2-level model adequate"))
+}
+
+run_a6 <- function(label, trial, days, observed, covariates = covariates_a6) {
+  # The reference patient has the site medians. The intercept alone would be a patient aged 0
+  # with FiO2 0 and PEEP 0.
+  observed_days <- eligible_days(observed, trial)
+  reference <- reference_patient(observed_days, covariates)
+  model <- fit_model(paste0("A6_", label), "logistic", trial$delivered, character(0), covariates,
+                     lapply(days, eligible_days, trial), per_fit = hospital_estimates(reference))
+  variance <- model$hospital_variance
+  list(
+    model    = model,
+    tidy     = mutate(model$tidy, trial = label, n = model$n),
+    re_stats = tibble(
+      trial       = label,
+      model_type  = if_else(model$estimator == "binomial_glm", "glm_fallback", model$estimator),
+      sigma2_hosp = round(variance, 6),
+      sd_hosp     = round(sqrt(variance), 6),
+      vpc_icc     = round(variance / (variance + pi^2 / 3), 4),
+      MOR         = round(exp(sqrt(2 * variance) * qnorm(0.75)), 4),
+      n_hospitals = model$n_hospitals,
+      single_hosp = model$n_hospitals < 2,
+      warnings    = paste(model$warnings, collapse = "; ")),
+    blups       = hospital_rates(label, model, model$data),
+    icc_patient = patient_clustering(label, model),
+    reference   = reference_profile(label, reference, model))
+}
+
+# The reference patient, one row per covariate, with the delivery rate at an average hospital.
+# used is FALSE for a covariate that the model does not have. ref_rate is 0 when the reference patient belongs to a group
+# in which nobody was delivered.
+reference_profile <- function(label, reference, model) {
+  rate <- if (length(model$per_fit)) plogis(mean_reference(vapply(model$per_fit, `[[`, 0, "reference"))) else NA_real_
+  tibble(trial = label, covariate = names(reference), value = vapply(reference, as.character, ""),
+         used = names(reference) %in% model$covariates, ref_rate = rate)
+}
 
 cat("============================================================\n")
-cat("6.1 SAT Benchmarking GLMM\n")
+cat("6.1-6.2 Benchmarking models\n")
 cat("============================================================\n\n")
 
-a6_sat <- run_a6_glmm("SAT", df_a6_sat)
+a6_sat <- run_a6("SAT", SAT, imputed_days, df_pp)
+a6_sbt <- run_a6("SBT", SBT, imputed_days, df_pp)
 
-# ---------------------------------------------------------------------------
-# 6.2 SBT BENCHMARKING GLMM
-# ---------------------------------------------------------------------------
+# With the ICU type: how much of the hospital variation is the mix of ICUs.
+with_icu_type <- c(covariates_a6, covariates_icu)
+a6_sat_icu <- run_a6("SAT_ICUtype", SAT, imputed_days, df_pp, with_icu_type)
+a6_sbt_icu <- run_a6("SBT_ICUtype", SBT, imputed_days, df_pp, with_icu_type)
 
-cat("============================================================\n")
-cat("6.2 SBT Benchmarking GLMM\n")
-cat("============================================================\n\n")
+# Sensitivity: days with every covariate charted.
+a6_sat_complete <- run_a6("SAT_complete_case", SAT, list(df_pp), df_pp)
+a6_sbt_complete <- run_a6("SBT_complete_case", SBT, list(df_pp), df_pp)
 
-a6_sbt <- run_a6_glmm("SBT", df_a6_sbt)
+for (trial in list(list("SAT", a6_sat, a6_sat_complete, df_a6_sat), list("SBT", a6_sbt, a6_sbt_complete, df_a6_sbt))) {
+  for (version in 2:3) {
+    n_patients <- n_distinct(trial[[version]]$model$data$hospitalization_id)
+    waterfall <- log_step(waterfall, paste0(c("6_main_model_A6_", "6_complete_case_A6_")[version - 1], trial[[1]]), "File1", n_patients,
+                          n_distinct(trial[[4]]$hospitalization_id) - n_patients,
+                          paste("A6", trial[[1]], c("eligible days; missing covariates are imputed", "complete rows, the sensitivity")[version - 1]))
+  }
+}
 
 # ---------------------------------------------------------------------------
 # 6.3 HOSPITAL AGGREGATE SUMMARY (CC-LEVEL POOLED MODEL INPUT)
@@ -369,9 +221,11 @@ a6_sbt <- run_a6_glmm("SBT", df_a6_sbt)
 
 cat("-- 6.3 Hospital aggregate summary (CC pooled model input)\n\n")
 
+# One row per known hospital.
 build_hosp_summary <- function(trial_label, data, raw_rate_col = "delivered") {
 
   data %>%
+    filter(!is.na(hospital_id)) %>%
     group_by(hospital_id) %>%
     summarise(
       trial              = trial_label,
@@ -382,7 +236,7 @@ build_hosp_summary <- function(trial_label, data, raw_rate_col = "delivered") {
       n_hospitalizations = n_distinct(hospitalization_id),
       # Covariate profile: means across eligible vent-days
       age_mean           = round(mean(age,            na.rm = TRUE), 2),
-      sex_pct_male       = round(mean(sex == "M",     na.rm = TRUE) * 100, 1),
+      sex_pct_male       = round(mean(tolower(sex) == "male", na.rm = TRUE) * 100, 1),
       CCI_mean           = round(mean(CCI,            na.rm = TRUE), 2),
       SOFA_prior_mean    = round(mean(SOFA_prior,     na.rm = TRUE), 2),
       FiO2_prior_mean    = round(mean(FiO2_prior,     na.rm = TRUE), 4),
@@ -535,9 +389,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
     mutate(rank      = row_number(),
            hosp_label = paste0("H", rank))   # de-identified rank label
 
-  grand_mean_rate <- plogis(fixef(
-    if (trial_label == "SAT") a6_sat$fit else a6_sbt$fit
-  )[["(Intercept)"]])
+  grand_mean_rate <- blup_df$ref_rate[1]   # the reference patient at an average hospital
 
   # --- Caterpillar plot (main figure) ----------------------------------------
   fig_cat <- ggplot(blup_plot,
@@ -557,7 +409,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
       title    = paste0(trial_label,
                         " Delivery: Risk-Adjusted Hospital Rates (BLUPs)"),
       subtitle = paste0("Empirical Bayes shrinkage estimates | ",
-                        "Dashed line = grand mean | ",
+                        "Dashed line = reference patient, average hospital | ",
                         "MOR = ", round(re_stats$MOR, 3),
                         " | VPC = ", round(re_stats$vpc_icc, 3)),
       x        = "Risk-Adjusted Delivery Rate",
@@ -578,7 +430,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
   # Control limits: grand mean ± 1.96*SE and ± 3*SE
   # SE(rate) = sqrt(p*(1-p)/n) where p = grand mean raw rate
 
-  grand_raw <- mean(blup_df$raw_rate, na.rm = TRUE)
+  grand_raw <- sum(blup_df$n_delivered) / sum(blup_df$n_eligible)   # pooled rate
 
   funnel_limits <- blup_df %>%
     summarise(n_range = list(seq(min(n_eligible), max(n_eligible),
@@ -673,7 +525,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
       aes(x = rank, y = raw_rate, ymin = ci_lo, ymax = ci_hi,
           color = hospital_type)
     ) +
-    geom_hline(yintercept = mean(ranking_data$raw_rate, na.rm = TRUE),
+    geom_hline(yintercept = sum(ranking_data$n_delivered) / sum(ranking_data$n_eligible),
                linetype = "dashed", color = "gray45", linewidth = 0.55) +
     geom_errorbar(width = 0.3, linewidth = 0.7, alpha = 0.6) +
     geom_point(size = 3, alpha = 0.9) +
@@ -696,7 +548,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
       title    = paste0(trial_label,
                         " Delivery: Hospitals Ranked by Raw Delivery Rate"),
       subtitle = paste0(
-        "Error bars = 95% Wilson CI  |  Dashed line = consortium mean  |  ",
+        "Error bars = 95% Wilson CI  |  Dashed line = pooled rate of this site  |  ",
         "n = ", nrow(ranking_data), " hospitals"
       ),
       x        = paste0("Hospitals\nRanked by ", trial_label,
@@ -757,6 +609,19 @@ export_csv(
   bind_rows(a6_sat$icc_patient, a6_sbt$icc_patient),
   "A6_benchmark_outcomes/models", "A6_icc_patient_diagnostic.csv"
 )
+
+# The reference patient behind the risk-adjusted rates
+export_csv(bind_rows(a6_sat$reference, a6_sbt$reference), "A6_benchmark_outcomes/models", "A6_reference_profile.csv")
+
+# With the ICU type
+export_csv(bind_rows(a6_sat_icu$tidy, a6_sbt_icu$tidy), "A6_benchmark_outcomes/models", "A6_ICUtype_glmm_coefs.csv")
+export_csv(bind_rows(a6_sat_icu$re_stats, a6_sbt_icu$re_stats), "A6_benchmark_outcomes/models", "A6_ICUtype_re_variance_mor.csv")
+export_csv(bind_rows(a6_sat_icu$blups, a6_sbt_icu$blups), "A6_benchmark_outcomes/models", "A6_ICUtype_blups_rates.csv")
+
+# Complete rows
+export_csv(bind_rows(a6_sat_complete$tidy, a6_sbt_complete$tidy), "A6_benchmark_outcomes/models", "A6_complete_case_coefs.csv")
+
+export_records("a6")
 
 # --- Track 2: Hospital aggregate summary (CC pooled model input) -----------
 export_csv(hosp_summary_all, "A6_benchmark_outcomes/models", "A6_hospital_aggregate_summary.csv")
@@ -838,24 +703,17 @@ export_csv(
   "A6_benchmark_outcomes/figures", "A6_raw_rates_by_hospital.csv"
 )
 
-# --- Updated waterfall with A6 complete case steps -------------------------
+# --- All exclusion steps: setup, Analyses 3 to 5 (their script exports them), Analysis 6 ---
+a345_file <- file.path(out_dir, "diagnostics", prefix_file("exclusion_waterfall_a345.csv"))
+if (file.exists(a345_file)) {
+  waterfall <- bind_rows(waterfall, read_csv(a345_file, show_col_types = FALSE))
+} else {
+  cat("  Run ABTRISE_345_outcomes_c.R first to show Analyses 3 to 5 in the CONSORT diagrams.\n")
+}
 export_csv(waterfall, "diagnostics", "exclusion_waterfall.csv")
 
 cat("\nAnalysis 6 complete.\n\n")
 
-
-# =============================================================================
-# CONSORT / STUDY FLOW DIAGRAMS
-# =============================================================================
-# Built here because all waterfall steps are now complete (setup, A3-A5, A6).
-# Produces two figures -- one per file -- using the consort package.
-#
-# NOTE ON EXPORT: consort::plot() returns a grid object, not a ggplot.
-# Must use png() / dev.off() rather than ggsave() or export_png().
-#
-# Required package: consort (CRAN). Install with:
-#   install.packages("consort")
-# =============================================================================
 
 # =============================================================================
 # CONSORT / STUDY FLOW DIAGRAMS (ggplot2 implementation)
@@ -865,9 +723,6 @@ cat("\nAnalysis 6 complete.\n\n")
 # (JAMA blue filled, white text), placed left of the main flow.
 # Mirrors the visual convention of: Rotta et al., BMC Health Services Research
 # 2022 (DOI:10.1186/s12913-022-07467-8), Figure 1.
-#
-# Replaces the consort-package approach (removed) with a self-contained
-# ggplot2 function. No additional packages required beyond those already loaded.
 #
 # draw_consort_gg():
 #   steps: named list of lists, each with:
@@ -894,7 +749,7 @@ draw_consort_gg <- function(steps, title_txt = NULL) {
   # Y positions for main boxes (top to bottom), leaving room for split row
   split_y_top <- 0.09
   y_tops <- seq(0.96,
-                ifelse(has_split, split_y_top + main_bh + 0.05, 0.09),
+                ifelse(has_split, split_y_top + 2 * main_bh + 0.06, 0.09),
                 length.out = ifelse(has_split, n_total - 1, n_total))
 
   # --- Accumulate geom data --------------------------------------------------
@@ -916,7 +771,7 @@ draw_consort_gg <- function(steps, title_txt = NULL) {
     next_top_y <- if (i < length(y_tops)) {
       y_tops[i+1] - main_bh / 2 + main_bh / 2   # top of next main box
     } else if (has_split) {
-      split_y_top + main_bh   # top of split row
+      split_y_top + main_bh + 0.02   # bar above the split row
     } else NULL
 
     if (!is.null(next_top_y)) {
@@ -948,7 +803,7 @@ draw_consort_gg <- function(steps, title_txt = NULL) {
     n_split    <- length(split_txts)
     split_bw   <- min(0.30, 0.80 / n_split)
     split_cy   <- split_y_top + main_bh / 2
-    split_xs   <- seq(0.22, 0.96, length.out = n_split)
+    split_xs   <- seq(split_bw / 2 + 0.01, 0.99 - split_bw / 2, length.out = n_split)
 
     for (j in seq_len(n_split)) {
       df_split <- bind_rows(df_split,
@@ -1019,7 +874,7 @@ draw_consort_gg <- function(steps, title_txt = NULL) {
   if (!is.null(title_txt))
     p <- p + labs(title = title_txt) +
              theme(plot.title = element_text(size = 9, hjust = 0.5,
-                                             margin = margin(b = 4)))
+                                             margin = margin(t = 6, b = 4)))
   p
 }
 
@@ -1040,23 +895,23 @@ pull_excl <- function(step_name, file_name) {
 f1_raw        <- pull_n   ("1_raw_load",                       "File1")
 f1_n_imp_excl <- pull_excl("3_data_coding_error_exclusion",    "File1")
 f1_post_imp   <- pull_n   ("3_data_coding_error_exclusion",    "File1")
-f1_n_vd_excl  <- pull_excl("3_vent_day_filter",               "File1")
-f1_n_a3_excl  <- pull_excl("5_complete_case_A3",              "File1")
-f1_post_a3    <- pull_n   ("5_complete_case_A3",              "File1")
-f1_n_a6s_excl <- pull_excl("6_complete_case_A6_SAT",          "File1")
-f1_post_a6s   <- pull_n   ("6_complete_case_A6_SAT",          "File1")
-f1_n_a6b_excl <- pull_excl("6_complete_case_A6_SBT",          "File1")
-f1_post_a6b   <- pull_n   ("6_complete_case_A6_SBT",          "File1")
-
+f1_n_vd_excl  <- f1_post_imp - nrow(df_pp)   # person-days; the waterfall step counts hospitalizations
 f2_raw_all    <- pull_n   ("1_raw_load",                       "File2")
 f2_n_zv_excl  <- pull_excl("2_zero_vent_exclusion",           "File2")
 f2_post_zv    <- pull_n   ("2_zero_vent_exclusion",           "File2")
 f2_n_imp_excl <- pull_excl("3_data_coding_error_exclusion",   "File2")
 f2_post_imp   <- pull_n   ("3_data_coding_error_exclusion",   "File2")
-f2_n_a4_excl  <- pull_excl("5_complete_case_A4",             "File2")
-f2_post_a4    <- pull_n   ("5_complete_case_A4",             "File2")
-f2_n_a5_excl  <- pull_excl("5_complete_case_A5",             "File2")
-f2_post_a5    <- pull_n   ("5_complete_case_A5",             "File2")
+
+# "Not in the main model" and "every covariate charted" for one analysis box.
+analysis_box <- function(title, analysis, file, before = 5) {
+  count <- function(step) {
+    n <- pull_n(paste0(before, "_", step, "_", analysis), file)
+    if (is.na(n)) "not run" else format(n, big.mark = ",")
+  }
+  excluded <- pull_excl(paste0(before, "_main_model_", analysis), file)
+  sprintf("%s\n%s Hospitalizations\n(%s excluded: exposure\nor outcome not known)\n%s with every covariate", title,
+          count("main_model"), if (is.na(excluded)) "?" else format(excluded, big.mark = ","), count("complete_case"))
+}
 
 # ── FILE 1 CONSORT DIAGRAM ──────────────────────────────────────────────────
 cat("  Building File 1 CONSORT diagram (ggplot2)...\n")
@@ -1098,22 +953,9 @@ steps_f1 <- list(
     main_txt   = NULL,
     excl_txt   = NULL,
     split_txts = c(
-      sprintf(
-        "Analysis 3\n(Time to Extubation)\n%s Person-Days\n%s Hospitalizations\n(%s excluded: incomplete\ncovariates)",
-        format(f1_post_a3, big.mark = ","),
-        format(n_distinct(df_dt$hospitalization_id), big.mark = ","),
-        format(f1_n_a3_excl, big.mark = ",")
-      ),
-      sprintf(
-        "Analysis 6\nSAT-Eligible Days\n%s Person-Days\n(%s excluded:\nincomplete covariates)",
-        format(f1_post_a6s, big.mark = ","),
-        format(f1_n_a6s_excl, big.mark = ",")
-      ),
-      sprintf(
-        "Analysis 6\nSBT-Eligible Days\n%s Person-Days\n(%s excluded:\nincomplete covariates)",
-        format(f1_post_a6b, big.mark = ","),
-        format(f1_n_a6b_excl, big.mark = ",")
-      )
+      analysis_box("Analysis 3\n(Time to Extubation)", "A3", "File1"),
+      analysis_box("Analysis 6\nSAT-Eligible Days", "A6_SAT", "File1", before = 6),
+      analysis_box("Analysis 6\nSBT-Eligible Days", "A6_SBT", "File1", before = 6)
     )
   )
 )
@@ -1152,7 +994,7 @@ steps_f2 <- list(
       format(f2_post_zv, big.mark = ",")
     ),
     excl_txt  = sprintf(
-      "%s Hospitalizations Excluded\nZero algorithm-captured vent days\n(Fast-extubation survivors;\nmedian VFD = 28)",
+      "%s Hospitalizations Excluded\nZero algorithm-captured vent days",
       format(f2_n_zv_excl, big.mark = ",")
     ),
     split_txts = NULL
@@ -1172,16 +1014,8 @@ steps_f2 <- list(
     main_txt   = NULL,
     excl_txt   = NULL,
     split_txts = c(
-      sprintf(
-        "Analysis 4\n(VFD-28 Two-Part Model)\n%s Hospitalizations\n(%s excluded:\nincomplete covariates)",
-        format(f2_post_a4, big.mark = ","),
-        format(f2_n_a4_excl, big.mark = ",")
-      ),
-      sprintf(
-        "Analysis 5\n(ICU LOS / Mortality)\n%s Hospitalizations\n(%s excluded:\nincomplete covariates\nor ICU LOS < 1)",
-        format(f2_post_a5, big.mark = ","),
-        format(f2_n_a5_excl, big.mark = ",")
-      )
+      analysis_box("Analysis 4\n(VFD-28 Two-Part Model)", "A4", "File2"),
+      analysis_box("Analysis 5\n(ICU LOS / Mortality)", "A5", "File2")
     )
   )
 )

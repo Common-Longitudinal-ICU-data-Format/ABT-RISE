@@ -54,7 +54,10 @@ echo
 
 # ── sync python deps ──────────────────────────────────────────────────────
 echo "Syncing Python dependencies with uv..."
-uv sync
+if ! uv sync; then
+  echo "ERROR: uv sync failed, so no step was run."
+  exit 1
+fi
 echo
 
 # ── run steps ─────────────────────────────────────────────────────────────
@@ -70,6 +73,12 @@ run_step() {
   STEP=$((STEP + 1))
   local name="$1"; shift
   echo "[$STEP/$TOTAL] $name"
+  # Every step reads the files of the steps before it. After a failure those can be of an earlier run.
+  if [ "$FAILED" -gt 0 ]; then
+    echo "  SKIPPED: an earlier step failed"
+    echo
+    return
+  fi
   if "$@"; then
     echo "  PASS: $name"
     PASSED=$((PASSED + 1))

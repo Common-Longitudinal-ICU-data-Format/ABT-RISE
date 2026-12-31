@@ -6,6 +6,7 @@ frames, so each rule can be tested without site data. Times are zone-aware.
 import polars as pl
 
 from helper import consort
+from helper.localtime import instant, local_date
 from helper.params import Params
 
 ID = "hospitalization_id"
@@ -227,7 +228,7 @@ def follow_ventilation(candidates, index_episode, resp, adt, p: Params):
     """
     need = p("cohort.min_icu_hours_ventilated")
     imv = resp.filter(pl.col("device_category") == p("imv.imv_device")).group_by(ID).agg(pl.col("recorded_dttm").max().alias("_last_imv"))
-    died = in_hospital_death(p)
+    died = in_hospital_death(p, "episode_start")
     start, stop = pl.col("episode_start"), pl.col("imv_outcome_time")
     ep = (
         candidates.drop("icu_rank", "first_icu_start", "first_icu_end")
@@ -349,18 +350,17 @@ def icu_days(cohort: pl.DataFrame, resp: pl.DataFrame, p: Params) -> pl.DataFram
     zone = cohort.schema["first_icu_start"].time_zone
 
     def clock(day, hour):
-        return (day.cast(pl.Datetime("us")) + pl.duration(hours=hour)).dt.replace_time_zone(
-            zone, ambiguous="earliest", non_existent="null")
+        return instant(day.cast(pl.Datetime("us")) + pl.duration(hours=hour), zone)
 
     day = pl.col("icu_day_date")
     days = (
         cohort.select(ID, "patient_id", "first_icu_start", "first_icu_end", "intubation_time", "extubation_time", "trach_transition_time",
                       pl.col("imv_outcome_time").alias("_stop"),
-                      pl.date_ranges(pl.min_horizontal("first_icu_start", "intubation_time").dt.date(),
-                                     pl.max_horizontal("first_icu_end", "imv_outcome_time").dt.date()).alias("icu_day_date"))
+                      pl.date_ranges(local_date(pl.min_horizontal("first_icu_start", "intubation_time")),
+                                     local_date(pl.max_horizontal("first_icu_end", "imv_outcome_time"))).alias("icu_day_date"))
         .explode("icu_day_date")
         .with_columns(
-            ((day - pl.col("first_icu_start").dt.date()).dt.total_days() + 1).cast(pl.Int32).alias("icu_day"),
+            ((day - local_date(pl.col("first_icu_start"))).dt.total_days() + 1).cast(pl.Int32).alias("icu_day"),
             clock(day - pl.duration(days=1), p("night_window.start_hour")).alias("night_start"),
             clock(day, p("night_window.end_hour")).alias("night_end"),
         )
@@ -411,8 +411,8 @@ def night_rows(rows: pl.DataFrame, days: pl.DataFrame) -> pl.DataFrame:
     nights = days.select(ID, "hosp_id_icu_day", "icu_day_date", "night_start", "night_end")
     time = pl.col("recorded_dttm")
     rows = rows.drop("hosp_id_icu_day", "icu_day_date", strict=False)
-    same_day = rows.with_columns(time.dt.date().alias("icu_day_date"))
-    next_day = rows.with_columns(time.dt.date().dt.offset_by("1d").alias("icu_day_date"))
+    same_day = rows.with_columns(local_date(time).alias("icu_day_date"))
+    next_day = same_day.with_columns(pl.col("icu_day_date").dt.offset_by("1d"))
     return (
         pl.concat([same_day, next_day]).join(nights, on=[ID, "icu_day_date"])
         .filter(time.is_between(pl.col("night_start"), pl.col("night_end")))
@@ -443,15 +443,20 @@ def local_death_time(patient: pl.DataFrame, timezone: str) -> pl.DataFrame:
     """Sites that store death as a date have no zone to convert: take local midnight."""
     if isinstance(patient.schema["death_dttm"], pl.Datetime) and patient.schema["death_dttm"].time_zone:
         return patient
-    return patient.with_columns(pl.col("death_dttm").cast(pl.Datetime("us")).dt.replace_time_zone(
-        timezone, ambiguous="earliest", non_existent="null"))
+    return patient.with_columns(instant(pl.col("death_dttm").cast(pl.Datetime("us")), timezone))
 
 
-def in_hospital_death(p: Params) -> pl.Expr:
-    """Discharged as expired, or death within in_hospital_window_hours after discharge."""
+def in_hospital_death(p: Params, intubation: str) -> pl.Expr:
+    """Discharged as expired, or a death recorded within in_hospital_window_hours of discharge.
+
+    After a live discharge, a death recorded longer before it, or before the intubation, cannot be
+    right and is ignored, as in the outcomes (D-49).
+    """
     expired = (pl.col("discharge_category").str.to_lowercase() == p("death.expired_category")).fill_null(False)
     window = pl.duration(hours=p("death.in_hospital_window_hours"))
-    return expired | (pl.col("death_dttm") <= pl.col("discharge_dttm") + window).fill_null(False)
+    death, left = pl.col("death_dttm"), pl.col("discharge_dttm")
+    near_discharge = death.is_between(left - window, left + window) & (death >= pl.col(intubation))
+    return expired | near_discharge.fill_null(False)
 
 
 def death_columns(cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
@@ -460,7 +465,7 @@ def death_columns(cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
     died = pl.col("death_dttm")
     return cohort.with_columns(
         (expired | died.is_not_null()).cast(pl.Int8).alias("death_flag"),
-        in_hospital_death(p).cast(pl.Int8).alias("death_in_hosp"),
+        in_hospital_death(p, "intubation_time").cast(pl.Int8).alias("death_in_hosp"),
         (hours(died - pl.col("intubation_time")) / 24).alias("days_to_death"),
     )
 

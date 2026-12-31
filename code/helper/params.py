@@ -59,6 +59,8 @@ class Params:
 def validate(p: Params) -> None:
     """Stop early on values that would silently give a wrong cohort."""
     problems = []
+    if p("analysis_files.vfd_days") != 28 or p("analysis_files.minimum_free_hours") != 48:
+        problems.append("The VFD_28 and R analysis contract requires 28 days and a 48-hour minimum")
     start, end = p("night_window.start_hour"), p("night_window.end_hour")
     if not (12 <= start <= 23 and 0 <= end <= 12):
         problems.append("night_window: start_hour must be 12-23 and end_hour 0-12")
@@ -88,7 +90,7 @@ def validate(p: Params) -> None:
 
 def all_medications(p: Params) -> list[str]:
     return (p("medications.vasoactives") + p("medications.paralytics")
-            + p("medications.sedatives") + p("medications.opioids"))
+            + p("medications.sedatives") + p("medications.opioids") + p("medications.allowed_during_sat"))
 
 
 def load_params(path: Path = PARAMS_PATH) -> Params:
