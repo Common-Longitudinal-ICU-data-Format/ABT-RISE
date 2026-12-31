@@ -6,6 +6,7 @@ frames, so each rule can be tested without site data. Times are zone-aware.
 import polars as pl
 
 from helper import consort
+from helper.localtime import instant, local_date
 from helper.params import Params
 
 ID = "hospitalization_id"
@@ -349,18 +350,17 @@ def icu_days(cohort: pl.DataFrame, resp: pl.DataFrame, p: Params) -> pl.DataFram
     zone = cohort.schema["first_icu_start"].time_zone
 
     def clock(day, hour):
-        return (day.cast(pl.Datetime("us")) + pl.duration(hours=hour)).dt.replace_time_zone(
-            zone, ambiguous="earliest", non_existent="null")
+        return instant(day.cast(pl.Datetime("us")) + pl.duration(hours=hour), zone)
 
     day = pl.col("icu_day_date")
     days = (
         cohort.select(ID, "patient_id", "first_icu_start", "first_icu_end", "intubation_time", "extubation_time", "trach_transition_time",
                       pl.col("imv_outcome_time").alias("_stop"),
-                      pl.date_ranges(pl.min_horizontal("first_icu_start", "intubation_time").dt.date(),
-                                     pl.max_horizontal("first_icu_end", "imv_outcome_time").dt.date()).alias("icu_day_date"))
+                      pl.date_ranges(local_date(pl.min_horizontal("first_icu_start", "intubation_time")),
+                                     local_date(pl.max_horizontal("first_icu_end", "imv_outcome_time"))).alias("icu_day_date"))
         .explode("icu_day_date")
         .with_columns(
-            ((day - pl.col("first_icu_start").dt.date()).dt.total_days() + 1).cast(pl.Int32).alias("icu_day"),
+            ((day - local_date(pl.col("first_icu_start"))).dt.total_days() + 1).cast(pl.Int32).alias("icu_day"),
             clock(day - pl.duration(days=1), p("night_window.start_hour")).alias("night_start"),
             clock(day, p("night_window.end_hour")).alias("night_end"),
         )
@@ -411,8 +411,8 @@ def night_rows(rows: pl.DataFrame, days: pl.DataFrame) -> pl.DataFrame:
     nights = days.select(ID, "hosp_id_icu_day", "icu_day_date", "night_start", "night_end")
     time = pl.col("recorded_dttm")
     rows = rows.drop("hosp_id_icu_day", "icu_day_date", strict=False)
-    same_day = rows.with_columns(time.dt.date().alias("icu_day_date"))
-    next_day = rows.with_columns(time.dt.date().dt.offset_by("1d").alias("icu_day_date"))
+    same_day = rows.with_columns(local_date(time).alias("icu_day_date"))
+    next_day = same_day.with_columns(pl.col("icu_day_date").dt.offset_by("1d"))
     return (
         pl.concat([same_day, next_day]).join(nights, on=[ID, "icu_day_date"])
         .filter(time.is_between(pl.col("night_start"), pl.col("night_end")))
@@ -443,8 +443,7 @@ def local_death_time(patient: pl.DataFrame, timezone: str) -> pl.DataFrame:
     """Sites that store death as a date have no zone to convert: take local midnight."""
     if isinstance(patient.schema["death_dttm"], pl.Datetime) and patient.schema["death_dttm"].time_zone:
         return patient
-    return patient.with_columns(pl.col("death_dttm").cast(pl.Datetime("us")).dt.replace_time_zone(
-        timezone, ambiguous="earliest", non_existent="null"))
+    return patient.with_columns(instant(pl.col("death_dttm").cast(pl.Datetime("us")), timezone))
 
 
 def in_hospital_death(p: Params) -> pl.Expr:

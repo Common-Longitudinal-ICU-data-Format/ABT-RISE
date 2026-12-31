@@ -20,6 +20,7 @@ def _():
     from helper import consort, reports, trials
     from helper import cohort as cohort_rules
     from helper import sat as rules
+    from helper.localtime import instant
     from helper.params import ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
@@ -34,6 +35,7 @@ def _():
         cohort_rules,
         compute_sofa_polars,
         consort,
+        instant,
         json,
         pl,
         reports,
@@ -91,15 +93,16 @@ def _(P, assessments, cohort, eligible, pl, rules, trials, wide):
 
 
 @app.cell
-def _(P, PHI, cfg, compute_sofa_polars, pl, sat, trials, wide):
+def _(P, PHI, cfg, compute_sofa_polars, instant, pl, sat, trials, wide):
     # Prior calendar day (P35-P41): SOFA from clifpy, the rest from the wide table
     _midnight = pl.col("icu_day_date").cast(pl.Datetime("us"))
+    _tz = cfg["timezone"]
     _sofa = compute_sofa_polars(
         data_directory=str(PHI / "clif_cohort"),
-        cohort_df=sat.select("hospitalization_id", "hosp_id_icu_day", _midnight.alias("start_dttm"),
-                             (_midnight + pl.duration(days=1)).alias("end_dttm")),
+        cohort_df=sat.select("hospitalization_id", "hosp_id_icu_day", instant(_midnight, _tz).alias("start_dttm"),
+                             instant(_midnight + pl.duration(days=1), _tz).alias("end_dttm")),
         filetype="parquet", id_name="hosp_id_icu_day", extremal_type="worst",
-        fill_na_scores_with_zero=True, remove_outliers=True, timezone=cfg["timezone"],
+        fill_na_scores_with_zero=True, remove_outliers=True, timezone=_tz,
     )
     _sofa_prior = (
         sat.select("hospitalization_id", "hosp_id_icu_day", "icu_day")

@@ -15,12 +15,13 @@ def _():
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
+    from helper.localtime import instant
     from helper.params import ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return P, PHI, SHARE, SITE, cfg, cohort_rules, compute_sofa_polars, pl, rules
+    return P, PHI, SHARE, SITE, cfg, cohort_rules, compute_sofa_polars, instant, pl, rules
 
 
 @app.cell
@@ -39,15 +40,15 @@ def _(P, PHI, pl):
 
 
 @app.cell
-def _(P, PHI, cfg, cohort, compute_sofa_polars, pl, rules, wide):
+def _(P, PHI, cfg, cohort, compute_sofa_polars, instant, pl, rules, wide):
     # First hours after intubation (2.19). SOFA from clifpy, as for SOFA_prior (P35, P36).
     _start = cohort.select("hospitalization_id", pl.col("intubation_time").alias("start_dttm")).drop_nulls()
+    _tz, _first = cfg["timezone"], pl.duration(hours=P("analysis_files.first_hours"))
     _sofa = compute_sofa_polars(
         data_directory=str(PHI / "clif_cohort"),
-        cohort_df=_start.with_columns(
-            (pl.col("start_dttm") + pl.duration(hours=P("analysis_files.first_hours"))).alias("end_dttm")),
+        cohort_df=_start.with_columns(instant(pl.col("start_dttm"), _tz), instant(pl.col("start_dttm") + _first, _tz).alias("end_dttm")),
         filetype="parquet", id_name="hospitalization_id", extremal_type="worst",
-        fill_na_scores_with_zero=True, remove_outliers=True, timezone=cfg["timezone"],
+        fill_na_scores_with_zero=True, remove_outliers=True, timezone=_tz,
     )
     first = (
         _start.select("hospitalization_id")

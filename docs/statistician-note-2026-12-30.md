@@ -54,14 +54,15 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 
 ## 6. How it was checked
 
-- 216 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and checks that the four analysis scripts parse and still hold the two-part model.
+- 230 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and checks that the four analysis scripts parse and still hold the two-part model.
 - The same 1,500 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
 - The whole pipeline ran once end to end on the synthetic CLIF release (synth_clif_10k) on 2026-12-31: steps 01 to 05, then `ABTRISE_run_all.R`. Setup, A3, A4 with section 4.7, A5, the age-under-65 analyses and A6 completed. Your models were fitted there, on synthetic patients only. They have not been fitted on site data.
 
 ## 7. What that synthetic run showed
 
 - **Infusions that end without a charted stop are the normal case there.** About nine in ten sedative and opioid infusions in that release end that way. That is why a lapsed dose is now taken as stopped (DEV-18): left as "not known", three quarters of the ventilator days could not be classified. On eligible days without a charted stop the delivery reason is `lapsed`, which you may want to report beside `no_stop`.
-- **`ABTRISE_02_criterion_c.R` stops with an error at a site without flowsheets.** After it prints that A2 is skipped, section 2.3b reads `a2_sat_cm`, which only exists when A2 ran. The runner continues with the next script. The file is unchanged from your branch, so this is for you to fix; `exists("a2_sat_cm")` in that condition would do.
+- **`ABTRISE_02_criterion_c.R` stopped with an error at a site without flowsheets.** After it printed that A2 is skipped, section 2.3b read `a2_sat_cm`, which only existed when A2 ran, and the diagnostics needed flowsheet data too. Fixed in this pull request, please check it: the results are set to `NULL` before the gate, and the diagnostics stand behind the same gate. No calculation changed.
+- **Summer times at MIMIC were one hour off.** The software has no daylight saving time from 2100 on, so the night window ran from 23:00 to 06:00 on the shifted summer dates. Fixed (D-50). Sites with real dates are unaffected. MIMIC results made before this need a fresh run from step 01.
 - **`epiR` needs system libraries.** It depends on `sf`, which needs GDAL, GEOS, PROJ and udunits. On a machine without them the automatic install fails and the setup script stops. `epiR` is used once, for `epi.ccc` in A6.
 - **The patient-only negative binomial in section 4.6 warned** ("iteration limit reached; NaNs produced") on the synthetic survivors. The mixed model of 4.2 fitted. This fits the concern in point 1 above.
 

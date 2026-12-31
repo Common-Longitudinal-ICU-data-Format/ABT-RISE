@@ -26,6 +26,21 @@ cat("============================================================\n")
 cat("ANALYSIS 2: Criterion Validity\n")
 cat("============================================================\n\n")
 
+# Results of each run. They stay NULL for a run that is skipped, so the figures and
+# exports below can test for them at a site without flowsheets.
+a2_sat_results <- NULL
+a2_sat_cm <- NULL
+a2_sat_boot <- NULL
+a2_sbt_results <- NULL
+a2_sbt_cm <- NULL
+a2_sbt_boot <- NULL
+a2_sens_results <- NULL
+a2_sens_cm <- NULL
+a2_sens_boot <- NULL
+a2_age_results <- NULL
+a2_age_cm <- NULL
+a2_age_boot <- NULL
+
 # Gate check -- skip entire section if no flowsheet data at this site
 if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   cat("SKIP: No flowsheet data detected at this site (site_has_flowsheet_sat = FALSE,\n")
@@ -950,6 +965,8 @@ if (nrow(a2_all_fig_data) > 0)
 cat("\nAnalysis 2 complete.\n\n")
 
 # end flowsheet gate
+# The diagnostics below need flowsheet data too, so they stand behind the same gate.
+if (site_has_flowsheet_sat || site_has_flowsheet_sbt) {
 
 
 # =============================================================================
@@ -1776,6 +1793,8 @@ if (!exists("a2_age_results") || is.null(a2_age_results)) {
     cat("indicate age-differential documentation bias in the reference standard.\n\n")
   }
 }
+
+}  # end flowsheet gate of the diagnostics
 
 # Session info ----------------------------------------------------------------
 writeLines(capture.output(sessionInfo()),

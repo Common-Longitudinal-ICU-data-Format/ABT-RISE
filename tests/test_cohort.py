@@ -1,13 +1,15 @@
 """Cohort rules on small made-up patients. No site data is read."""
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
 from helper import cohort as rules  # noqa: E402
+from helper.elements import site_wall_clock  # noqa: E402
 from helper.params import load_params  # noqa: E402
 
 P = load_params()
@@ -218,3 +220,33 @@ def test_medication_units_lists_every_incoming_unit():
     assert rows["vasopressin"]["target_unit"] == "u/min"
     assert rows["propofol"]["incoming_units"] == "(missing)" and rows["propofol"]["n_rows_not_converted"] == 1
     assert rows["milrinone"]["incoming_units"] == "not charted at site"
+
+
+@pytest.mark.parametrize("intubated, status_of_day", [((22, 30), "vent_day"), ((0, 30), "intubated_in_night")])
+def test_a_summer_night_is_the_same_on_shifted_dates(intubated, status_of_day):
+    """MIMIC. Intubated on 14 July at 22:30 (or on the 15th at 00:30), extubated on the 15th at 06:00.
+
+    Read one hour early, 00:30 would fall on the 14th and the night would hold 22:00 to 05:00 of winter time.
+    """
+    def table(year, **columns):
+        frame = pl.DataFrame({name: values if isinstance(values, list) else [values] for name, values in columns.items()})
+        times = [name for name, kind in frame.schema.items() if kind == pl.Datetime("us")]
+        # Python's own rules make the instants, not the helper under test
+        utc = [pl.Series(name, [x.replace(tzinfo=ZoneInfo(ZONE)).astimezone(timezone.utc) for x in frame[name]]) for name in times]
+        return frame.with_columns(x.cast(pl.Datetime("us", "UTC")).dt.convert_time_zone(ZONE) for x in utc)
+
+    seen = []
+    for year in (2025, 2150):
+        start = datetime(year, 7, 14 if intubated[0] == 22 else 15, *intubated)
+        stop = datetime(year, 7, 15, 6)
+        cohort = table(year, hospitalization_id="H1", patient_id="P1", first_icu_start=start, first_icu_end=stop,
+                       intubation_time=start, extubation_time=stop, imv_outcome_time=stop)
+        cohort = cohort.with_columns(trach_transition_time=pl.lit(None, pl.Datetime("us", ZONE)))
+        charted = pl.datetime_range(start, stop, "30m", closed="left", eager=True).to_list()
+        resp = table(year, hospitalization_id=["H1"] * len(charted), recorded_dttm=charted, device_category=["imv"] * len(charted))
+        days = rules.icu_days(cohort, resp, P)
+        assert days.filter(pl.col("icu_day_date").dt.day() == 15)["day_status"].to_list() == [status_of_day]
+        local = site_wall_clock(days)
+        assert [(x.hour, x.minute) for x in local["night_start"]] == [(22, 0)] * days.height
+        seen.append(days.select("icu_day", "day_status", "vent_day", pl.col("icu_day_date").dt.strftime("%m-%d")))
+    assert seen[0].equals(seen[1])

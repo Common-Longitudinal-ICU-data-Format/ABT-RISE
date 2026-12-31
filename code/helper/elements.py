@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 
+from helper.localtime import wall_clock
 from helper.params import Params
 
 CATEGORY = {
@@ -93,4 +94,5 @@ AUDIT_SCHEMA = {
 
 def site_wall_clock(df: pl.DataFrame) -> pl.DataFrame:
     """Drop the zone but keep site local time. Use only when writing a file."""
-    return df.with_columns(pl.col(pl.Datetime("us", "*")).dt.replace_time_zone(None))
+    return df.with_columns(wall_clock(pl.col(name)) for name, kind in df.schema.items()
+                           if isinstance(kind, pl.Datetime) and kind.time_zone)

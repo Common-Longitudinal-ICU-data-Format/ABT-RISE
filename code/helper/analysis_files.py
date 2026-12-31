@@ -4,6 +4,7 @@ Crosswalk: 1.1-1.26 and 2.1-2.22. Polars in, polars out. Column names follow the
 """
 import polars as pl
 
+from helper.localtime import instant
 from helper.params import Params
 from helper.trials import DAY, ID
 
@@ -192,14 +193,13 @@ def window_exposures(days: pl.DataFrame, cohort: pl.DataFrame, trial: str, p: Pa
     from helper.trials import minutes
 
     start = pl.col("intubation_time")
-    instant = "intubation_time_instant" if "intubation_time_instant" in cohort.columns else "intubation_time"
-    zone = cohort.schema[instant].time_zone
+    source = "intubation_time_instant" if "intubation_time_instant" in cohort.columns else "intubation_time"
+    zone = cohort.schema[source].time_zone
 
-    def timestamp(name):
-        # Day files are in local wall time. Reject ambiguous fall-back instants.
-        return pl.col(name).cast(pl.Datetime("us")).dt.replace_time_zone(zone)
-
-    at = timestamp("eligible_time")
+    # The day files are in local wall time. Eligibility and delivery fall after 03:00, never in an hour the clock repeats.
+    signals = ["eligible_time", *(DELIVERY[done] + "_time" for name, done in FINAL.items() if name.startswith(trial))]
+    days = days.with_columns(instant(pl.col(name).cast(pl.Datetime("us")), zone) for name in signals)
+    at = pl.col("eligible_time")
     cols = []
     # Two windows after intubation: up to the landmark, and the whole VFD period.
     for label, hours in (("landmark", p("analysis_files.landmark_hours")), ("28d", 24 * p("analysis_files.vfd_days"))):
@@ -211,11 +211,11 @@ def window_exposures(days: pl.DataFrame, cohort: pl.DataFrame, trial: str, p: Pa
                 continue
             flag = DELIVERY[done]
             hold = p("sat.delivery_off_min") if trial == "SAT" else p(sbt_minutes[flag])
-            confirmed = timestamp(flag + "_time") + minutes(hold)
+            confirmed = pl.col(flag + "_time") + minutes(hold)
             cols.append(pl.when(eligible.sum() > 0).then(
                 (eligible & (confirmed <= cutoff)).sum() / eligible.sum()
             ).otherwise(0.0).alias(name + "_" + label))
-    return (days.join(cohort.select(ID, pl.col(instant).alias("intubation_time")), on=ID)
+    return (days.join(cohort.select(ID, pl.col(source).alias("intubation_time")), on=ID)
             .group_by(ID).agg(*cols))
 
 
