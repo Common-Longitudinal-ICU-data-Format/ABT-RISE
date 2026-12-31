@@ -228,7 +228,7 @@ def follow_ventilation(candidates, index_episode, resp, adt, p: Params):
     """
     need = p("cohort.min_icu_hours_ventilated")
     imv = resp.filter(pl.col("device_category") == p("imv.imv_device")).group_by(ID).agg(pl.col("recorded_dttm").max().alias("_last_imv"))
-    died = in_hospital_death(p)
+    died = in_hospital_death(p, "episode_start")
     start, stop = pl.col("episode_start"), pl.col("imv_outcome_time")
     ep = (
         candidates.drop("icu_rank", "first_icu_start", "first_icu_end")
@@ -446,11 +446,17 @@ def local_death_time(patient: pl.DataFrame, timezone: str) -> pl.DataFrame:
     return patient.with_columns(instant(pl.col("death_dttm").cast(pl.Datetime("us")), timezone))
 
 
-def in_hospital_death(p: Params) -> pl.Expr:
-    """Discharged as expired, or death within in_hospital_window_hours after discharge."""
+def in_hospital_death(p: Params, intubation: str) -> pl.Expr:
+    """Discharged as expired, or a death recorded within in_hospital_window_hours of discharge.
+
+    After a live discharge, a death recorded longer before it, or before the intubation, cannot be
+    right and is ignored, as in the outcomes (D-49).
+    """
     expired = (pl.col("discharge_category").str.to_lowercase() == p("death.expired_category")).fill_null(False)
     window = pl.duration(hours=p("death.in_hospital_window_hours"))
-    return expired | (pl.col("death_dttm") <= pl.col("discharge_dttm") + window).fill_null(False)
+    death, left = pl.col("death_dttm"), pl.col("discharge_dttm")
+    near_discharge = death.is_between(left - window, left + window) & (death >= pl.col(intubation))
+    return expired | near_discharge.fill_null(False)
 
 
 def death_columns(cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
@@ -459,7 +465,7 @@ def death_columns(cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
     died = pl.col("death_dttm")
     return cohort.with_columns(
         (expired | died.is_not_null()).cast(pl.Int8).alias("death_flag"),
-        in_hospital_death(p).cast(pl.Int8).alias("death_in_hosp"),
+        in_hospital_death(p, "intubation_time").cast(pl.Int8).alias("death_in_hosp"),
         (hours(died - pl.col("intubation_time")) / 24).alias("days_to_death"),
     )
 

@@ -203,6 +203,8 @@ if (length(errors) > 0) {
       " to confirm which files were produced.", .reset, "\n", sep = "")
   cat("   ", .red, "Contact the coordinating center if errors persist.",
       .reset, "\n\n", sep = "")
+  # Tell run_all.sh and run_all.ps1 that the step failed. An RStudio session stays open.
+  if (!interactive()) quit(save = "no", status = 1)
 } else {
   cat("All scripts completed successfully.\n")
   cat("Outputs are in:", out_dir, "\n\n")

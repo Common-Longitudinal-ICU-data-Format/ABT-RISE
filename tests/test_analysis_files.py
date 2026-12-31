@@ -191,6 +191,15 @@ def test_two_death_sources_are_combined_and_nobody_is_dropped(category, death, d
     assert row["VFD_28_linked"] is not None
 
 
+def test_the_day_of_the_linked_death():
+    """Discharged 120 h after intubation. The day is that of the death which counts, also after day 28."""
+    def day(category, death):
+        return score([(0, 96)], 120, category, death)[0]["days_to_death_linked"]
+    assert day("Expired", 60) == 5 and day("Expired", None) == 5     # the expired discharge is the death
+    assert day("Home", 144) == 6 and day("Home", 720) == 30
+    assert day("Home", 60) is None and day("Home", None) is None     # a wrong record, and no record
+
+
 @pytest.mark.parametrize("death, died", [(-1, 0), (1, 1)])
 def test_a_recorded_death_before_the_intubation_is_a_wrong_record(death, died):
     """Discharged alive 20 h after intubation, so the 24 h window alone would accept the first one."""

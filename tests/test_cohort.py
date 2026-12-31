@@ -52,6 +52,19 @@ def follow(resp, stays, p=P, discharge=t(20), died=None, category="Home"):
     return members, nodes, index
 
 
+@pytest.mark.parametrize("category, death, died", [
+    ("Home", t(3, 20), 1), ("Home", t(3, 4), 1),      # within 24 h of the discharge, after or before it
+    ("Home", t(4, 20), 0), ("Home", t(2, 10), 0),     # later than that, or days before a live discharge
+    ("Home", t(3, 1), 0),                             # within 24 h, but before the intubation
+    ("Expired", t(2, 10), 1), ("Expired", None, 1), ("Home", None, 0),
+])
+def test_in_hospital_death(category, death, died):
+    """Intubated on day 3 at 02:00, discharged at 18:00."""
+    row = frame([{"hospitalization_id": "H1", "intubation_time": t(3, 2), "discharge_dttm": t(3, 18),
+                  "discharge_category": category, "death_dttm": death}], "intubation_time", "discharge_dttm", "death_dttm")
+    assert rules.death_columns(row, P)["death_in_hosp"].to_list() == [died]
+
+
 def day_table(resp, icu_start, icu_end, p=P, **stay):
     members, _, index = follow(resp, [(icu_start, icu_end)], p, **stay)
     vent = rules.first_episode(index, resp, members, p).drop("admission_dttm", strict=False)
@@ -158,6 +171,8 @@ def test_a_second_ventilation_does_not_replace_a_short_first_one():
     (None, dict(discharge=t(3, 18), died=t(3), category="Expired"), "died on ventilator", t(3, 11)),
     (None, dict(discharge=t(3, 18)), "discharged on ventilator", t(3, 18)),
     (None, dict(discharge=t(9)), "end not charted", t(3, 11)),
+    (None, dict(discharge=t(3, 18), died=t(4, 8)), "died on ventilator", t(4, 8)),                 # 14 h after a live discharge
+    (None, dict(discharge=t(3, 18), died=t(2, 5)), "discharged on ventilator", t(3, 18)),          # 37 h before it: cannot be right
 ])
 def test_outcome_of_the_ventilation(after, stay, outcome, when):
     parts = [hourly(t(2, 2), t(3, 12), "imv")] + ([hourly(t(3, 12), t(3, 15), after)] if after else [])

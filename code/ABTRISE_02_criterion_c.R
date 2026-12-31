@@ -212,7 +212,8 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     n_hosp        <- n_distinct(df_a2$hospitalization_id)
     cat("    Eligible days (complete pairs):", n_eligible,
         "| Hospitalizations:", n_hosp, "\n")
-    if (n_eligible < 20 | n_hosp < 5) {
+    too_few <- n_eligible < 20 | n_hosp < 5
+    if (too_few) {
       cat("    WARNING: Insufficient data to run bootstrap reliably\n")
       cat("    (need >= 20 eligible days and >= 5 hospitalizations).\n")
       cat("    Point estimates only; CIs set to NA.\n\n")
@@ -316,7 +317,9 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
              n_eligible_days   = n_eligible,
              n_hospitalizations = n_hosp,
              B_bootstrap       = B_BOOTSTRAP,
-             bootstrap_note    = "") %>%
+             ci_lo             = if (too_few) NA_real_ else ci_lo,
+             ci_hi             = if (too_few) NA_real_ else ci_hi,
+             bootstrap_note    = if (too_few) "Too few days or hospitalizations for a confidence interval" else "") %>%
       select(trial, sensitivity_label, ref_var, idx_var, metric,
              estimate, ci_lo, ci_hi, n_boot_valid,
              n_eligible_days, n_hospitalizations, B_bootstrap,

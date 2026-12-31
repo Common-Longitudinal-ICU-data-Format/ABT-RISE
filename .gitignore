@@ -9,6 +9,8 @@ output_phi/
 output_to_share/
 
 *.pyc
+.Rhistory
+run_log_*.log
 *.py.json
 
 # Local working area (never commit)

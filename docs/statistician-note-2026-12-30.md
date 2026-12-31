@@ -1,18 +1,18 @@
-# Note for the statistician: what changed on 2026-12-30 and why
+# Note for the statistician: what changed on 2026-12-30 and 2026-12-31, and why
 
 This covers the pull request [ABT-RISE #6](https://github.com/Common-Longitudinal-ICU-data-Format/ABT-RISE/pull/6) and its companion in CLIF Compass. Nothing here was run on patient data. The pull request waits for your review.
 
 ## The short version
 
-Your analysis plan v8 decides the models. An earlier commit of this pull request had replaced the two-part VFD-28 model with a linear model. That is undone: `ABTRISE_345_outcomes_c.R` is the script of the `methodology-v8-cohort` branch again, with one new closing section (4.7) of sensitivity analyses. What did change is the outcome definition (VFD-28), four rules of the SAT and SBT signatures, and how two death sources are combined.
+Your analysis plan v8 decides the models. An earlier commit of this pull request had replaced the two-part VFD-28 model with a linear model. That is undone: `ABTRISE_345_outcomes_c.R` is the script of the `methodology-v8-cohort` branch again, with one new closing section (4.7) of sensitivity analyses. An audit on 2026-12-31 then found places where the scripts did not do what the plan says. Those are corrected, and section 5 lists each one. **Please check them.** What also changed is the outcome definition (VFD-28), four rules of the SAT and SBT signatures, and how two death sources are combined.
 
 ## 1. What stays exactly as in your plan
 
 | Item | Status |
 |---|---|
-| A3: discrete-time logistic regression and Fine–Gray, co-primary; cause-specific Cox, secondary | Unchanged script |
-| A4: two-part model, mixed logistic for alive at 28 days and mixed negative binomial for VFD-28 among survivors | Unchanged script |
-| A5: zero-truncated negative binomial for ICU stay, mixed logistic for mortality | Unchanged script |
+| A3: discrete-time logistic regression and Fine–Gray, co-primary; cause-specific Cox, secondary | Same models. Event coding corrected, hospital number removed from Fine–Gray (section 5) |
+| A4: two-part model, mixed logistic for alive at 28 days and mixed negative binomial for VFD-28 among survivors | Same models. Age, sex and CCI added (section 5) |
+| A5: zero-truncated negative binomial for ICU stay, mixed logistic for mortality | Same models. Age, sex and CCI added, response is in-hospital death (section 5) |
 | Flowsheet label: 1 for a charted delivery, 0 otherwise, on every ventilator day; charted days only as sensitivity (2S5, 2S6) | Unchanged |
 | FiO2, PEEP or SpO2 not charted passes | Unchanged |
 
@@ -45,10 +45,41 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 1. **Negative binomial for survivor VFDs.** Survivors' VFDs are left-skewed (most are near 20 to 27). Lo 2025 notes a negative binomial fits that poorly and used a beta-binomial. A 2025 simulation found the count part of hurdle negative binomial models rejected too rarely (2.5% at a nominal 5%) and recommended a multistate model (Renard Triché 2025). Please check the fit. Modeling ventilator days among survivors instead would keep your two-part structure with a shape the model suits.
 2. **Whole days.** The setup script takes `floor()` of the exact VFD-28 for your count model, because `nbinom2` warns on non-integer counts. Is that the rounding you want?
 3. **The reference "Hajage, NEJM Evidence 2025".** PubMed lists no article by Hajage in NEJM Evidence. Hajage 2025 is in AJRCCM and is about multistate models. Which paper did you mean?
-4. **Your 2026-12-08 scripts.** The scripts in the repository predate them: no time-zero covariates, no 12-hour rule for a live extubation, no multiple imputation, and the Fine–Gray model competes with any recorded death. We left all of that alone. Please send your versions; section 4.7 and the three setup changes below move over unchanged.
+4. **Your 2026-12-08 scripts.** The scripts in the repository predate them. We corrected what gave a wrong number and had one clear answer in the plan (section 5). We did not write the rest: time-zero covariates, ICU type, multiple imputation, the charted-days A2 sensitivities (2S5, 2S6), the model specification files and the covariate checks. Until your versions are here, A3 Fine–Gray, A4 and A5 still adjust for episode means, which can follow the exposure. Please send them; section 4.7, `code/helper/plan.R` and the changes below move over.
 5. **Specification version.** The definitions changed, so the coordinating center should not pool these results with ones made under specification 2026-12-08.
 
-## 5. The three places the setup script changed
+## 5. What changed in the R scripts
+
+### Corrected on 2026-12-31, after the audit
+
+| Where | Before | Now, as in the plan |
+|---|---|---|
+| A4 and A5, all models | Age, sex and CCI were required to enter the data set but were missing from the formulas | In the formulas, also in the sensitivities and under age 65 |
+| A3, live extubation | Any extubation was the event | An extubation with death before it or within 12 hours after it is a terminal extubation. Fine–Gray counts it as death, the day-level models censor it |
+| A3 Fine–Gray, after day 28 | An extubation or a death after day 28 was moved to day 28 and counted | Censored at day 28 |
+| A3, day of death | `days_to_death == vent_day`, a fraction against a whole number, so no death ever matched | `vent_day - 1 < days_to_death_linked <= vent_day` |
+| A3, time of death | The recorded time, also when it lies before the intubation | The linked death of D-49 (`days_to_death_linked`, new in File 2) |
+| A3 Fine–Gray, hospital | `crr()` read `cluster(hospital_id)` as a covariate, the hospital number | No hospital term |
+| A3, cumulative incidence files | Held the regression coefficients | Aalen–Johansen estimate for each whole day, 0 to 28 (`survfit`, the same estimate as `cuminc`, which stops when nobody died) |
+| A5 mortality | Any recorded death, under the title in-hospital mortality | `death_in_hosp`. Any recorded death goes to `A5_mortality_anydeath_coefs.csv` |
+| Table 1 | "Extubated within 28d" held any extubation, "In-hospital death" any recorded death | Each row holds what its label says |
+| A6, risk-adjusted rate | For a patient with age, FiO2 and PEEP of 0 | For a patient at the site medians (`ref_rate`) |
+| A6, percent male | Always 0: it looked for `M`, the data say `Male` | Correct share |
+| A6, funnel center and ranking line | Unweighted mean of the hospital rates | Pooled rate |
+| A2, confidence intervals | Computed below 20 days or 5 hospitalizations, although the script says they are not | Empty, with the reason in `bootstrap_note` |
+
+Points for you that we did not change:
+
+- **Exposure after the outcome.** The A4 and A5 delivery proportions use the whole ventilation, so they include days after day 28 (A4) and after the ICU stay (A5). `SAT_prop_final_primary_28d` and its siblings are in File 2.
+- **Standard errors.** With `exponentiate = TRUE`, `broom` keeps the log-scale standard error and `broom.mixed` multiplies it by the estimate. Pool from the confidence limits, or from the log scale, not from `std.error`.
+- **Patient ICC in A6.** It is 1 when each patient has one day, so it does not measure what its name says.
+- **A6 hospital agreement (CCC).** A hospital that never charts a trial enters with a flowsheet rate of 0, because the label is 0 and never empty.
+- **One model that cannot be fitted stops the outcome script.** This happens when almost nobody has the outcome, for example in the group under age 65 at a small site. The run now ends with an error instead of reporting success, but the analyses after that model are missing.
+- **`ABTRISE_06_benchmarking_c.R` needs the outcome script first.** Its flow diagram reads `df_dt` from it. `ABTRISE_run_all.R` runs both.
+- **Small groups.** Some shared files have a row for a hospital and age group with a single patient. The plan has no minimum group size. The PI needs to set one.
+- **Fixed captions.** Some figures state a finding (for example an IRR of 1.29) whatever the data show.
+
+### Changed on 2026-12-30, in the setup script
 
 - `VFD_28` and `death_28d` are set from the linked endpoint, with `floor()` for the count model. The disposition values stay available as `VFD_28_disposition` and `death_28d_disposition`. `alive_28d` and `survivor_28d` now mean alive at day 28 by `death_28d`. Before, they used `death_flag`, any recorded death.
 - A vasopressor at a dose that is not known counts as a vasopressor in the `NEE_prior` and `NEE_mean` recodes. Before, it read as no vasopressor.
@@ -56,9 +87,9 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 
 ## 6. How it was checked
 
-- 282 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and checks that the four analysis scripts parse and still hold the two-part model.
-- The same 3,000 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
-- The whole pipeline ran once end to end on the synthetic CLIF release (synth_clif_10k) on 2026-12-31: steps 01 to 05, then `ABTRISE_run_all.R`. Setup, A3, A4 with section 4.7, A5, the age-under-65 analyses and A6 completed. Your models were fitted there, on synthetic patients only. They have not been fitted on site data.
+- 293 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and `code/helper/plan.R`, and checks that the four analysis scripts parse and still hold the two-part model.
+- The same 4,500 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
+- Steps 01 to 05 ran on the synthetic CLIF release (synth_clif_10k) on 2026-12-31 with the final code. That release has almost no usable death times, so the alive-at-28-days model cannot be fitted on it, and it has no flowsheet data. The R scripts therefore ran on a copy with four made-up hospitals, made-up deaths and made-up flowsheet entries. All four scripts completed. `epiR` could not be installed there, so a simple stand-in computed the CCC. The models have not been fitted on site data.
 
 ## 7. What that synthetic run showed
 

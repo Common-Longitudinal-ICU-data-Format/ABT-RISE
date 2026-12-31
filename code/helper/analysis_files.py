@@ -169,6 +169,7 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
                    conflict.alias("death_time_conflict"),
                    pl.when(valid).then((linked <= cutoff).fill_null(False).cast(pl.Int8))
                    .alias("death_28d_linked"),
+                   pl.when(valid).then(_days(linked - start)).alias("days_to_death_linked"),
                    pl.when(valid).then(pl.when(died).then(pl.lit("died")).when(success).then(pl.lit("extubated"))
                                        .otherwise(pl.lit("censored"))).alias("liberation_event"),
                    pl.when(valid).then(_days(pl.when(success).then("_final").otherwise(stop) - start)).alias("liberation_time"),
@@ -255,7 +256,7 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
             "death_flag", "days_to_death", "extubation_flag", "time_to_extubation",
             "VFD_28", "death_28d", "vfd_incomplete", "liberation_event", "liberation_time",
             pl.lit(p("analysis_files.landmark_hours")).alias("landmark_hours"),
-            "death_time_conflict", "death_28d_linked", "VFD_28_linked", "discharge_dttm", "index_imv_hours",
+            "death_time_conflict", "death_28d_linked", "days_to_death_linked", "VFD_28_linked", "discharge_dttm", "index_imv_hours",
             *(pl.lit(v).alias(k) for k, v in flowsheet.items()),
             "death_in_hosp", "discharge_category",
             pl.col("intubation_time").alias("intubation_dttm"), "extubation_method",

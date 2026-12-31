@@ -66,7 +66,9 @@ cat("============================================================\n\n")
 
 # --- 3.1 Discrete-time dataset construction -----------------------------------
 # One row per patient per vent_day up to day 28 or first event
-# Extubation day included as final row (extubated = 1 allowed on same day as SAT/SBT)
+# Extubation day included as final row (extubation allowed on same day as SAT/SBT)
+# Event: extub_live. An extubation with death before it or within 12 h after it is
+# a terminal extubation: it ends the rows but is not an event (code/helper/plan.R)
 # Death treated as censoring in primary discrete-time model
 # (competing risk addressed directly in Fine-Gray secondary)
 
@@ -109,10 +111,10 @@ cat("Discrete-time dataset:    ", nrow(df_dt), "person-day rows\n")
 cat("Unique hospitalizations:  ",
     n_distinct(df_dt$hospitalization_id), "\n")
 cat("Extubation events:        ",
-    sum(df_dt$extubated, na.rm = TRUE), "\n\n")
+    sum(df_dt$extub_live, na.rm = TRUE), "\n\n")
 
 # --- 3.2 PRIMARY: Discrete-time logistic regression --------------------------
-# glmer: extubated ~ SAT + SBT + ns(vent_day,3) + time-varying covariates
+# glmer: extub_live ~ SAT + SBT + ns(vent_day,3) + time-varying covariates
 #                  + baseline covariates (age, sex, CCI; hospital_type/
 #                    location_type removed -- collinear with (1|hospital_id),
 #                    Thread 4 amendment) + (1|hospital_id)
@@ -145,7 +147,7 @@ f_dt_primary <- reformulate(
     covariates_baseline_dt,
     if (!single_hospital) re_hosp
   ),
-  response = "extubated"
+  response = "extub_live"
 )
 cat("Formula:\n"); print(f_dt_primary); cat("\n")
 
@@ -229,7 +231,7 @@ df_cox <- df_dt %>%
   mutate(
     tstart   = vent_day - 1,
     tstop    = vent_day,
-    event_cs = as.integer(extubated == 1 & died_today == 0)
+    event_cs = extub_live
   )
 
 # Apply single-level factor check to Cox covariates
@@ -280,12 +282,11 @@ tidy_cox %>%
 cat("\n")
 
 # --- 3.4 SECONDARY: Fine-Gray subdistribution hazard (File 2) ----------------
-# One row per patient; competing risks: extubated (1) vs died (2)
+# One row per patient; competing risks: live extubation (1) vs death within 28 days (2)
 # Exposure: SAT_prop_final_primary, SBT_prop_final_2min (episode-level summary)
 # Cannot take true time-varying covariates -- episode means used
-# cluster() term dropped for single-hospital sites
-# hospital_type/location_type removed as covariates -- collinear with
-# cluster(hospital_id) term (Thread 4 amendment)
+# No hospital term at any site (plan v8). crr() has no cluster(): it read
+# cluster(hospital_id) as one more covariate, the hospital number.
 # NEE_mean excluded -- redundant with SOFA_mean
 
 cat("-- 3.4 Secondary: Fine-Gray subdistribution hazard\n")
@@ -294,21 +295,11 @@ df_fg <- df_hosp %>%
     !is.na(SAT_prop_final_primary), !is.na(SBT_prop_final_2min),
     !is.na(age), !is.na(sex), !is.na(CCI),
     !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
-    !is.na(sedation_mean)
+    !is.na(sedation_mean),
+    !is.na(event_fg)      # event_fg and time_fg: code/helper/plan.R
     # NOTE: do NOT filter on !is.na(time_to_extubation) --
     # deaths and censored patients have NA here and must be retained
     # for the competing risk structure to work correctly
-  ) %>%
-  mutate(
-    # Build time_fg: use time_to_extubation for extubated patients,
-    # days_to_death for competing event patients,
-    # n_vent_days capped at 28 for censored patients
-    time_fg = case_when(
-      extubation_flag == 1              ~ pmin(time_to_extubation, 28),
-      death_flag == 1                   ~ pmin(days_to_death, 28),
-      TRUE                              ~ pmin(n_vent_days, 28)
-    )
-    # event_fg already constructed correctly in Section 2.5 -- do not rebuild
   )
 cat("Fine-Gray dataset:        ", nrow(df_fg), "patients\n")
 cat("Event distribution:\n")
@@ -338,8 +329,7 @@ if (length(covars_episode_fg) < 7) {
 fg_rhs <- c(
   "SAT_prop_final_primary",
   "SBT_prop_final_2min",
-  covars_episode_fg,
-  if (!single_hospital) "cluster(hospital_id)"
+  covars_episode_fg
 )
 
 fg_formula <- as.formula(
@@ -374,22 +364,7 @@ cat("\n")
 
 # Cumulative incidence curve data
 
-cif_data <- tryCatch({
-  # Extract predicted cumulative incidence at observed times
-  # ntime = NULL returns all unique event times in the dataset
-  tidy_cif <- tidycmprsk::tidy(fit_fg)
-  as.data.frame(tidy_cif)
-}, error = function(e) {
-  cat("NOTE: CIF extraction via tidy() failed:", conditionMessage(e), "\n")
-  cat("  Trying alternative extraction via fit_fg object slots...\n")
-  # Fallback: extract from the underlying cmprsk object if accessible
-  if (!is.null(fit_fg$cmprsk)) {
-    as.data.frame(fit_fg$cmprsk$uftime)
-  } else {
-    cat("  CIF data not extractable -- exporting empty placeholder.\n")
-    tibble::tibble(note = "CIF extraction failed; rerun with tidycmprsk >= 1.1.0")
-  }
-})
+cif_data <- daily_incidence(df_fg)
 
 cat("Cumulative incidence curve data extracted:", nrow(cif_data), "rows.\n\n")
 
@@ -476,7 +451,7 @@ run_dt_sensitivity <- function(sat_var, sbt_var, label, data) {
       covariates_baseline_s,
       if (!single_hospital) re_hosp
     ),
-    response = "extubated"
+    response = "extub_live"
   )
   
   sens_warnings <- character(0)
@@ -586,7 +561,7 @@ f_dt_nore <- reformulate(
     "ns(vent_day, df = 3)",
     covariates_tv_dt, covariates_baseline_dt
   ),
-  response = "extubated"
+  response = "extub_live"
 )
 
 fit_dt_nore_warnings <- character(0)
@@ -670,7 +645,7 @@ cat("Median VFD_28 [IQR]:          ",
 
 # Shared covariate vector for Analysis 4 and 5
 # hospital_type and location_type removed (Thread 4 amendment); NEE_mean removed (Q7)
-covars_episode <- covariates_mean   # defined in Section 2.9
+covars_episode <- c(covariates_baseline, covariates_mean)   # both defined in Section 2.9
 
 # --- 4.1 Part 1: Mixed-effects logistic -- alive at 28 days -------------------
 
@@ -1166,7 +1141,7 @@ df_a5 <- df_hosp %>%
     !is.na(age), !is.na(sex), !is.na(CCI),
     !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
     !is.na(sedation_mean),                            # NEE_mean excluded -- see note above
-    !is.na(ICU_LOS), !is.na(death_flag),
+    !is.na(ICU_LOS), !is.na(death_in_hosp),
     ICU_LOS >= 1    # Structural constraint: LOS >= 1 by cohort definition
   )
 
@@ -1195,7 +1170,7 @@ waterfall <- log_step(waterfall, "5_complete_case_A5",
                       "Complete case filter: Analysis 5 model covariates (NEE_mean excluded -- redundant with SOFA_mean)")
 
 cat("Analysis 5 dataset:       ", nrow(df_a5), "hospitalizations\n")
-cat("Deaths:                   ", sum(df_a5$death_flag), "\n")
+cat("Deaths:                   ", sum(df_a5$death_in_hosp), "\n")
 cat("Median ICU LOS [IQR]:     ",
     median(df_a5$ICU_LOS), "[",
     quantile(df_a5$ICU_LOS, 0.25), "-",
@@ -1306,6 +1281,9 @@ cat("  Acknowledged as survivor bias per Q8 team decision. No model change.\n\n"
 # hospital_type/location_type removed as covariates (Thread 4 amendment)
 # NEE_mean removed (Q7)
 
+# Response: in-hospital death, as in the plan. Any recorded death is the sensitivity
+# (5.2b): it includes deaths long after discharge.
+
 cat("-- 5.2 Mortality: Mixed-effects logistic regression\n")
 
 # Apply single-level factor check
@@ -1324,7 +1302,7 @@ f_a5_mort <- reformulate(
     covars_episode_a5mort,
     if (!single_hospital) re_hosp
   ),
-  response = "death_flag"
+  response = "death_in_hosp"
 )
 
 cat("Formula:\n"); print(f_a5_mort); cat("\n")
@@ -1363,6 +1341,27 @@ tidy_a5_mort %>%
   select(term, estimate, conf.low, conf.high, p.value) %>%
   print()
 cat("\n")
+
+# --- 5.2b SENSITIVITY: any recorded death ------------------------------------
+
+cat("-- 5.2b Sensitivity: any recorded death\n")
+
+fit_a5any_warnings <- character(0)
+
+fit_a5_any <- withCallingHandlers(
+  update(fit_a5_mort, death_flag ~ .),
+  warning = function(w) {
+    fit_a5any_warnings <<- c(fit_a5any_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+
+tidy_a5_any <- if (single_hospital) {
+  broom::tidy(fit_a5_any, conf.int = TRUE, exponentiate = TRUE)
+} else {
+  broom.mixed::tidy(fit_a5_any, conf.int = TRUE, exponentiate = TRUE,
+                    effects = "fixed")
+}
 
 # --- 5.3 Analysis 5 two-panel figure ------------------------------------------
 # Panel A: IRRs for ICU LOS from ZTNB
@@ -1453,7 +1452,7 @@ run_a5_sensitivity <- function(sat_var, sbt_var, label, data) {
   f_mort <- reformulate(
     termlabels = c(sat_var, sbt_var, covars_ep_s,
                    if (!single_hospital) re_hosp),
-    response = "death_flag"
+    response = "death_in_hosp"
   )
   
   wl <- wm <- character(0)
@@ -1546,6 +1545,14 @@ export_csv(
 )
 
 export_csv(
+  tidy_a5_any %>% mutate(model       = "A5_mortality_anydeath",
+                         warnings    = paste(fit_a5any_warnings, collapse = "; "),
+                         single_hosp = single_hospital,
+                         n_hospitals = n_hospitals),
+  "A5_mort_outcomes/models", "A5_mortality_anydeath_coefs.csv"
+)
+
+export_csv(
   results_5_sensitivity %>% mutate(analysis = "A5"),
   "A5_mort_outcomes/models", "A5_sensitivity_coefs.csv"
 )
@@ -1595,7 +1602,7 @@ tidy_a5los_nore <- broom::tidy(fit_a5los_nore, conf.int = TRUE,
 f_a5mort_nore <- reformulate(
   termlabels = c("SAT_prop_final_primary", "SBT_prop_final_2min",
                  covars_episode_a5mort),
-  response = "death_flag"
+  response = "death_in_hosp"
 )
 
 fit_a5mort_nore_warnings <- character(0)
@@ -1721,7 +1728,7 @@ df_a5_u65 <- df_hosp_u65 %>%
     !is.na(SAT_prop_final_primary), !is.na(SBT_prop_final_2min),
     !is.na(age), !is.na(sex), !is.na(CCI),
     !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
-    !is.na(sedation_mean), !is.na(ICU_LOS), !is.na(death_flag),
+    !is.na(sedation_mean), !is.na(ICU_LOS), !is.na(death_in_hosp),
     ICU_LOS >= 1
   ) %>%
   # Mirrors primary A5 coercion: ceiling() for truncated_nbinom2 compatibility
@@ -1747,7 +1754,7 @@ f_dt_u65 <- reformulate(
     covariates_baseline_u65,
     if (!single_hospital) re_hosp
   ),
-  response = "extubated"
+  response = "extub_live"
 )
 
 sa_dt_u65_warnings <- character(0)
@@ -1793,7 +1800,7 @@ df_cox_u65 <- df_dt_u65 %>%
   mutate(
     tstart   = vent_day - 1,
     tstop    = vent_day,
-    event_cs = as.integer(extubated == 1 & died_today == 0)
+    event_cs = extub_live
   )
 
 covariates_tv_cox_u65       <- drop_single_level(covariates_tv,       df_cox_u65)
@@ -1852,17 +1859,10 @@ df_fg_u65 <- df_hosp_u65 %>%
     !is.na(SAT_prop_final_primary), !is.na(SBT_prop_final_2min),
     !is.na(age), !is.na(sex), !is.na(CCI),
     !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
-    !is.na(sedation_mean)
+    !is.na(sedation_mean),
+    !is.na(event_fg)
     # NOTE: do NOT filter on !is.na(time_to_extubation) -- deaths and
     # censored patients have NA here and must be retained (see Section 3.4)
-  ) %>%
-  mutate(
-    time_fg = case_when(
-      extubation_flag == 1 ~ pmin(time_to_extubation, 28),
-      death_flag == 1      ~ pmin(days_to_death, 28),
-      TRUE                 ~ pmin(n_vent_days, 28)
-    )
-    # event_fg already constructed in Section 2.5 -- do not rebuild
   )
 
 cat("SA A3 Fine-Gray (age < 65) dataset:", nrow(df_fg_u65), "patients\n")
@@ -1888,8 +1888,7 @@ if (length(covars_episode_fg_u65) < 7) {
 fg_rhs_u65 <- c(
   "SAT_prop_final_primary",
   "SBT_prop_final_2min",
-  covars_episode_fg_u65,
-  if (!single_hospital) "cluster(hospital_id)"
+  covars_episode_fg_u65
 )
 
 fg_formula_u65 <- as.formula(
@@ -1923,18 +1922,7 @@ tidy_fg_u65 %>%
 cat("\n")
 
 # Cumulative incidence curve data (age < 65) -- mirrors Section 3.4
-cif_data_u65 <- tryCatch({
-  tidy_cif_u65 <- tidycmprsk::tidy(fit_fg_u65)
-  as.data.frame(tidy_cif_u65)
-}, error = function(e) {
-  cat("NOTE: SA_age65 CIF extraction via tidy() failed:",
-      conditionMessage(e), "\n")
-  if (!is.null(fit_fg_u65$cmprsk)) {
-    as.data.frame(fit_fg_u65$cmprsk$uftime)
-  } else {
-    tibble::tibble(note = "CIF extraction failed; rerun with tidycmprsk >= 1.1.0")
-  }
-})
+cif_data_u65 <- daily_incidence(df_fg_u65)
 
 cat("SA_age65 cumulative incidence curve data extracted:",
     nrow(cif_data_u65), "rows.\n\n")
@@ -2056,7 +2044,7 @@ covars_a5mort_u65 <- drop_single_level(covars_episode, df_a5_u65)
 f_a5mort_u65 <- reformulate(
   termlabels = c("SAT_prop_final_primary", "SBT_prop_final_2min",
                  covars_a5mort_u65, if (!single_hospital) re_hosp),
-  response = "death_flag"
+  response = "death_in_hosp"
 )
 
 sa_a5mort_u65_warnings <- character(0)

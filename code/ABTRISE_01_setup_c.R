@@ -202,6 +202,7 @@ cat("-- Section 1: Loading data files\n")
 df_pp_raw   <- read_parquet(file.path(data_dir, "file1_person_period.parquet"))
 #hosp: one row per patient (current hospitalization)
 source(here::here("code", "helper", "outcomes.R"))
+source(here::here("code", "helper", "plan.R"))
 df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.parquet"))
 
 # Step 05 ships two 28-day endpoints (docs/outcomes.md):
@@ -210,7 +211,7 @@ df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.par
 #   disposition  expired discharge within 28 days: the endpoint shared with CLIF Compass.
 # The plan's models use the linked endpoint. Its count model (A4 Part 2) needs whole
 # days, so VFD_28 is the number of complete ventilator-free days.
-if (!all(c("death_28d_linked", "VFD_28_linked") %in% names(df_hosp_raw)))
+if (!all(c("death_28d_linked", "days_to_death_linked", "VFD_28_linked") %in% names(df_hosp_raw)))
   stop("File 2 has no linked 28-day endpoint: run step 05 again")
 df_hosp_raw <- df_hosp_raw %>%
   mutate(death_28d_disposition = death_28d,
@@ -436,6 +437,10 @@ export_csv(impossible_all, "diagnostics", "impossible_values.csv")
 
 # --- 2.4 Person-period file prep (File 1) ------------------------------------
 cat("-- 2.4 Person-period file preparation\n")
+
+# The events of Analysis 3: live extubation, death (code/helper/plan.R)
+df_hosp_raw <- episode_events(df_hosp_raw)
+
 df_pp <- df_pp_raw %>%
   filter(vent_day >= 1, vent_day <= 28) %>%
   left_join(
@@ -443,9 +448,8 @@ df_pp <- df_pp_raw %>%
       select(hospitalization_id, death_flag, days_to_death, age, sex, CCI),
     by = "hospitalization_id"
   ) %>%
+  day_events(df_hosp_raw) %>%
   mutate(
-    died_today             = case_when(
-      death_flag == 1 & days_to_death == vent_day ~ 1L, TRUE ~ 0L),
     extubated              = as.integer(extubated),
     SAT_delivered_primary  = as.integer(SAT_delivered_primary),
     SBT_delivered_2min     = as.integer(SBT_delivered_2min),
@@ -472,7 +476,8 @@ waterfall <- log_step(waterfall, "3_vent_day_filter",
 cat("File 1 after prep:", nrow(df_pp), "person-days,",
     n_distinct(df_pp$hospitalization_id), "hospitalizations,",
     n_distinct(df_pp$hospital_id), "hospitals\n")
-cat("Extubation events:", sum(df_pp$extubated,            na.rm = TRUE), "\n")
+cat("Extubation events:", sum(df_pp$extubated,            na.rm = TRUE),
+    "of which live:", sum(df_pp$extub_live, na.rm = TRUE), "\n")
 cat("Death events:     ", sum(df_pp$died_today,           na.rm = TRUE), "\n")
 cat("SAT-eligible days:", sum(df_pp$SAT_eligible == 1,    na.rm = TRUE), "\n")
 cat("SBT-eligible days:", sum(df_pp$SBT_eligible == 1,    na.rm = TRUE), "\n")
@@ -494,14 +499,7 @@ df_hosp <- df_hosp_raw %>%
     NEE_mean        = if_else(coalesce(NEE_mean, 0) == 0 & coalesce(NEE_unknown_mean, 0) == 0, 0L, 1L),
     # Derived flag: age < 65 (used in SA sensitivity analysis and Table 1)
     age_u65         = as.integer(age < 65),
-    event_fg        = factor(
-      case_when(
-        extubation_flag == 1 ~ "extubated",
-        death_flag == 1      ~ "died",
-        TRUE                 ~ "censored"
-      ),
-      levels = c("censored", "extubated", "died")
-    )
+    extubated_28d   = as.integer(extubation_flag == 1 & coalesce(time_to_extubation <= 28, FALSE))
   )
 
 # mv_count range check -- flag implausible values (count must be >= 1 by
@@ -1518,17 +1516,17 @@ build_t1_rows <- function(d_all, d_sat, d_sbt, d_either,
             med_iqr(d_either$VFD_28), indent = TRUE),
 
   build_row("Extubated within 28d, n (%)",
-            n_pct(d_all$extubation_flag, n_overall),
-            n_pct(d_sat$extubation_flag, n_sat_elig),
-            n_pct(d_sbt$extubation_flag, n_sbt_elig),
-            n_pct(d_either$extubation_flag, n_either),
+            n_pct(d_all$extubated_28d, n_overall),
+            n_pct(d_sat$extubated_28d, n_sat_elig),
+            n_pct(d_sbt$extubated_28d, n_sbt_elig),
+            n_pct(d_either$extubated_28d, n_either),
             indent = TRUE),
 
   build_row("In-hospital death, n (%)",
-            n_pct(d_all$death_flag, n_overall),
-            n_pct(d_sat$death_flag, n_sat_elig),
-            n_pct(d_sbt$death_flag, n_sbt_elig),
-            n_pct(d_either$death_flag, n_either),
+            n_pct(d_all$death_in_hosp, n_overall),
+            n_pct(d_sat$death_in_hosp, n_sat_elig),
+            n_pct(d_sbt$death_in_hosp, n_sbt_elig),
+            n_pct(d_either$death_in_hosp, n_either),
             indent = TRUE)
 
 ) %>%

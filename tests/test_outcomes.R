@@ -4,6 +4,7 @@
 library(dplyr)
 library(survival)
 source("code/helper/outcomes.R")
+source("code/helper/plan.R")
 set.seed(20261230)
 
 # ---- 600 patients in 20 hospitals ----------------------------------------------
@@ -96,10 +97,46 @@ daily <- summarise_delivery_by_day(data.frame(vent_day = 1, SAT_eligible = c(0, 
                   SBT_delivered_2min = 0, SBT_delivered_5min = 0))
 stopifnot(daily$rate_SAT_primary == 100, is.na(daily$rate_SBT_2min))
 
+# ---- extubation and death in Analysis 3 -------------------------------------------
+patients <- tibble::tribble(
+  ~who,                              ~time_to_extubation, ~days_to_death_linked, ~event,      ~time,
+  "extubated alive",                 5,                   NA,                    "extubated", 5,
+  "extubated, died a week later",    5,                   12,                    "extubated", 5,
+  "extubated, died 12 h later",      5,                   5.5,                   "died",      5.5,
+  "extubated, died 13 h later",      5,                   5.55,                  "extubated", 5,
+  "died on the ventilator",          NA,                  9.2,                   "died",      9.2,
+  "died after day 28",               NA,                  40,                    "censored",  28,
+  "extubated after day 28",          30,                  NA,                    "censored",  28,
+  "extubated on day 27.8, died 28.1", 27.8,               28.1,                  "censored",  28,
+  "still ventilated at discharge",   NA,                  NA,                    "censored",  7,
+  "outcome not known",               NA,                  NA,                    NA,          NA)
+patients$hospitalization_id <- seq_len(nrow(patients))
+patients$extubation_flag <- as.integer(!is.na(patients$time_to_extubation))
+patients$n_vent_days <- 7
+patients$death_28d <- as.integer(coalesce(patients$days_to_death_linked <= 28, FALSE))
+patients$death_28d[patients$who == "outcome not known"] <- NA
+coded <- episode_events(patients)
+stopifnot(identical(as.character(coded$event_fg), patients$event), isTRUE(all.equal(coded$time_fg, patients$time)))
+
+curve <- daily_incidence(coded[!is.na(coded$event_fg), ])                  # 9 patients: 3 live extubations, 2 deaths
+at_28 <- setNames(curve$estimate[curve$time == 28], curve$outcome[curve$time == 28])
+stopifnot(all(curve$time %in% 0:28), at_28[["extubated"]] > 3/9 - 1e-8, at_28[["died"]] >= 2/9 - 1e-8, sum(at_28) < 1)
+nobody_died <- daily_incidence(filter(coded, event_fg != "died"))
+stopifnot(nrow(nobody_died) == 58, all(nobody_died$estimate[nobody_died$outcome == "died"] == 0))
+
+typical <- reference_patient(data.frame(age = c(40, 60, 90), sex = c("Male", "Female", "Male"), CCI = 9), c("age", "sex"))
+stopifnot(identical(typical$age, 60), identical(typical$sex, "Male"), ncol(typical) == 2)
+
+days <- data.frame(hospitalization_id = c(1, 1, 3, 3, 5, 5), vent_day = c(4, 5, 5, 6, 9, 10), extubated = c(0, 1, 1, 0, 0, 0))
+days <- day_events(days, coded)
+stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L)),            # the third patient died 12 h after it
+          identical(days$died_today, c(0L, 0L, 0L, 1L, 0L, 1L)))            # days 5.5 and 9.2 are in the 6th and 10th day
+
 # ---- the analysis scripts ---------------------------------------------------------
 scripts <- file.path("code", c("ABTRISE_01_setup_c.R", "ABTRISE_02_criterion_c.R", "ABTRISE_345_outcomes_c.R",
                                "ABTRISE_06_benchmarking_c.R"))
 for (script in scripts) invisible(parse(script))
+stopifnot(!any(grepl('"cluster(hospital_id)"', readLines(scripts[3], warn = FALSE), fixed = TRUE)))  # crr() reads it as a covariate
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl("TWO-PART MODEL", a4, fixed = TRUE),                     # the plan's A4 primary
           grepl("nbinom2", a4, fixed = TRUE),

@@ -221,14 +221,16 @@ run_a6_glmm <- function(trial_label, data) {
 
   # --- BLUPs and risk-adjusted hospital rates --------------------------------
   # BLUPs = empirical Bayes shrinkage estimates (ranef())
-  # Risk-adjusted rate = plogis(intercept + BLUP_j) -- the predicted
+  # Risk-adjusted rate = plogis(reference + BLUP_j) -- the predicted
   # probability for a "reference patient" at hospital j
   # (Rogers et al. 2013: standard for provider profiling)
 
   if (!single_hospital) {
     blups <- ranef(fit)$hospital_id[, 1, drop = TRUE]
     hosp_ids_model <- rownames(ranef(fit)$hospital_id)
-    intercept <- fixef(fit)[["(Intercept)"]]
+    # The reference patient has the site medians. The intercept alone would be a
+    # patient aged 0 with FiO2 0 and PEEP 0.
+    reference <- unname(predict(fit, reference_patient(data, covars_a6_site), re.form = NA))
 
     blup_df <- tibble(
       trial             = trial_label,
@@ -236,16 +238,17 @@ run_a6_glmm <- function(trial_label, data) {
       blup              = blups,
       blup_se           = sqrt(attr(ranef(fit, condVar = TRUE)$hospital_id,
                                     "postVar")[1, 1, ]),
-      risk_adj_rate     = plogis(intercept + blups),
-      risk_adj_rate_lo  = plogis(intercept + blups -
+      risk_adj_rate     = plogis(reference + blups),
+      risk_adj_rate_lo  = plogis(reference + blups -
                                    1.96 * sqrt(attr(
                                      ranef(fit, condVar = TRUE)$hospital_id,
                                      "postVar")[1, 1, ])),
-      risk_adj_rate_hi  = plogis(intercept + blups +
+      risk_adj_rate_hi  = plogis(reference + blups +
                                    1.96 * sqrt(attr(
                                      ranef(fit, condVar = TRUE)$hospital_id,
                                      "postVar")[1, 1, ]))
     ) %>%
+      mutate(ref_rate = plogis(reference)) %>%
       # Join raw delivery rate for comparison
       left_join(
         data %>%
@@ -274,6 +277,7 @@ run_a6_glmm <- function(trial_label, data) {
       mutate(trial            = trial_label,
              blup             = NA_real_,
              blup_se          = NA_real_,
+             ref_rate         = NA_real_,
              risk_adj_rate    = NA_real_,
              risk_adj_rate_lo = NA_real_,
              risk_adj_rate_hi = NA_real_)
@@ -382,7 +386,7 @@ build_hosp_summary <- function(trial_label, data, raw_rate_col = "delivered") {
       n_hospitalizations = n_distinct(hospitalization_id),
       # Covariate profile: means across eligible vent-days
       age_mean           = round(mean(age,            na.rm = TRUE), 2),
-      sex_pct_male       = round(mean(sex == "M",     na.rm = TRUE) * 100, 1),
+      sex_pct_male       = round(mean(tolower(sex) == "male", na.rm = TRUE) * 100, 1),
       CCI_mean           = round(mean(CCI,            na.rm = TRUE), 2),
       SOFA_prior_mean    = round(mean(SOFA_prior,     na.rm = TRUE), 2),
       FiO2_prior_mean    = round(mean(FiO2_prior,     na.rm = TRUE), 4),
@@ -535,9 +539,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
     mutate(rank      = row_number(),
            hosp_label = paste0("H", rank))   # de-identified rank label
 
-  grand_mean_rate <- plogis(fixef(
-    if (trial_label == "SAT") a6_sat$fit else a6_sbt$fit
-  )[["(Intercept)"]])
+  grand_mean_rate <- blup_df$ref_rate[1]   # the reference patient at an average hospital
 
   # --- Caterpillar plot (main figure) ----------------------------------------
   fig_cat <- ggplot(blup_plot,
@@ -557,7 +559,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
       title    = paste0(trial_label,
                         " Delivery: Risk-Adjusted Hospital Rates (BLUPs)"),
       subtitle = paste0("Empirical Bayes shrinkage estimates | ",
-                        "Dashed line = grand mean | ",
+                        "Dashed line = reference patient, average hospital | ",
                         "MOR = ", round(re_stats$MOR, 3),
                         " | VPC = ", round(re_stats$vpc_icc, 3)),
       x        = "Risk-Adjusted Delivery Rate",
@@ -578,7 +580,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
   # Control limits: grand mean ± 1.96*SE and ± 3*SE
   # SE(rate) = sqrt(p*(1-p)/n) where p = grand mean raw rate
 
-  grand_raw <- mean(blup_df$raw_rate, na.rm = TRUE)
+  grand_raw <- sum(blup_df$n_delivered) / sum(blup_df$n_eligible)   # pooled rate
 
   funnel_limits <- blup_df %>%
     summarise(n_range = list(seq(min(n_eligible), max(n_eligible),
@@ -673,7 +675,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
       aes(x = rank, y = raw_rate, ymin = ci_lo, ymax = ci_hi,
           color = hospital_type)
     ) +
-    geom_hline(yintercept = mean(ranking_data$raw_rate, na.rm = TRUE),
+    geom_hline(yintercept = sum(ranking_data$n_delivered) / sum(ranking_data$n_eligible),
                linetype = "dashed", color = "gray45", linewidth = 0.55) +
     geom_errorbar(width = 0.3, linewidth = 0.7, alpha = 0.6) +
     geom_point(size = 3, alpha = 0.9) +
@@ -696,7 +698,7 @@ build_a6_figures <- function(trial_label, blup_df, re_stats) {
       title    = paste0(trial_label,
                         " Delivery: Hospitals Ranked by Raw Delivery Rate"),
       subtitle = paste0(
-        "Error bars = 95% Wilson CI  |  Dashed line = consortium mean  |  ",
+        "Error bars = 95% Wilson CI  |  Dashed line = pooled rate of this site  |  ",
         "n = ", nrow(ranking_data), " hospitals"
       ),
       x        = paste0("Hospitals\nRanked by ", trial_label,
