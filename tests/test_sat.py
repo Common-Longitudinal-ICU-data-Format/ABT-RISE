@@ -105,13 +105,19 @@ def test_a_lapsed_dose_is_never_a_stop():
     assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "unknown")
 
 
-def test_ketamine_must_stop_too():
-    """Study team, 2026-12-23. Dexmedetomidine may keep running, so it is not a column of any rule."""
-    with_ketamine = {"propofol": 20.0, "ketamine": 1.0}
-    out = result(("1 21:00", "imv", with_ketamine), ("2 05:30", "imv", with_ketamine),
-                 ("2 09:00", "imv", {"propofol": 0.0, "ketamine": 1.0}), ("2 12:00", "imv", {"propofol": 0.0, "ketamine": 1.0}))
+@pytest.mark.parametrize("still_running", ["ketamine", "dexmedetomidine"])
+def test_every_continuous_sedative_must_stop(still_running):
+    """DEV-17. The trials interrupted every sedative infusion. Propofol stops, the other sedative runs on."""
+    both = {"propofol": 20.0, still_running: 1.0}
+    other_only = {"propofol": 0.0, still_running: 1.0}
+    out = result(("1 21:00", "imv", both), ("2 05:30", "imv", both),
+                 ("2 09:00", "imv", other_only), ("2 12:00", "imv", other_only))
     assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 0)
-    assert "dexmedetomidine" not in DRUGS
+
+
+def test_a_patient_on_dexmedetomidine_alone_is_eligible():
+    dex = {"dexmedetomidine": 0.7}
+    assert result(("1 21:00", "imv", dex), ("2 05:30", "imv", dex))["is_eligible"]
 
 
 @pytest.mark.parametrize("restart, delivered, why", [("2 09:30", 1, None), ("2 09:29", 0, "not_held")])

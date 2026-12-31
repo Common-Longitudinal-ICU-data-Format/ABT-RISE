@@ -119,7 +119,7 @@ death:
   # used at: code/helper/analysis_files.py:L121; code/helper/cohort.py:L452,L459; code/helper/trials.py:L125
   expired_category: expired
   # A death this many hours or less after discharge counts as in-hospital.
-  # used at: code/helper/cohort.py:L453
+  # used at: code/helper/analysis_files.py:L151; code/helper/cohort.py:L453
   in_hospital_window_hours: 24
 
 # -----------------------------------------------------------------------------
@@ -127,22 +127,25 @@ death:
 # -----------------------------------------------------------------------------
 medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
-  # used at: code/03_sat.py:L60; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L80; code/helper/params.py:L93; code/helper/trials.py:L105; code/helper/wide.py:L81,L112
-  sedatives: [propofol, lorazepam, midazolam, ketamine]
+  # used at: code/03_sat.py:L60; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L80; code/helper/params.py:L93; code/helper/trials.py:L105; code/helper/wide.py:L81,L135
+  sedatives: [propofol, lorazepam, midazolam, ketamine, dexmedetomidine]
   # The sedatives counted as benzodiazepines in the prior-day columns.
   # used at: code/helper/trials.py:L117
   benzodiazepines: [lorazepam, midazolam]
-  # used at: code/03_sat.py:L60; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L80; code/helper/params.py:L93; code/helper/trials.py:L105; code/helper/wide.py:L81,L112
+  # used at: code/03_sat.py:L60; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L80; code/helper/params.py:L93; code/helper/trials.py:L105; code/helper/wide.py:L81,L135
   opioids: [fentanyl, morphine, hydromorphone]
-  # used at: code/03_sat.py:L60; code/04_sbt_both.py:L58; code/helper/params.py:L92; code/helper/wide.py:L82,L118
+  # used at: code/03_sat.py:L60; code/04_sbt_both.py:L58; code/helper/params.py:L92; code/helper/wide.py:L82,L141
   paralytics: [cisatracurium, vecuronium, rocuronium]
-  # Tracked in the wide file, but may keep running during an SAT (study team, 2026-12-23).
+  # Sensitivity switch: a drug listed here, and taken out of the sedatives above, is in the wide
+  # file but in no rule, so it may keep running during an SAT. The study team allowed
+  # dexmedetomidine this way on 2026-12-23. The trials stopped every sedative infusion (DEV-17).
   # used at: code/helper/params.py:L93
-  allowed_during_sat: [dexmedetomidine]
+  allowed_during_sat: []
   # A running dose is carried forward this many hours without a newer entry. After that it is
-  # not known, which is never read as a stop (study team, 2026-12-30).
-  # used at: code/helper/wide.py:L96
-  carry_hours: 6
+  # not known, which is never read as a stop. 12 h covers a unit that charts an unchanged
+  # infusion once per shift. Check it against dose_entry_gaps.csv of each site (DEV-18).
+  # used at: code/helper/wide.py:L119
+  carry_hours: 12
   # used at: code/helper/params.py:L92
   vasoactives: [norepinephrine, epinephrine, phenylephrine, angiotensin, vasopressin, dopamine, dobutamine, milrinone, isoproterenol]
   # Target units, needed where the dose itself is used (NEE, SOFA). Sedatives, opioids
@@ -161,7 +164,7 @@ medications:
     isoproterenol: mcg/kg/min
   # Norepinephrine equivalents, weight per unit above (Goradia 2021).
   # angiotensin 0.01 = 10 per mcg/kg/min, because the dose is in ng/kg/min (C4).
-  # used at: code/helper/cohort_tables.py:L22; code/helper/params.py:L80,L84; code/helper/wide.py:L77,L82,L94,L113
+  # used at: code/helper/cohort_tables.py:L22; code/helper/params.py:L80,L84; code/helper/wide.py:L77,L82,L117,L136
   nee_weights:
     norepinephrine: 1.0
     epinephrine: 1.0
@@ -219,7 +222,7 @@ assessments:
     - sbt_delivery_pass_fail
     - sbt_delivery_performed
   # Numeric scores placed in the wide file.
-  # used at: code/01_cohort.py:L242; code/02_wide_dataset.py:L75,L77
+  # used at: code/01_cohort.py:L242; code/02_wide_dataset.py:L80,L82
   score_categories: [rass, gcs_total]
   # Charted text starting with one of these words maps to 1 / 0
   # ("no - hemodynamics" is 0). Anything else stays unmapped; raw text is kept.
@@ -273,13 +276,13 @@ wide:
   resp_numeric_columns: [fio2_set, peep_set, resp_rate_set, pressure_support_set, lpm_set, tidal_volume_set, resp_rate_obs]
   # Carried forward within a hospitalization until the next charted value.
   # Flowsheet fields, map and labs are never carried forward.
-  # used at: code/helper/wide.py:L97
+  # used at: code/helper/wide.py:L120
   forward_fill_columns: [device_category, spo2, rass, gcs_total]
   # Carried forward only while the device stays the same.
-  # used at: code/helper/wide.py:L99
+  # used at: code/helper/wide.py:L122
   forward_fill_same_device: [mode_category, fio2_set, peep_set, resp_rate_set, lpm_set, resp_rate_obs]
   # Carried forward only while device and mode stay the same.
-  # used at: code/helper/wide.py:L101
+  # used at: code/helper/wide.py:L124
   forward_fill_same_mode: [pressure_support_set, tidal_volume_set]
 
 # -----------------------------------------------------------------------------
@@ -291,7 +294,7 @@ sat:
   # used at: code/helper/params.py:L68; code/helper/sat.py:L67
   eligibility_hours: 5
   # Sedation must stay off this long on IMV, minutes.
-  # used at: code/helper/analysis_files.py:L204; code/helper/sat.py:L98
+  # used at: code/helper/analysis_files.py:L213; code/helper/sat.py:L98
   delivery_off_min: 30
   # true = the drugs must stop at or after the time the eligible hours are reached (C6).
   # false = any stop on the eligible calendar day.
@@ -368,15 +371,16 @@ awakening:
 # -----------------------------------------------------------------------------
 analysis_files:
   # Final uninterrupted time off IMV by this elapsed day (2.12, DEV-15).
-  # used at: code/helper/analysis_files.py:L122,L196; code/helper/params.py:L62
+  # used at: code/helper/analysis_files.py:L122,L205; code/helper/params.py:L62
   vfd_days: 28
   # Compare exact duration before rounding to hundredths of a day (Compass V10-25).
   # used at: code/helper/analysis_files.py:L123; code/helper/params.py:L62
   minimum_free_hours: 48
   # Landmark for the sensitivity analyses: exposure is counted up to this many hours after
-  # intubation and follow-up starts there. The analysis plan v8 proposes 24 h (still open).
-  # used at: code/helper/analysis_files.py:L196,L243
-  landmark_hours: 24
+  # intubation and follow-up starts there. Eligibility needs 5 night hours, so only at 48 h has
+  # every patient had a full night and morning. The analysis plan v8 proposes 24 h (still open).
+  # used at: code/helper/analysis_files.py:L205,L252
+  landmark_hours: 48
   # Hours after intubation for SOFA_24h, FiO2_24h, PEEP_24h, vaso_24h and sedation_24h (2.19).
   # used at: code/05_analysis_dataset.py:L48; code/helper/analysis_files.py:L79
   first_hours: 24

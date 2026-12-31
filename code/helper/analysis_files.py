@@ -141,10 +141,19 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
     died, death = pl.col("_died"), pl.col("death_dttm")
     free = cutoff - pl.col("_final")
     success = ~died & ~pl.col("_unresolved") & (free >= minimum)
-    # An observed death before a live discharge or outside an expired stay needs adjudication.
-    conflict = (death.is_not_null() & ((death < start) | ((death < left) & ~pl.col("_expired"))
-                                       | ((death > left) & pl.col("_expired")))).fill_null(False)
-    linked = pl.coalesce(death, pl.when(pl.col("_expired")).then(left))
+    # The linked time of death, from two sources that can disagree: the discharge disposition and
+    # the recorded death time. Death records are incomplete and discordant between sources, so
+    # the two are combined and nobody is dropped for a disagreement:
+    #   - An expired discharge is the death. The patient died in hospital, at the discharge time.
+    #   - After a live discharge a recorded death counts, unless it lies before that discharge by
+    #     more than the in-hospital window. Such a record cannot be right, so it is ignored.
+    # death_time_conflict marks every disagreement beyond the window, for the site to count.
+    window = pl.duration(hours=p("death.in_hospital_window_hours"))
+    in_hospital = pl.col("_expired")
+    before_live_discharge = ~in_hospital & (death < left - window)
+    far_from_expired_discharge = in_hospital & ((death < left - window) | (death > left + window))
+    conflict = (before_live_discharge | far_from_expired_discharge).fill_null(False)
+    linked = pl.when(in_hospital).then(left).when(~before_live_discharge).then(death)
     summary = (clock.join(last, on=ID, how="left")
                .select(
                    ID, (_days(pl.col("imv_outcome_time") - start) * 24).alias("index_imv_hours"),
@@ -153,7 +162,7 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
                    (~valid | (~pl.col("_expired") & (left < cutoff)) | pl.col("_open").fill_null(False))
                    .alias("vfd_incomplete"),
                    conflict.alias("death_time_conflict"),
-                   pl.when(valid & ~conflict).then((linked <= cutoff).fill_null(False).cast(pl.Int8))
+                   pl.when(valid).then((linked <= cutoff).fill_null(False).cast(pl.Int8))
                    .alias("death_28d_linked"),
                    pl.when(valid).then(pl.when(died).then(pl.lit("died")).when(success).then(pl.lit("extubated"))
                                        .otherwise(pl.lit("censored"))).alias("liberation_event"),

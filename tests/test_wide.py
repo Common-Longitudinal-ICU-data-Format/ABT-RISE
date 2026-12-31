@@ -38,11 +38,11 @@ def vent_table(*rows):
     return frame.with_columns(pl.lit(None, pl.Float64).alias(c) for c in carried if c not in frame.columns)
 
 
-def running(*rows):
+def running(*rows, p=P):
     """Doses carried forward and summed up, on an empty ventilator table."""
-    wide = rules.doses(med_table(*rows), P)
-    empty = vent_table().drop(all_medications(P) + UNCONVERTED)
-    return rules.dose_summaries(rules.carry_forward(empty.join(wide, on=rules.KEY, how="full", coalesce=True), P), P)
+    wide = rules.doses(med_table(*rows), p)
+    empty = vent_table().drop(all_medications(p) + UNCONVERTED)
+    return rules.dose_summaries(rules.carry_forward(empty.join(wide, on=rules.KEY, how="full", coalesce=True), p), p)
 
 
 def test_bag_change_keeps_the_running_dose():
@@ -135,26 +135,45 @@ def test_the_icu_stay_and_the_followed_ventilation_are_kept(intubation, outcome,
     assert rules.in_followed_time(rows, cohort, "admin_dttm")["recorded_dttm"].to_list() == [t(h) for h in kept]
 
 
-def test_a_running_dose_is_carried_six_hours_then_it_is_not_known():
-    """The lapse gets its own row at 07:00. Ketamine is not known from then on, which is not a stop."""
-    out = running((t(1), "ketamine", "start", 10.), (t(9), "fentanyl", "start", 2.))
+SIX_HOURS = P.replace(medications__carry_hours=6)
+
+
+def test_a_running_dose_is_carried_to_the_limit_then_it_is_not_known():
+    """With a 6 h limit the lapse gets its own row at 07:00. Not known is not a stop."""
+    out = running((t(1), "ketamine", "start", 10.), (t(9), "fentanyl", "start", 2.), p=SIX_HOURS)
     assert out["recorded_dttm"].to_list() == [t(1), t(7), t(9)]
     assert out["expiry_row"].to_list() == [False, True, False]
     assert out["ketamine"].to_list() == [10., None, None]
     assert out["sedatives_unknown"].to_list() == [False, True, True]
 
 
+def test_the_limit_covers_charting_once_per_shift():
+    """Fentanyl verified at 08:00 and again at 20:00 is known all day with the 12 h limit of the YAML."""
+    assert P("medications.carry_hours") == 12
+    out = running((t(8), "fentanyl", "start", 50.), (t(20), "fentanyl", "start", 50.), (t(23), "propofol", "start", 2.))
+    assert out["recorded_dttm"].to_list() == [t(8), t(20), t(23)] and not out["opioids_unknown"].any()
+
+
 def test_a_newer_entry_or_a_stop_keeps_the_dose_known():
     out = running((t(1), "propofol", "start", 10.), (t(6), "propofol", "start", 10.), (t(11), "propofol", "stop", 0.),
-                  (t(20), "fentanyl", "start", 2.))
+                  (t(20), "fentanyl", "start", 2.), p=SIX_HOURS)
     assert out["recorded_dttm"].to_list() == [t(1), t(6), t(11), t(20)]
     assert out["propofol"].to_list() == [10., 10., 0., 0.]
     assert not out["sedatives_unknown"].any()
 
 
 def test_a_lapsed_vasopressor_makes_nee_not_known():
-    out = running((t(1), "norepinephrine", "start", 0.1), (t(9), "propofol", "start", 2.))
+    out = running((t(1), "norepinephrine", "start", 0.1), (t(9), "propofol", "start", 2.), p=SIX_HOURS)
     assert out["nee_unconverted"].to_list() == [False, True, True]
+
+
+def test_entry_gaps_show_how_many_running_doses_would_lapse():
+    """Two propofol gaps, of 4 h and 14 h. The stop at 19:00 and the last entry have no gap."""
+    doses = rules.doses(med_table((t(1), "propofol", "start", 10.), (t(5), "propofol", "start", 10.),
+                                  (t(19), "propofol", "stop", 0.), (t(20), "propofol", "start", 5.)), P)
+    gaps = rules.entry_gaps(doses, P).filter(pl.col("medication_group") == "sedatives").row(0, named=True)
+    assert (gaps["n_gaps"], gaps["median_hours"]) == (2, 9.0)
+    assert (gaps["share_over_6h"], gaps["share_over_12h"], gaps["share_over_24h"]) == (0.5, 0.5, 0.0)
 
 
 def test_nothing_is_added_after_the_last_charted_row():

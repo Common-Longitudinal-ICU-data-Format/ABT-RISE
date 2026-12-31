@@ -161,7 +161,23 @@ def test_discharge_followup_and_linkage():
     assert score([(0, 120)], 119)[0]["VFD_28"] == 0
     assert score([(0, 120)], 121, None)[0]["VFD_28"] is None
     assert score([(0, 120)], 121, "Home", 720)[0]["VFD_28_linked"] == 23
-    assert score([(0, 120)], 121, "Home", -5)[0]["VFD_28_linked"] is None
+
+
+@pytest.mark.parametrize("category, death, died, conflict", [
+    ("Home", 121 + 12, 1, False),        # recorded death soon after a live discharge
+    ("Home", 121 - 12, 1, False),        # a few hours before it: inside the 24 h window, a clock difference
+    ("Home", -5, 0, True),               # recorded before intubation: the record is wrong, the discharge stands
+    ("Home", 60, 0, True),               # days before a live discharge: the same
+    ("Expired", 121 + 6, 1, False),      # a few hours after the expired discharge: the time-zone error of C3
+    ("Expired", 121 + 300, 1, True),     # far from the expired discharge: died in hospital, at the discharge
+    ("Expired", None, 1, False),
+    ("Home", None, 0, False),
+])
+def test_two_death_sources_are_combined_and_nobody_is_dropped(category, death, died, conflict):
+    """Discharged 121 h after intubation, extubated at 120 h."""
+    row = score([(0, 120)], 121, category, death)[0]
+    assert (row["death_28d_linked"], row["death_time_conflict"]) == (died, conflict)
+    assert row["VFD_28_linked"] is not None
 
 
 def test_recurrent_states_and_late_competitor():

@@ -23,7 +23,7 @@ def _():
         PHI / "cohort.parquet",
         columns=["hospitalization_id", "first_icu_start", "first_icu_end", "intubation_time", "imv_outcome_time"])
     print(f"Cohort: {cohort.height:,} hospitalizations")
-    return P, PHI, cohort, pl, rules, site_wall_clock
+    return P, PHI, ROOT, cohort, pl, rules, site_wall_clock
 
 
 @app.cell
@@ -54,13 +54,18 @@ def _(P, PHI, cohort, pl, rules):
 
 
 @app.cell
-def _(P, PHI, cohort, pl, rules):
+def _(P, PHI, ROOT, cohort, pl, rules):
     # Continuous medications (P13-P15)
     _meds = pl.read_parquet(
         PHI / "meds_cohort.parquet",
         columns=["hospitalization_id", "admin_dttm", "med_category", "mar_action_category", "med_dose", "med_dose_converted"])
     meds = rules.doses(rules.in_followed_time(_meds, cohort, "admin_dttm"), P)
     print(f"Medications: {meds.height:,} times")
+    # Shared file, counts only: how long running doses go without a newer entry (DEV-18)
+    _gaps = rules.entry_gaps(meds, P)
+    (ROOT / "output_to_share").mkdir(exist_ok=True)
+    _gaps.write_csv(ROOT / "output_to_share" / "dose_entry_gaps.csv")
+    print(_gaps)
     return (meds,)
 
 
