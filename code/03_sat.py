@@ -56,7 +56,7 @@ def _(P, PHI, pl):
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
                  "gcs_total", "fio2_set", "peep_set", "nee_unconverted", "expiry_row",
-                 "sedatives_unknown", "opioids_unknown", "paralytics_unknown"]
+                 "sedatives_lapse", "opioids_lapse"]
         + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics"))
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
@@ -69,8 +69,7 @@ def _(P, PHI, pl):
 def _(P, icu_days, rules, wide):
     # Eligibility (P26, 1.8)
     eligible = rules.eligibility(wide, icu_days, P)
-    print(f"SAT-eligible days: {eligible['is_eligible'].sum():,}; not known: {eligible['is_indeterminate'].sum():,}; "
-          f"eligible on opioids only: {eligible['opioid_only'].sum():,}")
+    print(f"SAT-eligible days: {eligible['is_eligible'].sum():,}; on opioids only: {eligible['opioid_only'].sum():,}")
     return (eligible,)
 
 

@@ -23,8 +23,8 @@ Your analysis plan v8 decides the models. An earlier commit of this pull request
 | VFD-28 (DEV-15) | 28 minus the first extubation day | Days from the final liberation to day 28. The liberation must last at least 48 hours by day 28, and a reintubation resets it | Adapted from Yehya 2019, which asks for more than 48 hours. Matches CLIF Compass, so the paper and the dashboard report the same number |
 | 28-day death (D-49) | Any recorded death | Death within 28 days of intubation, from two sources combined: an expired discharge, or a recorded death time. A recorded death more than 24 hours before a live discharge is ignored. Nobody is dropped | Your plan's definition. Death records are incomplete and disagree between sources (Wang 2026), and a composite is closer to the truth (Curtis 2018). `death_time_conflict` counts the disagreements per site |
 | Sedatives for an SAT (DEV-17) | Propofol, lorazepam, midazolam | Also ketamine and dexmedetomidine: every continuous sedative must stop | The trials interrupted all sedative infusions (Kress 2000, Girard 2008). The one chart-validated EHR phenotype counts both drugs as sedatives (King 2026) |
-| How long a charted dose runs (DEV-18) | Until the next entry, without limit | 12 hours. After that the dose is "not known", which is never read as a stop | Stops are often not charted (King 2026). No published standard gives the hours. 12 covers charting once per shift, and step 02 now writes `dose_entry_gaps.csv` so each site can check it |
-| A dose that is not known (DEV-19) | Did not exist | The day is indeterminate (`is_indeterminate`), a third category. R still reads it as not eligible, so no model changes | Shinkins 2013 recommends reporting inconclusive results explicitly instead of folding them into positive or negative |
+| How long a charted dose runs (DEV-18) | Until the next entry, without limit | 12 hours. After that the infusion is taken as stopped, at a time nobody charted. That moment is never read as a stop, so it cannot make an SAT | Stops are often not charted (King 2026). No published standard gives the hours. 12 covers charting once per shift, and step 02 now writes `dose_entry_gaps.csv` so each site can check it |
+| A vasopressor dose that could not be converted (DEV-19) | The night failed the hemodynamic check | The SBT day is indeterminate (`is_indeterminate`), a third category. R still reads it as not eligible, so no model changes | Shinkins 2013 recommends reporting inconclusive results explicitly instead of folding them into positive or negative |
 | Full support before an SBT (DEV-20) | The row just before the switch | 60 unbroken minutes | A brief return to a controlled mode for suctioning or transport is not the start of a trial. No study sets this threshold. One hour is the period of rest on the ventilator tested in a randomized trial (Fernandez 2017), which we use by analogy |
 
 Each of DEV-17 to DEV-20 has a one-line setting that returns to the plan's rule, listed in `docs/DECISION_LOG.md`.
@@ -56,7 +56,14 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 
 - 216 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and checks that the four analysis scripts parse and still hold the two-part model.
 - The same 1,500 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
-- Your models were not fitted here. That needs the full package list and a File 1 and File 2.
+- The whole pipeline ran once end to end on the synthetic CLIF release (synth_clif_10k) on 2026-12-31: steps 01 to 05, then `ABTRISE_run_all.R`. Setup, A3, A4 with section 4.7, A5, the age-under-65 analyses and A6 completed. Your models were fitted there, on synthetic patients only. They have not been fitted on site data.
+
+## 7. What that synthetic run showed
+
+- **Infusions that end without a charted stop are the normal case there.** About nine in ten sedative and opioid infusions in that release end that way. That is why a lapsed dose is now taken as stopped (DEV-18): left as "not known", three quarters of the ventilator days could not be classified. On eligible days without a charted stop the delivery reason is `lapsed`, which you may want to report beside `no_stop`.
+- **`ABTRISE_02_criterion_c.R` stops with an error at a site without flowsheets.** After it prints that A2 is skipped, section 2.3b reads `a2_sat_cm`, which only exists when A2 ran. The runner continues with the next script. The file is unchanged from your branch, so this is for you to fix; `exists("a2_sat_cm")` in that condition would do.
+- **`epiR` needs system libraries.** It depends on `sf`, which needs GDAL, GEOS, PROJ and udunits. On a machine without them the automatic install fails and the setup script stops. `epiR` is used once, for `epi.ccc` in A6.
+- **The patient-only negative binomial in section 4.6 warned** ("iteration limit reached; NaNs produced") on the synthetic survivors. The mixed model of 4.2 fitted. This fits the concern in point 1 above.
 
 ## References
 

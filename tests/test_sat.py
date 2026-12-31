@@ -13,7 +13,7 @@ from helper.params import load_params  # noqa: E402
 
 P = load_params()
 DRUGS = P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")
-UNKNOWN = ["sedatives_unknown", "opioids_unknown", "paralytics_unknown"]   # a dose of the group lapsed
+LAPSE = ["sedatives_lapse", "opioids_lapse"]   # true on the row where a dose of the group lapses
 WHEN = pl.Datetime("us")
 
 
@@ -24,13 +24,13 @@ def t(text):
 
 
 def wide_table(*rows):
-    """Rows of (time, device, {drug: dose}); doses are what runs at that time. A lapsed group is {flag: True}."""
+    """Rows of (time, device, {drug: dose}); doses are what runs at that time. A lapse is {flag: True} on its row."""
     return pl.DataFrame(
         [{"hospitalization_id": "H1", "recorded_dttm": t(when), "device_category": device,
-          **{d: doses.get(d) for d in DRUGS}, **{u: doses.get(u, False) for u in UNKNOWN}}
+          **{d: doses.get(d) for d in DRUGS}, **{u: doses.get(u, False) for u in LAPSE}}
          for when, device, doses in rows],
         schema={"hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "device_category": pl.Utf8,
-                **{d: pl.Float64 for d in DRUGS}, **{u: pl.Boolean for u in UNKNOWN}})
+                **{d: pl.Float64 for d in DRUGS}, **{u: pl.Boolean for u in LAPSE}})
 
 
 def day_table(episode_end=None):
@@ -47,7 +47,7 @@ def result(*rows, episode_end=None, p=P):
 
 
 PROP, FENT, OFF = {"propofol": 20.0}, {"fentanyl": 50.0}, {"propofol": 0.0, "fentanyl": 0.0}
-LAPSED = {"sedatives_unknown": True}   # the propofol dose lapsed: no newer entry, no charted stop
+LAPSES = {"sedatives_lapse": True}   # the propofol entries ended: from this row on it is taken as stopped
 NIGHT = [("1 21:00", "imv", PROP), ("2 05:30", "imv", PROP)]
 
 
@@ -83,15 +83,11 @@ def test_days_that_are_not_ventilator_days_are_never_eligible():
     assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "not_vent_day")
 
 
-def test_a_lapsed_dose_makes_the_night_indeterminate_not_eligible():
-    out = result(NIGHT[0], ("2 01:00", "imv", LAPSED), NIGHT[1])
-    assert (out["is_eligible"], out["is_indeterminate"], out["eligibility_failure_reason"]) == (False, True, "unknown")
+def test_a_lapsed_dose_no_longer_counts_as_running():
+    """The propofol entries end at 01:00 and resume at 05:30: under 5 hours of sedation in the night."""
+    out = result(NIGHT[0], ("2 01:00", "imv", LAPSES), NIGHT[1])
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "too_short")
     assert out["SAT_primary_delivery"] is None
-
-
-def test_a_charted_stop_is_known_so_the_night_is_not_indeterminate():
-    out = result(NIGHT[0], ("2 01:00", "imv", OFF), NIGHT[1])
-    assert (out["is_indeterminate"], out["eligibility_failure_reason"]) == (False, "too_short")
 
 
 def test_opioid_only_days_are_eligible_and_flagged():
@@ -100,9 +96,18 @@ def test_opioid_only_days_are_eligible_and_flagged():
 
 
 # -- delivery ------------------------------------------------------------------
-def test_a_lapsed_dose_is_never_a_stop():
-    out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 12:00", "imv", LAPSED))
-    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "unknown")
+def test_a_lapse_is_never_a_stop():
+    """Nobody charted when the infusion ended, so three hours without it are still not an SAT."""
+    out = result(*NIGHT, ("2 09:00", "imv", LAPSES), ("2 12:00", "imv", {}))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "lapsed")
+
+
+def test_a_charted_stop_counts_although_another_drug_lapsed_earlier():
+    """Fentanyl lapses at 08:00 while propofol runs on. The propofol stop at 09:00 is charted."""
+    both = {"propofol": 20.0, "fentanyl": 50.0}
+    out = result(("1 21:00", "imv", both), ("2 05:30", "imv", both), ("2 08:00", "imv", {**PROP, "opioids_lapse": True}),
+                 ("2 09:00", "imv", {"propofol": 0.0}), ("2 12:00", "imv", {"propofol": 0.0}))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_time"]) == (1, t("2 09:00"))
 
 
 @pytest.mark.parametrize("still_running", ["ketamine", "dexmedetomidine"])

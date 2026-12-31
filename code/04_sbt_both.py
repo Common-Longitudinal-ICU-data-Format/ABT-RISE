@@ -54,7 +54,7 @@ def _(P, PHI, pl):
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "device_category", "mode_category", "mode_name",
-                 "pressure_support_set", "peep_set", "fio2_set", "spo2", "nee", "nee_unconverted", "paralytics_unknown"]
+                 "pressure_support_set", "peep_set", "fio2_set", "spo2", "nee", "nee_unconverted"]
         + P("medications.paralytics"))
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",

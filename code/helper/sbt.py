@@ -12,7 +12,7 @@ from helper.trial_contract import follows_full_support
 from helper.trials import DAY, ID, any_in_night, held_in_night, minutes, night_eligibility, spells
 
 NOT_ELIGIBLE = {
-    "unknown": "Not known: a paralytic or vasopressor dose lapsed or could not be converted",
+    "unknown": "Not known: a vasopressor dose could not be converted",
     "paralytic": "Paralytic during the night",
     "resp_unstable": "FiO2, PEEP and SpO2 not within the limits long enough",
     "hemo_unstable": "Vasopressor dose (NEE) not within the limit long enough",
@@ -37,7 +37,7 @@ def respiratory_stable(p: Params) -> pl.Expr:
 
 
 def hemodynamic_stable(p: Params) -> pl.Expr:
-    """P28. No vasopressor charted passes. Null (not known) when the dose could not be converted or lapsed."""
+    """P28. No vasopressor charted passes. Null (not known) when a running dose could not be converted."""
     within_limit = (pl.col("nee") <= p("sbt.nee_max")).fill_null(True)
     return pl.when(~pl.col("nee_unconverted").fill_null(False)).then(within_limit)
 

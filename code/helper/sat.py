@@ -10,10 +10,9 @@ import polars as pl
 
 from helper import consort
 from helper.params import Params
-from helper.trials import DAY, ID, any_in_night, minutes, night_eligibility, spells
+from helper.trials import DAY, ID, any_in_night, held_in_night, minutes, spells
 
 NOT_ELIGIBLE = {
-    "unknown": "Not known: a dose lapsed without a charted stop",
     "paralytic": "Paralytic during the night",
     "no_sedation": "No continuous sedative or opioid during the night",
     "too_short": "Conditions did not hold long enough without a break",
@@ -21,7 +20,7 @@ NOT_ELIGIBLE = {
 NOT_DELIVERED = {
     "no_stop": "Never stopped after the patient became eligible",
     "not_held": "Stopped, but not long enough on the ventilator",
-    "unknown": "No charted stop, and a dose lapsed: not known",
+    "lapsed": "No charted stop: the entries ended, so the time of the stop is not known",
 }
 SEDATION = ("sedatives", "opioids")
 
@@ -31,64 +30,68 @@ def on_imv(p: Params) -> pl.Expr:
 
 
 def running(p: Params, *groups: str) -> pl.Expr:
-    """Is a drug of these medication groups running? True, false, or null when it is not known.
+    """Is a drug of these medication groups running? A dose above 0, charted or carried.
 
-    True: a dose above 0. False: every drug is stopped or was never charted. Null: no dose above
-    0, but a dose of the group lapsed without a charted stop (wide.carry_forward).
+    Not running: every drug is stopped, was never charted, or lapsed (wide.carry_forward).
     """
     drugs = [drug for group in groups for drug in p(f"medications.{group}")]
-    on = pl.any_horizontal(pl.col(drugs) > 0).fill_null(False)
-    lapsed = pl.any_horizontal(f"{group}_unknown" for group in groups)
-    return pl.when(on).then(True).when(lapsed).then(None).otherwise(False)
+    return pl.any_horizontal(pl.col(drugs) > 0).fill_null(False)
+
+
+def lapse(*groups: str) -> pl.Expr:
+    """True on the row where a dose of these groups lapses: the infusion ended without a charted stop."""
+    return pl.any_horizontal(f"{group}_lapse" for group in groups)
 
 
 def eligible_state(p: Params) -> pl.Expr:
-    """1.8: on IMV, on a continuous sedative or opioid, not on a paralytic. Null when a drug is not known."""
+    """1.8: on IMV, on a continuous sedative or opioid, not on a paralytic."""
     return on_imv(p) & running(p, *SEDATION) & ~running(p, "paralytics")
 
 
 def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """P26, 1.8. Adds eligible_time, is_eligible, is_indeterminate, the night flags and the first reason.
+    """P26, 1.8. Adds eligible_time, is_eligible, the night flags and the first reason.
 
     opioid_only: an eligible day on which no sedative ran in the night. Its opioid may be given
     for pain, so these days are also reported on their own.
     """
+    held = held_in_night(spells(wide, eligible_state(p)), days, p("sat.eligibility_hours"))
     night = any_in_night(wide, days, has_paralytics=running(p, "paralytics"),
                          _sedation=running(p, *SEDATION), _sedative=running(p, "sedatives"))
     why = (
         pl.when(~pl.col("is_vent_day")).then(pl.lit("not_vent_day"))
         .when("is_eligible").then(None)
-        .when("is_indeterminate").then(pl.lit("unknown"))
         .when("has_paralytics").then(pl.lit("paralytic"))
         .when("no_sedation").then(pl.lit("no_sedation"))
         .otherwise(pl.lit("too_short"))
     )
     return (
-        night_eligibility(wide, days, eligible_state(p), p("sat.eligibility_hours"))
-        .join(night, on=DAY, how="left")
-        .with_columns((~pl.col("_sedation")).alias("no_sedation"),
-                      (pl.col("is_eligible") & ~pl.col("_sedative")).alias("opioid_only"))
-        .with_columns((~pl.col("is_eligible")).alias("no_6h_window"),  # the Excel name (3.1); the hours are in the YAML
+        days.join(held, on=DAY, how="left").join(night, on=DAY, how="left")
+        .with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"),
+                      (~pl.col("_sedation")).alias("no_sedation"))
+        .with_columns((pl.col("is_eligible") & ~pl.col("_sedative")).alias("opioid_only"),
+                      (~pl.col("is_eligible")).alias("no_6h_window"),  # the Excel name (3.1); the hours are in the YAML
                       why.alias("eligibility_failure_reason"))
         .drop("_sedation", "_sedative")
     )
 
 
 def interruptions(wide: pl.DataFrame, days: pl.DataFrame, groups: tuple[str, ...], p: Params) -> pl.DataFrame:
-    """Per eligible day: `stopped`, the `time` of the first stop that lasted, and `unknown`.
+    """Per eligible day: `stopped`, the `time` of the first stop that lasted, and `lapsed`.
 
     The stop itself must be charted at or after eligible_time, before midnight and before the
     first ICU ventilation ends. All drugs must then stay off, on IMV, for delivery_off_min.
-    A lapsed dose is not a stop. `unknown`: a dose had lapsed at some time in that period.
+    A period that begins with a lapse is not a stop: nobody charted when the infusion ended.
+    `lapsed`: a dose lapsed in that time, so a stop may have happened without a charted time.
     """
-    drugs = running(p, *groups)
-    off = spells(wide, ~drugs).rename({"start": "stop", "end": "restart"})
-    quiet = spells(wide, ~drugs & on_imv(p))
-    lapsed = spells(wide, drugs.is_null())
+    off_rows = ~running(p, *groups)
+    off = spells(wide, off_rows).rename({"start": "stop", "end": "restart"})
+    quiet = spells(wide, off_rows & on_imv(p))
+    lapses = wide.filter(lapse(*groups)).select(ID, pl.col("recorded_dttm").alias("lapse_time"))
     last = pl.min_horizontal((pl.col("icu_day_date") + pl.duration(days=1)).cast(pl.Datetime("us")), "episode_end")
     eligible = days.filter("is_eligible").select(ID, DAY, "icu_day_date", "eligible_time", "episode_end")
 
-    stops = eligible.join(off, on=ID)
+    charted = off.join(lapses, left_on=[ID, "stop"], right_on=[ID, "lapse_time"], how="anti")
+    stops = eligible.join(charted, on=ID)
     if p("sat.delivery_after_threshold"):
         stops = stops.filter(pl.col("stop") >= pl.col("eligible_time"))
     stops = stops.filter((pl.col("stop") < last) & (pl.col("stop").dt.date() >= pl.col("icu_day_date")))
@@ -98,10 +101,10 @@ def interruptions(wide: pl.DataFrame, days: pl.DataFrame, groups: tuple[str, ...
         .filter(pl.min_horizontal("end", "episode_end") - pl.col("start") >= minutes(p("sat.delivery_off_min")))
         .group_by(DAY).agg(pl.col("start").min().alias("time"))
     )
-    not_known = eligible.join(lapsed, on=ID).filter(pl.col("end") > pl.col("eligible_time"), pl.col("start") < last)
+    in_time = eligible.join(lapses, on=ID).filter(pl.col("lapse_time") >= pl.col("eligible_time"), pl.col("lapse_time") < last)
     return eligible.select(DAY).join(held, on=DAY, how="left").with_columns(
         pl.col(DAY).is_in(stops[DAY].implode()).alias("stopped"),
-        pl.col(DAY).is_in(not_known[DAY].implode()).alias("unknown"))
+        pl.col(DAY).is_in(in_time[DAY].implode()).alias("lapsed"))
 
 
 def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
@@ -115,12 +118,12 @@ def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
     # Modified includes primary: the earlier time, and a stop under either definition.
     modified = modified.join(primary, on=DAY, suffix="_primary").select(
         DAY, pl.min_horizontal("time", "time_primary").alias("time"),
-        (pl.col("stopped") | pl.col("stopped_primary")).alias("stopped"), "unknown")
+        (pl.col("stopped") | pl.col("stopped_primary")).alias("stopped"), "lapsed")
     out = days
     for name, found in (("primary", primary), ("modified", modified)):
         done = pl.col("time").is_not_null()
         why = (pl.when(done).then(None).when("stopped").then(pl.lit("not_held"))
-               .when("unknown").then(pl.lit("unknown")).otherwise(pl.lit("no_stop")))
+               .when("lapsed").then(pl.lit("lapsed")).otherwise(pl.lit("no_stop")))
         out = out.join(found.select(
             DAY, done.cast(pl.Int8).alias(f"SAT_{name}_delivery"), why.alias(f"SAT_{name}_delivery_failure"),
             pl.col("time").alias(f"SAT_{name}_delivery_time")), on=DAY, how="left")

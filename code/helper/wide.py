@@ -5,7 +5,7 @@ Crosswalk: P13-P23 and fixes C4, C5. Polars in, polars out. No eligibility here.
 import polars as pl
 
 from helper.params import Params, all_medications
-from helper.trial_contract import limit_carry
+from helper.trial_contract import carried, limit_carry
 
 ID = "hospitalization_id"
 KEY = [ID, "recorded_dttm"]
@@ -77,9 +77,9 @@ def doses(meds: pl.DataFrame, p: Params) -> pl.DataFrame:
         *(dose(n) for n in all_medications(p)), *(unconverted(n) for n in p("medications.nee_weights")))
 
 
-# Flag column on every row: a dose in the group lapsed, so it is not known whether the group still runs.
-UNKNOWN = {"sedatives_unknown": "medications.sedatives", "opioids_unknown": "medications.opioids",
-           "paralytics_unknown": "medications.paralytics", "pressor_unknown": "medications.nee_weights"}
+# True on the row where a dose of the group lapses (trial_contract.limit_carry). An SAT needs a charted stop.
+LAPSE = {"sedatives_lapse": "medications.sedatives", "opioids_lapse": "medications.opioids"}
+GROUPS = ("medications.sedatives", "medications.opioids", "medications.paralytics", "medications.nee_weights")
 
 
 def entry_gaps(doses: pl.DataFrame, p: Params) -> pl.DataFrame:
@@ -92,7 +92,7 @@ def entry_gaps(doses: pl.DataFrame, p: Params) -> pl.DataFrame:
     time = pl.col("recorded_dttm")
     hours_to_next = (time.shift(-1).over(ID) - time).dt.total_seconds() / 3600
     rows = []
-    for group in UNKNOWN.values():
+    for group in GROUPS:
         gaps = pl.concat([
             doses.filter(pl.col(drug).is_not_null()).sort(KEY)
             .select(pl.col(drug).alias("dose"), hours_to_next.alias("hours"))
@@ -102,22 +102,25 @@ def entry_gaps(doses: pl.DataFrame, p: Params) -> pl.DataFrame:
             "medication_group": group.removeprefix("medications."), "n_gaps": gaps.len(),
             "median_hours": gaps.median(), "p95_hours": gaps.quantile(0.95), "p99_hours": gaps.quantile(0.99),
             **{f"share_over_{limit}h": (gaps > limit).mean() for limit in (6, 12, 24)}})
-    return pl.DataFrame(rows)
+    return pl.DataFrame(rows).with_columns(pl.col(pl.Float64).round(3))
 
 
 def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """Keep the last charted value until the next one, within a hospitalization.
 
-    A running dose is carried for at most medications.carry_hours; after that it is not known
-    (limit_carry, with the flags of UNKNOWN and the added rows marked expiry_row). Ventilator
-    settings are dropped when the device changes, and pressure support also when the mode
-    changes: a setting of the previous device or mode no longer applies.
+    A running dose is carried for at most medications.carry_hours. After that the infusion is
+    taken as stopped, at a time nobody charted (limit_carry: the LAPSE flags mark that moment and
+    expiry_row the rows added for it). Ventilator settings are dropped when the device changes,
+    and pressure support also when the mode changes: a setting of the previous device or mode
+    no longer applies.
     """
-    groups = {flag: list(p(drugs)) for flag, drugs in UNKNOWN.items()}
+    hours = p("medications.carry_hours")
+    lapse_flags = {flag: list(p(drugs)) for flag, drugs in LAPSE.items()}
     unconverted = [n + UNCONVERTED for n in p("medications.nee_weights")]
     return (
-        limit_carry(wide, all_medications(p), groups, p("medications.carry_hours"))
-        .with_columns(pl.col(p("wide.forward_fill_columns") + unconverted).forward_fill().over(ID))
+        limit_carry(wide, all_medications(p), lapse_flags, hours)
+        .with_columns(carried(flag, hours) for flag in unconverted)
+        .with_columns(pl.col(p("wide.forward_fill_columns")).forward_fill().over(ID))
         .with_columns(pl.col("device_category").rle_id().over(ID).alias("_device_run"))
         .with_columns(pl.col(p("wide.forward_fill_same_device")).forward_fill().over(ID, "_device_run"))
         .with_columns(pl.struct("_device_run", "mode_category").rle_id().over(ID).alias("_mode_run"))
@@ -130,7 +133,7 @@ def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """P16-P19, C4. Call after carry_forward(), so every running infusion is seen on every row.
 
     nee_unconverted: nee is not known, because a vasopressor runs at a dose that could not be
-    converted, or its dose lapsed (carry_forward).
+    converted. Like a dose, that lasts for at most medications.carry_hours.
     """
     sedatives, sedation = p("medications.sedatives"), p("medications.sedatives") + p("medications.opioids")
     weights = p("medications.nee_weights")
@@ -141,6 +144,5 @@ def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
         pl.max_horizontal(p("medications.paralytics")).fill_null(0).alias("max_paralytics"),
         pl.when(pl.any_horizontal(pl.col(c).is_not_null() for c in weights))
         .then(pl.sum_horizontal(pl.col(c).fill_null(0) * w for c, w in weights.items())).alias("nee"),
-        pl.any_horizontal("pressor_unknown", *(pl.col(c + UNCONVERTED).fill_null(False) for c in weights))
-        .alias("nee_unconverted"),
+        pl.any_horizontal(pl.col(c + UNCONVERTED).fill_null(False) for c in weights).alias("nee_unconverted"),
     ).drop(c + UNCONVERTED for c in weights)

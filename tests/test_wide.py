@@ -138,20 +138,20 @@ def test_the_icu_stay_and_the_followed_ventilation_are_kept(intubation, outcome,
 SIX_HOURS = P.replace(medications__carry_hours=6)
 
 
-def test_a_running_dose_is_carried_to_the_limit_then_it_is_not_known():
-    """With a 6 h limit the lapse gets its own row at 07:00. Not known is not a stop."""
+def test_a_running_dose_is_carried_to_the_limit_then_it_lapses():
+    """With a 6 h limit the lapse gets its own row at 07:00. From then on ketamine is taken as stopped."""
     out = running((t(1), "ketamine", "start", 10.), (t(9), "fentanyl", "start", 2.), p=SIX_HOURS)
     assert out["recorded_dttm"].to_list() == [t(1), t(7), t(9)]
     assert out["expiry_row"].to_list() == [False, True, False]
     assert out["ketamine"].to_list() == [10., None, None]
-    assert out["sedatives_unknown"].to_list() == [False, True, True]
+    assert out["sedatives_lapse"].to_list() == [False, True, False]     # the moment of the lapse only
 
 
 def test_the_limit_covers_charting_once_per_shift():
     """Fentanyl verified at 08:00 and again at 20:00 is known all day with the 12 h limit of the YAML."""
     assert P("medications.carry_hours") == 12
     out = running((t(8), "fentanyl", "start", 50.), (t(20), "fentanyl", "start", 50.), (t(23), "propofol", "start", 2.))
-    assert out["recorded_dttm"].to_list() == [t(8), t(20), t(23)] and not out["opioids_unknown"].any()
+    assert out["recorded_dttm"].to_list() == [t(8), t(20), t(23)] and not out["opioids_lapse"].any()
 
 
 def test_a_newer_entry_or_a_stop_keeps_the_dose_known():
@@ -159,12 +159,23 @@ def test_a_newer_entry_or_a_stop_keeps_the_dose_known():
                   (t(20), "fentanyl", "start", 2.), p=SIX_HOURS)
     assert out["recorded_dttm"].to_list() == [t(1), t(6), t(11), t(20)]
     assert out["propofol"].to_list() == [10., 10., 0., 0.]
-    assert not out["sedatives_unknown"].any()
+    assert not out["sedatives_lapse"].any()
 
 
-def test_a_lapsed_vasopressor_makes_nee_not_known():
+def test_a_lapsed_vasopressor_is_taken_as_stopped():
     out = running((t(1), "norepinephrine", "start", 0.1), (t(9), "propofol", "start", 2.), p=SIX_HOURS)
-    assert out["nee_unconverted"].to_list() == [False, True, True]
+    assert out["nee"].to_list() == [0.1, None, None]
+    assert not out["nee_unconverted"].any()
+
+
+def test_a_dose_that_could_not_be_converted_is_not_known_only_up_to_the_limit():
+    meds = med_table((t(1), "norepinephrine", "start", None), (t(5), "propofol", "start", 2.), (t(9), "propofol", "start", 2.))
+    meds = meds.with_columns(pl.Series("med_dose", [9.0, 2.0, 2.0]))
+    empty = vent_table().drop(all_medications(P) + UNCONVERTED)
+    joined = empty.join(rules.doses(meds, SIX_HOURS), on=rules.KEY, how="full", coalesce=True)
+    out = rules.dose_summaries(rules.carry_forward(joined, SIX_HOURS), SIX_HOURS)
+    assert out["recorded_dttm"].to_list() == [t(1), t(5), t(9)]
+    assert out["nee_unconverted"].to_list() == [True, True, False]
 
 
 def test_entry_gaps_show_how_many_running_doses_would_lapse():

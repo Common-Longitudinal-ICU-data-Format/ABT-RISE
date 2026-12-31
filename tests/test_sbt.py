@@ -16,14 +16,14 @@ P = load_params()
 WHEN = pl.Datetime("us")
 COLUMNS = {"device_category": pl.Utf8, "mode_category": pl.Utf8, "mode_name": pl.Utf8, "pressure_support_set": pl.Float64,
            "peep_set": pl.Float64, "fio2_set": pl.Float64, "spo2": pl.Float64, "nee": pl.Float64, "nee_unconverted": pl.Boolean,
-           "paralytics_unknown": pl.Boolean, **{d: pl.Float64 for d in P("medications.paralytics")}}
+           **{d: pl.Float64 for d in P("medications.paralytics")}}
 
 # What runs at a time. PS = pressure support with PEEP 5; a later key replaces an earlier one.
-OK = {"device_category": "imv", "peep_set": 5.0, "fio2_set": 0.4, "spo2": 96.0, "nee": 0.05, "paralytics_unknown": False}
+OK = {"device_category": "imv", "peep_set": 5.0, "fio2_set": 0.4, "spo2": 96.0, "nee": 0.05}
 AC = {**OK, "mode_category": "assist control-volume control"}
 PS_MODE = {**OK, "mode_category": "pressure support/cpap"}
 PS5, PS8, PS9 = ({**PS_MODE, "pressure_support_set": x} for x in (5.0, 8.0, 9.0))
-NASAL = {"device_category": "nasal cannula", "paralytics_unknown": False}
+NASAL = {"device_category": "nasal cannula"}
 
 
 def t(text):
@@ -72,7 +72,6 @@ def test_every_controlled_mode_is_eligible(mode):
     ({**AC, "nee": None}, None),                                   # no vasopressor charted passes
     ({**AC, "nee_unconverted": True}, "unknown"),                  # a dose that is not known cannot show stability
     ({**AC, "fio2_set": None, "peep_set": None, "spo2": None}, None),   # a respiratory value not charted passes
-    ({**AC, "paralytics_unknown": True}, "unknown"),
     ({**AC, "nee_unconverted": True, "peep_set": 8.1}, "resp_unstable"),   # a value that fails settles it
     ({**AC, "rocuronium": 5.0}, "paralytic"),
     ({**AC, "rocuronium": 5.0, "peep_set": 12.0}, "paralytic"),    # first reason in the listed order
