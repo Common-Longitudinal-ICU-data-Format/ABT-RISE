@@ -1,0 +1,74 @@
+# Note for the statistician: what changed on 2026-12-30 and why
+
+This covers the draft pull request [ABT-RISE #6](https://github.com/Common-Longitudinal-ICU-data-Format/ABT-RISE/pull/6) and its companion in CLIF Compass. Nothing here was run on patient data. The pull request is a draft and waits for your review.
+
+## The short version
+
+Your analysis plan v8 decides the models. An earlier commit of this pull request had replaced the two-part VFD-28 model with a linear model. That is undone: `ABTRISE_345_outcomes_c.R` is the script of the `methodology-v8-cohort` branch again, with one new closing section (4.7) of sensitivity analyses. What did change is the outcome definition (VFD-28), four rules of the SAT and SBT signatures, and how two death sources are combined.
+
+## 1. What stays exactly as in your plan
+
+| Item | Status |
+|---|---|
+| A3: discrete-time logistic regression and Fine–Gray, co-primary; cause-specific Cox, secondary | Unchanged script |
+| A4: two-part model, mixed logistic for alive at 28 days and mixed negative binomial for VFD-28 among survivors | Unchanged script |
+| A5: zero-truncated negative binomial for ICU stay, mixed logistic for mortality | Unchanged script |
+| Flowsheet label: 1 for a charted delivery, 0 otherwise, on every ventilator day; charted days only as sensitivity (2S5, 2S6) | Unchanged |
+| FiO2, PEEP or SpO2 not charted passes | Unchanged |
+
+## 2. What changed, and the evidence
+
+| Change | Before | Now | Why |
+|---|---|---|---|
+| VFD-28 (DEV-15) | 28 minus the first extubation day | Days from the final liberation to day 28. The liberation must last at least 48 hours by day 28, and a reintubation resets it | Adapted from Yehya 2019, which asks for more than 48 hours. Matches CLIF Compass, so the paper and the dashboard report the same number |
+| 28-day death (D-49) | Any recorded death | Death within 28 days of intubation, from two sources combined: an expired discharge, or a recorded death time. A recorded death more than 24 hours before a live discharge is ignored. Nobody is dropped | Your plan's definition. Death records are incomplete and disagree between sources (Wang 2026), and a composite is closer to the truth (Curtis 2018). `death_time_conflict` counts the disagreements per site |
+| Sedatives for an SAT (DEV-17) | Propofol, lorazepam, midazolam | Also ketamine and dexmedetomidine: every continuous sedative must stop | The trials interrupted all sedative infusions (Kress 2000, Girard 2008). The one chart-validated EHR phenotype counts both drugs as sedatives (King 2026) |
+| How long a charted dose runs (DEV-18) | Until the next entry, without limit | 12 hours. After that the dose is "not known", which is never read as a stop | Stops are often not charted (King 2026). No published standard gives the hours. 12 covers charting once per shift, and step 02 now writes `dose_entry_gaps.csv` so each site can check it |
+| A dose that is not known (DEV-19) | Did not exist | The day is indeterminate (`is_indeterminate`), a third category. R still reads it as not eligible, so no model changes | Shinkins 2013 recommends reporting inconclusive results explicitly instead of folding them into positive or negative |
+| Full support before an SBT (DEV-20) | The row just before the switch | 60 unbroken minutes | A brief return to a controlled mode for suctioning or transport is not the start of a trial. No study sets this threshold. One hour is the period of rest on the ventilator tested in a randomized trial (Fernandez 2017), which we use by analogy |
+
+Each of DEV-17 to DEV-20 has a one-line setting that returns to the plan's rule, listed in `docs/DECISION_LOG.md`.
+
+## 3. Added sensitivity analyses (section 4.7 of the outcome script)
+
+None of these replaces a model of the plan. They are in `code/helper/outcomes.R`.
+
+- Adjusted mean difference in VFD-28 in days, in all patients and in survivors, with mortality odds. Hospital-clustered HC1 errors.
+- The same on the endpoint shared with Compass (expired discharge only).
+- A landmark cohort at 48 hours (`analysis_files.landmark_hours`). Your plan proposes 24 and lists it as open. Eligibility needs five night hours, so a patient intubated after midnight has no opportunity before 24 hours. The landmark time should be fixed beforehand on clinical grounds (Dafni 2011). A landmark also pulls estimates toward no difference and loses power, and a time-dependent regression is sturdier (Wan 2026). Your day-level model is that regression, so the landmark stays a sensitivity.
+- Daily probabilities of being on IMV, off IMV or dead, with returns to IMV (Aalen–Johansen).
+
+## 4. What we need from you
+
+1. **Negative binomial for survivor VFDs.** Survivors' VFDs are left-skewed (most are near 20 to 27). Lo 2025 notes a negative binomial fits that poorly and used a beta-binomial. A 2025 simulation found the count part of hurdle negative binomial models rejected too rarely (2.5% at a nominal 5%) and recommended a multistate model (Renard Triché 2025). Please check the fit. Modeling ventilator days among survivors instead would keep your two-part structure with a shape the model suits.
+2. **Whole days.** VFD-28 from step 05 is in hundredths of a day. The setup script takes `floor()` for your count model, because `nbinom2` warns on non-integer counts. Is that the rounding you want?
+3. **The reference "Hajage, NEJM Evidence 2025".** PubMed lists no article by Hajage in NEJM Evidence. Hajage 2025 is in AJRCCM and is about multistate models. Which paper did you mean?
+4. **Your 2026-12-08 scripts.** The scripts in the repository predate them: no time-zero covariates, no 12-hour rule for a live extubation, no multiple imputation, and the Fine–Gray model competes with any recorded death. We left all of that alone. Please send your versions; section 4.7 and the three setup changes below move over unchanged.
+5. **Specification version.** The definitions changed, so the coordinating center should not pool these results with ones made under specification 2026-12-08.
+
+## 5. The three places the setup script changed
+
+- `VFD_28` and `death_28d` are set from the linked endpoint, with `floor()` for the count model. The disposition values stay available as `VFD_28_disposition` and `death_28d_disposition`.
+- A vasopressor at a dose that is not known counts as a vasopressor in the `NEE_prior` and `NEE_mean` recodes. Before, it read as no vasopressor.
+- Delivery by ventilator day uses eligible days as its denominator, and the line styles of the 2-minute and 5-minute SBT in that figure were swapped.
+
+## 6. How it was checked
+
+- 216 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and checks that the four analysis scripts parse and still hold the two-part model.
+- The same 1,500 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
+- Your models were not fitted here. That needs the full package list and a File 1 and File 2.
+
+## References
+
+- Curtis MD, et al. Development and validation of a high-quality composite real-world mortality endpoint. Health Serv Res. 2018. [doi:10.1111/1475-6773.12872](https://doi.org/10.1111/1475-6773.12872)
+- Dafni U. Landmark analysis at the 25-year landmark point. Circ Cardiovasc Qual Outcomes. 2011. [doi:10.1161/CIRCOUTCOMES.110.957951](https://doi.org/10.1161/CIRCOUTCOMES.110.957951)
+- Fernandez MM, et al. Reconnection to mechanical ventilation for 1 h after a successful spontaneous breathing trial reduces reintubation. Intensive Care Med. 2017. [doi:10.1007/s00134-017-4911-0](https://doi.org/10.1007/s00134-017-4911-0)
+- Girard TD, et al. Awakening and Breathing Controlled trial. Lancet. 2008. [doi:10.1016/S0140-6736(08)60105-1](https://doi.org/10.1016/S0140-6736(08)60105-1)
+- King AJ, et al. An electronic phenotype series for measuring adherence to the Wake Up and Breathe protocol. Preprint, 2026. [PMC13345512](https://pmc.ncbi.nlm.nih.gov/articles/PMC13345512/)
+- Kress JP, et al. Daily interruption of sedative infusions in critically ill patients undergoing mechanical ventilation. N Engl J Med. 2000. [doi:10.1056/nejm200005183422002](https://doi.org/10.1056/nejm200005183422002)
+- Lo Y, et al. Two-part model for ventilator-free days in a cluster randomized cross-over clinical trial. BMC Med Res Methodol. 2025. [doi:10.1186/s12874-025-02653-8](https://doi.org/10.1186/s12874-025-02653-8)
+- Renard Triché L, et al. What is the optimal approach to analyse ventilator-free days? A simulation study. Crit Care. 2025. [doi:10.1186/s13054-025-05474-9](https://doi.org/10.1186/s13054-025-05474-9)
+- Shinkins B, et al. Diagnostic accuracy studies: how to report and analyse inconclusive test results. BMJ. 2013. [doi:10.1136/bmj.f2778](https://doi.org/10.1136/bmj.f2778)
+- Wan F. On the statistical limitations of landmark analysis for addressing immortal time bias. Stat Med. 2026. [doi:10.1002/sim.70679](https://doi.org/10.1002/sim.70679)
+- Wang Z, et al. Concordance of death information between two health systems serving the same region and the Social Security Administration Death Master File. JMIR Med Inform. 2026. [doi:10.2196/85136](https://doi.org/10.2196/85136)
+- Yehya N, et al. Reappraisal of ventilator-free days in critical care research. Am J Respir Crit Care Med. 2019. [PMC6812447](https://pmc.ncbi.nlm.nih.gov/articles/PMC6812447/)
