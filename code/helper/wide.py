@@ -5,6 +5,7 @@ Crosswalk: P13-P23 and fixes C4, C5. Polars in, polars out. No eligibility here.
 import polars as pl
 
 from helper.params import Params, all_medications
+from helper.trial_contract import limit_carry
 
 ID = "hospitalization_id"
 KEY = [ID, "recorded_dttm"]
@@ -76,18 +77,24 @@ def doses(meds: pl.DataFrame, p: Params) -> pl.DataFrame:
         *(dose(n) for n in all_medications(p)), *(unconverted(n) for n in p("medications.nee_weights")))
 
 
+# Flag column on every row: a dose in the group lapsed, so it is not known whether the group still runs.
+UNKNOWN = {"sedatives_unknown": "medications.sedatives", "opioids_unknown": "medications.opioids",
+           "paralytics_unknown": "medications.paralytics", "pressor_unknown": "medications.nee_weights"}
+
+
 def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """Keep the last charted value until the next one, within a hospitalization.
 
-    Ventilator settings are dropped when the device changes, and pressure support also
-    when the mode changes: a setting of the previous device or mode no longer applies.
+    A running dose is carried for at most medications.carry_hours; after that it is not known
+    (limit_carry, with the flags of UNKNOWN and the added rows marked expiry_row). Ventilator
+    settings are dropped when the device changes, and pressure support also when the mode
+    changes: a setting of the previous device or mode no longer applies.
     """
-    always = p("wide.forward_fill_columns")
-    if p("wide.forward_fill_medications"):
-        always = always + all_medications(p) + [n + UNCONVERTED for n in p("medications.nee_weights")]
+    groups = {flag: list(p(drugs)) for flag, drugs in UNKNOWN.items()}
+    unconverted = [n + UNCONVERTED for n in p("medications.nee_weights")]
     return (
-        wide.sort(KEY)
-        .with_columns(pl.col(always).forward_fill().over(ID))
+        limit_carry(wide, all_medications(p), groups, p("medications.carry_hours"))
+        .with_columns(pl.col(p("wide.forward_fill_columns") + unconverted).forward_fill().over(ID))
         .with_columns(pl.col("device_category").rle_id().over(ID).alias("_device_run"))
         .with_columns(pl.col(p("wide.forward_fill_same_device")).forward_fill().over(ID, "_device_run"))
         .with_columns(pl.struct("_device_run", "mode_category").rle_id().over(ID).alias("_mode_run"))
@@ -99,7 +106,8 @@ def carry_forward(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
 def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """P16-P19, C4. Call after carry_forward(), so every running infusion is seen on every row.
 
-    nee_unconverted: a vasopressor is running at a dose that could not be converted, so nee is not known.
+    nee_unconverted: nee is not known, because a vasopressor runs at a dose that could not be
+    converted, or its dose lapsed (carry_forward).
     """
     sedatives, sedation = p("medications.sedatives"), p("medications.sedatives") + p("medications.opioids")
     weights = p("medications.nee_weights")
@@ -110,5 +118,6 @@ def dose_summaries(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
         pl.max_horizontal(p("medications.paralytics")).fill_null(0).alias("max_paralytics"),
         pl.when(pl.any_horizontal(pl.col(c).is_not_null() for c in weights))
         .then(pl.sum_horizontal(pl.col(c).fill_null(0) * w for c, w in weights.items())).alias("nee"),
-        pl.any_horizontal(pl.col(c + UNCONVERTED).fill_null(False) for c in weights).alias("nee_unconverted"),
+        pl.any_horizontal("pressor_unknown", *(pl.col(c + UNCONVERTED).fill_null(False) for c in weights))
+        .alias("nee_unconverted"),
     ).drop(c + UNCONVERTED for c in weights)

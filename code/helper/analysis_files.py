@@ -18,6 +18,7 @@ AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "mid
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]
 PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "peep_prior", "NEE_prior": "nee_prior"}
 MEANS = {"SOFA_mean": "SOFA_prior", "FiO2_mean": "FiO2_prior", "PEEP_mean": "PEEP_prior", "NEE_mean": "NEE_prior",
+         "NEE_unknown_mean": "NEE_unknown_prior",
          "sedation_mean": "sedation_prior", **{f"{a}_mean": f"{a}_prior_flag" for a in AGENTS}}
 AWAKENING = ["awakening_4h", "time_to_RASS0_h", "RASS0_event", "time_to_reinit_h", "reinit_event"]
 HOSPITAL = ["hospital_id", "hospital_type", "location_type"]
@@ -32,6 +33,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame) -> pl.Data
     """1.1-1.26 from the step 03 and 04 day files: ventilator days only.
 
     Delivery flags are 0 on days that are not eligible (the day files hold null there).
+    The flowsheet reference stays null where it is not known: R compares complete pairs only.
     The awakening columns stay null on days without a primary SAT (1.23-1.25).
     """
     trial = {"sat": sat, "sbt": sbt}
@@ -48,13 +50,17 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame) -> pl.Data
         pl.col("is_eligible").cast(pl.Int8).alias("SAT_eligible"),
         pl.col("_sbt_eligible").cast(pl.Int8).alias("SBT_eligible"),
         *(pl.col(source).fill_null(0).cast(pl.Int8).alias(name) for name, source in DELIVERY.items()),
-        *(pl.col(f"{t}_ground_truth").fill_null(0).cast(pl.Int8).alias(f"flowsheet_{t.upper()}") for t in trial),
+        # 1 / 0 only for a readable record in a hospital-year that charts the trial often enough. Null = not known.
+        *(pl.when(f"{t}_covered").then(f"{t}_ground_truth").cast(pl.Int8).alias(f"flowsheet_{t.upper()}") for t in trial),
+        *(pl.col(f"{t}_reference_status").alias(f"flowsheet_{t.upper()}_status") for t in trial),
         *raw,
         *(pl.col(f"{t}_delivery_pass_fail_count").fill_null(0).alias(f"{t}_delivery_pass_fail_count") for t in trial),
         *(pl.when(pl.any_horizontal(pl.col([f"{t}_{f}_raw" for f in FIELDS]).is_not_null()))
           .then(pl.lit("yes")).otherwise(pl.lit("missing")).alias(f"flowsheet_{t.upper()}_documented") for t in trial),
         (pl.col("outcome") == 2).fill_null(False).cast(pl.Int8).alias("extubated"),
         *(pl.col(source).alias(name) for name, source in PRIOR.items()),
+        # A vasopressor ran at a dose that is not known: NEE_prior does not show it.
+        pl.col("nee_unknown_prior").fill_null(False).cast(pl.Int8).alias("NEE_unknown_prior"),
         _given("propofol_prior", "bzd_prior", "opioid_prior", "nmb_prior").alias("sedation_prior"),
         *(_given(f"{a}_prior").alias(f"{a}_prior_flag") for a in AGENTS),
         *AWAKENING,

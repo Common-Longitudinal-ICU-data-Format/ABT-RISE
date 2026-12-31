@@ -90,7 +90,7 @@ def validate(p: Params) -> None:
 
 def all_medications(p: Params) -> list[str]:
     return (p("medications.vasoactives") + p("medications.paralytics")
-            + p("medications.sedatives") + p("medications.opioids"))
+            + p("medications.sedatives") + p("medications.opioids") + p("medications.allowed_during_sat"))
 
 
 def load_params(path: Path = PARAMS_PATH) -> Params:

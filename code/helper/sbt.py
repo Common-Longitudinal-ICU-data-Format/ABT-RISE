@@ -7,10 +7,12 @@ import polars as pl
 
 from helper import consort
 from helper.params import Params
-from helper.sat import on_imv, paralytic_on
-from helper.trials import DAY, ID, TIME, any_in_night, held_in_night, minutes, spells
+from helper.sat import on_imv, running
+from helper.trial_contract import follows_full_support
+from helper.trials import DAY, ID, any_in_night, held_in_night, minutes, night_eligibility, spells
 
 NOT_ELIGIBLE = {
+    "unknown": "Not known: a needed value was missing or a dose lapsed",
     "paralytic": "Paralytic during the night",
     "resp_unstable": "FiO2, PEEP and SpO2 not within the limits long enough",
     "hemo_unstable": "Vasopressor dose (NEE) not within the limit long enough",
@@ -19,7 +21,7 @@ NOT_ELIGIBLE = {
 }
 NOT_DELIVERED = {
     "no_switch": "No switch to low support after the patient became eligible",
-    "not_from_high": "Low support, but not right after a controlled mode or high pressure support",
+    "not_from_high": "Low support, but not right after long enough on a controlled mode or high pressure support",
     "not_held": "Switched, but not long enough",
 }
 DELIVERY = {"SBT_delivery_2min_primary": "sbt.delivery_min_primary",
@@ -28,15 +30,15 @@ DELIVERY = {"SBT_delivery_2min_primary": "sbt.delivery_min_primary",
 
 # -- what the ventilator and the patient are doing on a row ------------------------
 def respiratory_stable(p: Params) -> pl.Expr:
-    """P28. A value that is not charted passes."""
-    return ((pl.col("fio2_set") <= p("sbt.fio2_max")).fill_null(True)
-            & (pl.col("peep_set") <= p("sbt.peep_max")).fill_null(True)
-            & (pl.col("spo2") >= p("sbt.spo2_min")).fill_null(True))
+    """P28. Null (not known) when FiO2, PEEP or SpO2 is not charted, unless another value already fails."""
+    return ((pl.col("fio2_set") <= p("sbt.fio2_max")) & (pl.col("peep_set") <= p("sbt.peep_max"))
+            & (pl.col("spo2") >= p("sbt.spo2_min")))
 
 
 def hemodynamic_stable(p: Params) -> pl.Expr:
-    """P28. No vasopressor charted passes. A dose that could not be converted fails (DEV-14)."""
-    return (pl.col("nee") <= p("sbt.nee_max")).fill_null(True) & ~pl.col("nee_unconverted").fill_null(False)
+    """P28. No vasopressor charted passes. Null (not known) when the dose could not be converted or lapsed."""
+    within_limit = (pl.col("nee") <= p("sbt.nee_max")).fill_null(True)
+    return pl.when(~pl.col("nee_unconverted").fill_null(False)).then(within_limit)
 
 
 def full_support(p: Params) -> pl.Expr:
@@ -66,34 +68,41 @@ def conditions(p: Params) -> dict[str, pl.Expr]:
 
 
 def eligible_state(p: Params) -> pl.Expr:
-    """1.9: every condition that must hold for all of the hours, on IMV and without a paralytic."""
-    return pl.all_horizontal(on_imv(p), ~paralytic_on(p), *conditions(p).values())
+    """1.9: every condition that must hold for all of the hours, on IMV and without a paralytic.
+
+    Null when nothing fails but a value is not known.
+    """
+    return pl.all_horizontal(on_imv(p), ~running(p, "paralytics"), *conditions(p).values())
 
 
 # -- day flags ---------------------------------------------------------------------
 def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """P29, 3.2. Adds eligible_time, is_eligible, the failure flags and the first reason.
+    """P29, 3.2. Adds eligible_time, is_eligible, is_indeterminate, the failure flags and the first reason.
 
     The controlled mode or high pressure support is needed only at some time of the night before
     the hours are reached (DEV-13), unless sbt.mode_whole_time is true. A failure flag means that
-    the condition, on its own, was not met. has_paralytics means any paralytic in the night. Null off ventilator days.
+    the condition, on its own, was not known to be met. has_paralytics means any paralytic in the
+    night. Null off ventilator days.
     """
     hours = p("sbt.eligibility_hours")
-    out = days.join(held_in_night(spells(wide, eligible_state(p)), days, hours), on=DAY, how="left")
-    out = out.join(any_in_night(wide, days, has_paralytics=paralytic_on(p)), on=DAY, how="left")
+    vent_day = pl.when("is_vent_day")
+    out = night_eligibility(wide, days, eligible_state(p), hours)
+    out = out.join(any_in_night(wide, days, has_paralytics=running(p, "paralytics")), on=DAY, how="left")
     for name, condition in conditions(p).items():
         alone = held_in_night(spells(wide, condition), days, hours)
-        out = out.with_columns(pl.when("is_vent_day").then(~pl.col(DAY).is_in(alone[DAY].implode())).alias(name))
+        out = out.with_columns(vent_day.then(~pl.col(DAY).is_in(alone[DAY].implode())).alias(name))
     if not p("sbt.mode_whole_time"):
         until = pl.coalesce("eligible_time", "night_end")
         seen = (out.filter("is_vent_day").select(ID, DAY, "night_start", until.alias("_until"))
                 .join(spells(wide, full_support(p)), on=ID)
                 .filter(pl.col("start") < pl.col("_until"), pl.col("end") > pl.col("night_start")))
-        out = out.with_columns(pl.when("is_vent_day").then(~pl.col(DAY).is_in(seen[DAY].implode())).alias("no_controlled_mode"))
-        out = out.with_columns(pl.when(~pl.col("no_controlled_mode")).then("eligible_time").alias("eligible_time"))
-    out = out.with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"))
+        supported = pl.col(DAY).is_in(seen[DAY].implode())
+        out = out.with_columns(
+            vent_day.then(~supported).alias("no_controlled_mode"),
+            pl.when(supported).then("eligible_time").alias("eligible_time"),
+            pl.col("is_eligible") & supported, pl.col("is_indeterminate") & supported)
     why = pl.when(~pl.col("is_vent_day")).then(pl.lit("not_vent_day")).when("is_eligible").then(None)
-    why = why.when("has_paralytics").then(pl.lit("paralytic"))
+    why = why.when("is_indeterminate").then(pl.lit("unknown")).when("has_paralytics").then(pl.lit("paralytic"))
     for name in ("resp_unstable", "hemo_unstable", "no_controlled_mode"):
         why = why.when(name).then(pl.lit(name))
     return out.with_columns(
@@ -105,14 +114,12 @@ def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
     """1.12, 1.13: the first switch to low support that lasts. Flags are null on days that are not eligible.
 
     The switch must be charted at or after eligible_time, before midnight and not after the first
-    ICU ventilation ends, and the support just before it must be full support (C7). With
-    sbt.skip_blank_ps_before_switch, rows with blank support are skipped and the last known support counts (DEV-10).
+    ICU ventilation ends. Full support must have run for sbt.minimum_full_support_minutes without a break
+    right up to it (C7). With sbt.skip_blank_ps_before_switch, rows with blank support just before
+    the switch are skipped and the last known support counts (DEV-10).
     """
-    high = full_support(p).fill_null(False)
-    if p("sbt.skip_blank_ps_before_switch"):
-        high = pl.when(~blank_support(p)).then(high)  # null, so the last known support carries over
-    before = wide.sort(ID, "recorded_dttm").select(
-        ID, TIME.alias("start"), high.forward_fill().shift(1).over(ID).fill_null(False).alias("_from_high"))
+    blank = blank_support(p) if p("sbt.skip_blank_ps_before_switch") else pl.lit(False)
+    before = follows_full_support(wide, full_support(p), blank, p("sbt.minimum_full_support_minutes"))
     midnight = (pl.col("icu_day_date") + pl.duration(days=1)).cast(pl.Datetime("us"))
     low = (
         days.filter("is_eligible").select(ID, DAY, "icu_day_date", "eligible_time", "episode_end")
@@ -120,7 +127,7 @@ def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
         .filter(pl.col("start") >= pl.col("eligible_time"), pl.col("start") < midnight,
                 (pl.col("start") <= pl.col("episode_end")).fill_null(True))
     )
-    switch, out = low.filter("_from_high"), days
+    switch, out = low.filter("from_full_support"), days
     for name, key in DELIVERY.items():
         held = switch.filter(pl.col("end") - pl.col("start") >= minutes(p(key)))
         done = pl.col(f"{name}_time").is_not_null()

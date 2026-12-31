@@ -7,12 +7,13 @@ import polars as pl
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import reports, trials  # noqa: E402
+from helper import reports, trial_contract, trials  # noqa: E402
 from helper import sat as rules  # noqa: E402
 from helper.params import load_params  # noqa: E402
 
 P = load_params()
 DRUGS = P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")
+UNKNOWN = ["sedatives_unknown", "opioids_unknown", "paralytics_unknown"]   # a dose of the group lapsed
 WHEN = pl.Datetime("us")
 
 
@@ -23,11 +24,13 @@ def t(text):
 
 
 def wide_table(*rows):
-    """Rows of (time, device, {drug: dose}); doses are what runs at that time."""
+    """Rows of (time, device, {drug: dose}); doses are what runs at that time. A lapsed group is {flag: True}."""
     return pl.DataFrame(
-        [{"hospitalization_id": "H1", "recorded_dttm": t(when), "device_category": device, **{d: doses.get(d) for d in DRUGS}}
+        [{"hospitalization_id": "H1", "recorded_dttm": t(when), "device_category": device,
+          **{d: doses.get(d) for d in DRUGS}, **{u: doses.get(u, False) for u in UNKNOWN}}
          for when, device, doses in rows],
-        schema={"hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "device_category": pl.Utf8, **{d: pl.Float64 for d in DRUGS}})
+        schema={"hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "device_category": pl.Utf8,
+                **{d: pl.Float64 for d in DRUGS}, **{u: pl.Boolean for u in UNKNOWN}})
 
 
 def day_table(episode_end=None):
@@ -39,13 +42,12 @@ def day_table(episode_end=None):
 
 def result(*rows, episode_end=None, p=P):
     """The finished day for one patient."""
-    wide, days = wide_table(*rows), day_table(episode_end)
-    held = trials.held_in_night(trials.spells(wide, rules.eligible_state(p)), days, p("sat.eligibility_hours"))
-    days = days.join(held, on="hosp_id_icu_day", how="left").with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"))
-    return rules.delivery(wide, days, p).row(0, named=True)
+    wide = wide_table(*rows)
+    return rules.delivery(wide, rules.eligibility(wide, day_table(episode_end), p), p).row(0, named=True)
 
 
 PROP, FENT, OFF = {"propofol": 20.0}, {"fentanyl": 50.0}, {"propofol": 0.0, "fentanyl": 0.0}
+LAPSED = {"sedatives_unknown": True}   # the propofol dose lapsed: no newer entry, no charted stop
 NIGHT = [("1 21:00", "imv", PROP), ("2 05:30", "imv", PROP)]
 
 
@@ -77,10 +79,41 @@ def test_nothing_is_assumed_after_the_last_charted_row():
 
 def test_days_that_are_not_ventilator_days_are_never_eligible():
     days = day_table().with_columns(pl.lit(False).alias("is_vent_day"))
-    assert trials.held_in_night(trials.spells(wide_table(*NIGHT), rules.eligible_state(P)), days, 5).is_empty()
+    out = rules.eligibility(wide_table(*NIGHT), days, P).row(0, named=True)
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "not_vent_day")
+
+
+def test_a_lapsed_dose_makes_the_night_indeterminate_not_eligible():
+    out = result(NIGHT[0], ("2 01:00", "imv", LAPSED), NIGHT[1])
+    assert (out["is_eligible"], out["is_indeterminate"], out["eligibility_failure_reason"]) == (False, True, "unknown")
+    assert out["SAT_primary_delivery"] is None
+
+
+def test_a_charted_stop_is_known_so_the_night_is_not_indeterminate():
+    out = result(NIGHT[0], ("2 01:00", "imv", OFF), NIGHT[1])
+    assert (out["is_indeterminate"], out["eligibility_failure_reason"]) == (False, "too_short")
+
+
+def test_opioid_only_days_are_eligible_and_flagged():
+    assert result(("1 21:00", "imv", FENT), ("2 05:30", "imv", FENT))["opioid_only"]
+    assert not result(*NIGHT)["opioid_only"]
 
 
 # -- delivery ------------------------------------------------------------------
+def test_a_lapsed_dose_is_never_a_stop():
+    out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 12:00", "imv", LAPSED))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "unknown")
+
+
+def test_ketamine_must_stop_too():
+    """Study team, 2026-12-23. Dexmedetomidine may keep running, so it is not a column of any rule."""
+    with_ketamine = {"propofol": 20.0, "ketamine": 1.0}
+    out = result(("1 21:00", "imv", with_ketamine), ("2 05:30", "imv", with_ketamine),
+                 ("2 09:00", "imv", {"propofol": 0.0, "ketamine": 1.0}), ("2 12:00", "imv", {"propofol": 0.0, "ketamine": 1.0}))
+    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 0)
+    assert "dexmedetomidine" not in DRUGS
+
+
 @pytest.mark.parametrize("restart, delivered, why", [("2 09:30", 1, None), ("2 09:29", 0, "not_held")])
 def test_thirty_minutes_off(restart, delivered, why):
     out = result(*NIGHT, ("2 09:00", "imv", OFF), (restart, "imv", PROP))
@@ -192,20 +225,43 @@ def test_time_to_restart():
 
 
 # -- day labels --------------------------------------------------------------------
-@pytest.mark.parametrize("field, text, number, label, count", [
-    ("sat_delivery_pass_fail", "Fail", 0.0, 1, 1),        # a charted fail means a trial happened
-    ("sat_delivery_pass_fail", "Other", None, 1, 1),
-    ("sat_delivery_performed", "Yes", 1.0, 1, 0),
-    ("sat_delivery_performed", "No - unstable", 0.0, 0, 0),
-    ("sat_screen_pass_fail", "Pass", 1.0, 0, 0),          # screening never counts
-    ("sat_delivery_pass_fail", None, None, 0, 0),
-])
-def test_flowsheet_label(field, text, number, label, count):
-    charted = pl.DataFrame([("H1", t("2 10:00"), field, number, text)], orient="row", schema={
+def charted(*entries):
+    """Entries of (field, text, number) on the day under test."""
+    return pl.DataFrame([("H1", t("2 10:00"), *e) for e in entries], orient="row", schema={
         "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8,
-        "numerical_value": pl.Float64, "categorical_value": pl.Utf8})
-    out = trials.flowsheet_days(charted, day_table(), "sat").row(0, named=True)
-    assert (out["sat_ground_truth"], out["sat_delivery_pass_fail_count"], out[f"{field}_raw"]) == (label, count, text)
+        "categorical_value": pl.Utf8, "numerical_value": pl.Float64})
+
+
+@pytest.mark.parametrize("field, text, number, status, label, count", [
+    ("sat_delivery_pass_fail", "Fail", 0.0, "positive", 1, 1),          # a charted fail means a trial happened
+    ("sat_delivery_pass_fail", "Other", None, "invalid", None, 1),
+    ("sat_delivery_performed", "Yes", 1.0, "positive", 1, 0),
+    ("sat_delivery_performed", "1", None, "positive", 1, 0),            # the digit charted as text only
+    ("sat_delivery_performed", "No - unstable", 0.0, "negative", 0, 0),
+    ("sat_screen_pass_fail", "Pass", 1.0, "unknown", None, 0),          # screening never counts
+    ("sat_delivery_pass_fail", None, None, "unknown", None, 0),
+])
+def test_flowsheet_reference(field, text, number, status, label, count):
+    out = trial_contract.reference_days(charted((field, text, number)), day_table(), "sat").row(0, named=True)
+    assert (out["sat_reference_status"], out["sat_ground_truth"], out["sat_delivery_pass_fail_count"]) == (status, label, count)
+    assert out[f"{field}_raw"] == text
+
+
+def test_a_yes_and_a_no_on_the_same_day_is_a_conflict():
+    entries = charted(("sat_delivery_performed", "No", 0.0), ("sat_delivery_pass_fail", "Pass", 1.0))
+    out = trial_contract.reference_days(entries, day_table(), "sat").row(0, named=True)
+    assert (out["sat_reference_status"], out["sat_ground_truth"]) == ("conflict", None)
+
+
+def test_a_hospital_year_is_covered_from_ten_percent_of_its_ventilated_hospitalizations():
+    def covered(readable):
+        days = pl.DataFrame({
+            "hospitalization_id": [f"H{i}" for i in range(10)], "hospital_id": ["A"] * 10, "is_vent_day": [True] * 10,
+            "icu_day_date": [date(2020, 1, 2)] * 10, "sat_ground_truth": [0] * readable + [None] * (10 - readable)},
+            schema_overrides={"sat_ground_truth": pl.Int8})
+        return trial_contract.with_coverage(days, "sat", P("assessments.coverage_threshold"))["sat_covered"].all()
+
+    assert covered(1) and not covered(0)
 
 
 def test_death_outranks_extubation_on_the_same_day():
@@ -224,13 +280,16 @@ def test_death_outranks_extubation_on_the_same_day():
 def test_prior_day_is_the_calendar_day_before():
     wide = wide_table(("1 08:00", "imv", PROP), ("1 09:00", "imv", OFF), ("2 08:00", "imv", FENT)).with_columns(
         pl.Series("icu_day", [1, 1, 2], pl.Int32), pl.Series("peep_set", [5.0, 7.0, 12.0]),
-        *(pl.lit(None, pl.Float64).alias(c) for c in ("fio2_set", "nee", "rass", "gcs_total", "max_paralytics")))
+        *(pl.lit(None, pl.Float64).alias(c) for c in ("fio2_set", "nee", "rass", "gcs_total", "max_paralytics")),
+        expiry_row=pl.lit(False), nee_unconverted=pl.lit(False))
     out = trials.prior_day(wide, P).filter(pl.col("icu_day") == 2).row(0, named=True)
     assert (out["peep_prior"], out["propofol_prior"], out["fentanyl_prior"], out["bzd_prior"]) == (6.0, True, False, False)
 
 
 def test_agreement_table():
-    days = pl.DataFrame({"is_eligible": [True] * 5 + [False], "flag": [1, 1, 0, 0, 1, None], "label": [1, 0, 1, 0, 1, 1]})
-    out = reports.agreement(days, ["flag"], "label").row(0, named=True)
+    """Days without a readable record (null) or in a hospital-year that is not covered are left out."""
+    days = pl.DataFrame({"is_eligible": [True] * 7 + [False], "flag": [1, 1, 0, 0, 1, 1, 1, None],
+                         "x_ground_truth": [1, 0, 1, 0, 1, None, 1, 1], "x_covered": [True] * 6 + [False, True]})
+    out = reports.agreement(days, ["flag"], "x").row(0, named=True)
     assert (out["TP"], out["FP"], out["FN"], out["TN"]) == (2, 1, 1, 1)
     assert out["Cohen_Kappa"] == pytest.approx(1 / 6, abs=1e-4)

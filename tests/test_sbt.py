@@ -16,14 +16,14 @@ P = load_params()
 WHEN = pl.Datetime("us")
 COLUMNS = {"device_category": pl.Utf8, "mode_category": pl.Utf8, "mode_name": pl.Utf8, "pressure_support_set": pl.Float64,
            "peep_set": pl.Float64, "fio2_set": pl.Float64, "spo2": pl.Float64, "nee": pl.Float64, "nee_unconverted": pl.Boolean,
-           **{d: pl.Float64 for d in P("medications.paralytics")}}
+           "paralytics_unknown": pl.Boolean, **{d: pl.Float64 for d in P("medications.paralytics")}}
 
 # What runs at a time. PS = pressure support with PEEP 5; a later key replaces an earlier one.
-OK = {"device_category": "imv", "peep_set": 5.0, "fio2_set": 0.4, "spo2": 96.0, "nee": 0.05}
+OK = {"device_category": "imv", "peep_set": 5.0, "fio2_set": 0.4, "spo2": 96.0, "nee": 0.05, "paralytics_unknown": False}
 AC = {**OK, "mode_category": "assist control-volume control"}
 PS_MODE = {**OK, "mode_category": "pressure support/cpap"}
 PS5, PS8, PS9 = ({**PS_MODE, "pressure_support_set": x} for x in (5.0, 8.0, 9.0))
-NASAL = {"device_category": "nasal cannula"}
+NASAL = {"device_category": "nasal cannula", "paralytics_unknown": False}
 
 
 def t(text):
@@ -69,14 +69,18 @@ def test_every_controlled_mode_is_eligible(mode):
     ({**AC, "peep_set": 8.1}, "resp_unstable"),
     ({**AC, "spo2": 87.0}, "resp_unstable"),
     ({**AC, "nee": 0.21}, "hemo_unstable"),
-    ({**AC, "nee_unconverted": True}, "hemo_unstable"),            # DEV-14
-    ({**AC, "fio2_set": None, "peep_set": None, "spo2": None, "nee": None}, None),   # missing passes
+    ({**AC, "nee": None}, None),                                   # no vasopressor charted passes
+    ({**AC, "nee_unconverted": True}, "unknown"),                  # a dose that is not known cannot show stability
+    ({**AC, "spo2": None}, "unknown"),                             # nor can a value that is not charted
+    ({**AC, "paralytics_unknown": True}, "unknown"),
+    ({**AC, "spo2": None, "peep_set": 8.1}, "resp_unstable"),      # a value that fails settles it
     ({**AC, "rocuronium": 5.0}, "paralytic"),
     ({**AC, "rocuronium": 5.0, "peep_set": 12.0}, "paralytic"),    # first reason in the listed order
 ])
 def test_limits(state, reason):
     out = result(*night(state))
     assert (out["is_eligible"], out["eligibility_failure_reason"]) == (reason is None, reason)
+    assert out["is_indeterminate"] == (reason == "unknown")
 
 
 @pytest.mark.parametrize("start, eligible", [("2 00:00", True), ("2 00:01", False)])
@@ -219,5 +223,14 @@ def test_consort_adds_up():
     nodes = rules.consort_nodes(days, cohort_rules.day_box, P)
     doc = consort.diagram("sbt_days", "t", "S", [cohort_rules.day_box("vent_days", "v", days.filter("is_vent_day")), *nodes], {}, "v")
     by_id = {n["id"]: [x["n"] for x in n["lines"]] for n in doc["nodes"]}
-    assert by_id["not_eligible"] == [2, 0, 0, 1, 1, 0]
+    assert by_id["not_eligible"] == [2, 0, 0, 0, 1, 1, 0]
     assert by_id["eligible"][0] == 2 and by_id["SBT_delivery_2min_primary"] == [1, 1, 0, 0]
+
+
+@pytest.mark.parametrize("back_on_full, expected", [("2 08:01", 0), ("2 08:00", 1)])
+def test_full_support_must_run_an_hour_without_a_break_before_the_switch(back_on_full, expected):
+    """Study team, 2026-12-23. From 06:00 the support is neither full nor low; the switch is at 09:00."""
+    out = result(*night(AC), ("2 06:00", {**PS5, "peep_set": 10.0}), (back_on_full, AC),
+                 ("2 09:00", PS5), ("2 09:05", PS5))
+    assert flags(out) == (expected, expected)
+    assert out["SBT_delivery_2min_primary_failure"] == (None if expected else "not_from_high")

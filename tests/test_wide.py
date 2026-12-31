@@ -133,3 +133,30 @@ def test_the_icu_stay_and_the_followed_ventilation_are_kept(intubation, outcome,
                            "intubation_time": [t(intubation)], "imv_outcome_time": [t(outcome)]})
     rows = med_table(*((t(h), "propofol", "start", 1.0) for h in range(0, 9))).rename({"recorded_dttm": "admin_dttm"})
     assert rules.in_followed_time(rows, cohort, "admin_dttm")["recorded_dttm"].to_list() == [t(h) for h in kept]
+
+
+def test_a_running_dose_is_carried_six_hours_then_it_is_not_known():
+    """The lapse gets its own row at 07:00. Ketamine is not known from then on, which is not a stop."""
+    out = running((t(1), "ketamine", "start", 10.), (t(9), "fentanyl", "start", 2.))
+    assert out["recorded_dttm"].to_list() == [t(1), t(7), t(9)]
+    assert out["expiry_row"].to_list() == [False, True, False]
+    assert out["ketamine"].to_list() == [10., None, None]
+    assert out["sedatives_unknown"].to_list() == [False, True, True]
+
+
+def test_a_newer_entry_or_a_stop_keeps_the_dose_known():
+    out = running((t(1), "propofol", "start", 10.), (t(6), "propofol", "start", 10.), (t(11), "propofol", "stop", 0.),
+                  (t(20), "fentanyl", "start", 2.))
+    assert out["recorded_dttm"].to_list() == [t(1), t(6), t(11), t(20)]
+    assert out["propofol"].to_list() == [10., 10., 0., 0.]
+    assert not out["sedatives_unknown"].any()
+
+
+def test_a_lapsed_vasopressor_makes_nee_not_known():
+    out = running((t(1), "norepinephrine", "start", 0.1), (t(9), "propofol", "start", 2.))
+    assert out["nee_unconverted"].to_list() == [False, True, True]
+
+
+def test_nothing_is_added_after_the_last_charted_row():
+    out = running((t(1), "propofol", "start", 10.), (t(3), "fentanyl", "start", 2.))
+    assert out["recorded_dttm"].to_list() == [t(1), t(3)]

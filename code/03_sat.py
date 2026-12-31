@@ -20,6 +20,7 @@ def _():
     from helper import consort, reports, trials
     from helper import cohort as cohort_rules
     from helper import sat as rules
+    from helper import trial_contract as reference
     from helper.params import ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
@@ -36,6 +37,7 @@ def _():
         consort,
         json,
         pl,
+        reference,
         reports,
         rules,
         trials,
@@ -55,7 +57,8 @@ def _(P, PHI, pl):
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
-                 "gcs_total", "fio2_set", "peep_set"]
+                 "gcs_total", "fio2_set", "peep_set", "nee_unconverted", "expiry_row",
+                 "sedatives_unknown", "opioids_unknown", "paralytics_unknown"]
         + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics"))
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
@@ -65,42 +68,30 @@ def _(P, PHI, pl):
 
 
 @app.cell
-def _(P, icu_days, pl, rules, trials, wide):
+def _(P, icu_days, rules, wide):
     # Eligibility (P26, 1.8)
-    _held = trials.held_in_night(trials.spells(wide, rules.eligible_state(P)), icu_days, P("sat.eligibility_hours"))
-    _night = trials.any_in_night(
-        wide, icu_days, has_paralytics=rules.paralytic_on(P), _sedation=rules.sedation_on(P))
-    _why = (
-        pl.when(~pl.col("is_vent_day")).then(pl.lit("not_vent_day"))
-        .when("is_eligible").then(None)
-        .when("has_paralytics").then(pl.lit("paralytic"))
-        .when("no_sedation").then(pl.lit("no_sedation"))
-        .otherwise(pl.lit("too_short"))
-    )
-    eligible = (
-        icu_days.join(_held, on="hosp_id_icu_day", how="left").join(_night, on="hosp_id_icu_day", how="left")
-        .with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"),
-                      (~pl.col("_sedation")).alias("no_sedation"))
-        .with_columns((~pl.col("is_eligible")).alias("no_6h_window"),  # the Excel name (3.1); the hours are in the YAML
-                      _why.alias("eligibility_failure_reason"))
-        .drop("_sedation")
-    )
-    print(f"SAT-eligible days: {eligible['is_eligible'].sum():,}")
+    eligible = rules.eligibility(wide, icu_days, P)
+    print(f"SAT-eligible days: {eligible['is_eligible'].sum():,}; not known: {eligible['is_indeterminate'].sum():,}; "
+          f"eligible on opioids only: {eligible['opioid_only'].sum():,}")
     return (eligible,)
 
 
 @app.cell
-def _(P, assessments, cohort, eligible, pl, rules, trials, wide):
-    # Delivery (P27, 1.10, 1.11), awakening (1.23-1.25), flowsheet label (P32, 1.14-1.17), outcome (P34)
+def _(P, assessments, cohort, eligible, pl, reference, rules, trials, wide):
+    # Delivery (P27, 1.10, 1.11), awakening (1.23-1.25), flowsheet reference (P32, 1.14-1.17), outcome (P34)
     _delivered = rules.delivery(wide, eligible, P)
     _parts = [
         rules.awakening(wide, _delivered, assessments, cohort, P),
-        trials.flowsheet_days(assessments, eligible, "sat"),
+        reference.reference_days(assessments, eligible, "sat"),
         trials.day_outcome(eligible, cohort, P),
     ]
     sat = _delivered
     for _part in _parts:
         sat = sat.join(_part, on="hosp_id_icu_day", how="left")
+    # Compared with the flowsheet only where the hospital charts it often enough that year
+    sat = reference.with_coverage(
+        sat.join(cohort.select("hospitalization_id", "hospital_id"), on="hospitalization_id", how="left"),
+        "sat", P("assessments.coverage_threshold")).drop("hospital_id")
     for _flag in ("SAT_primary_delivery", "SAT_modified_delivery", "sat_ground_truth"):
         print(f"{_flag}: {sat.filter('is_eligible', pl.col(_flag) == 1).height:,} of the eligible days")
     return (sat,)
@@ -164,12 +155,11 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
         print(_rates)
 
     _agreement = SHARE / "sat_standard" / "delivery_concordance_summary.csv"
-    _charted = pl.any_horizontal(pl.col("sat_delivery_pass_fail_raw", "sat_delivery_performed_raw").is_not_null())
-    if _vent.select(_charted.any()).item():
-        reports.agreement(sat_days, _flags, "sat_ground_truth").write_csv(_agreement)
+    if _vent["sat_covered"].any():
+        reports.agreement(sat_days, _flags, "sat").write_csv(_agreement)
     else:
         _agreement.unlink(missing_ok=True)
-        print("No SAT delivery flowsheet at this site: agreement table not written")
+        print("No hospital-year with enough SAT delivery flowsheets: agreement table not written")
     return
 
 

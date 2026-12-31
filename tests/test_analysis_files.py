@@ -22,8 +22,9 @@ def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=N
            "SAT_primary_delivery_time": INTUBATION if primary else None,
            "SAT_modified_delivery_time": INTUBATION if modified else None,
            "is_eligible": eligible if vent else None, "SAT_primary_delivery": primary, "SAT_modified_delivery": modified,
-           "sat_ground_truth": 0, "sat_delivery_pass_fail_count": 0, "outcome": outcome,
-           "sofa_prior": 3, "fio2_prior": 0.4, "peep_prior": 5.0, "nee_prior": None,
+           "sat_ground_truth": 0, "sat_covered": True, "sat_reference_status": "negative",
+           "sat_delivery_pass_fail_count": 0, "outcome": outcome,
+           "sofa_prior": 3, "fio2_prior": 0.4, "peep_prior": 5.0, "nee_prior": None, "nee_unknown_prior": False,
            **{f"sat_{f}_raw": None for f in rules.FIELDS}, **{f"{d}_prior": None for d in PRIOR},
            **{c: None for c in rules.AWAKENING}}
     return {**row, **extra}
@@ -33,7 +34,8 @@ def sbt_day(hosp="H1", day=1, eligible=True, done=None, at=None, **extra):
     return {"hosp_id_icu_day": f"{hosp}_{day}", "hospitalization_id": hosp, "is_eligible": eligible,
             "eligible_time": at, "SBT_delivery_2min_primary_time": at if done else None,
             "SBT_delivery_5min_secondary_time": at if done else None, "SBT_delivery_2min_primary": done, "SBT_delivery_5min_secondary": done,
-            "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
+            "sbt_ground_truth": 0, "sbt_covered": True, "sbt_reference_status": "negative",
+            "sbt_delivery_pass_fail_count": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
 
 
 def frame(rows):

@@ -439,7 +439,8 @@ df_pp <- df_pp_raw %>%
     # NEE_prior: recoded binary (NA=0 -- missing vasopressor data in ICU EHR
     # almost certainly means no vasopressor administered; avoids complete case
     # loss from NEE missingness)
-    NEE_prior = if_else(is.na(NEE_prior) | NEE_prior == 0, 0L, 1L),
+    # A vasopressor at a dose that is not known (NEE_unknown_prior) is a vasopressor.
+    NEE_prior = if_else((is.na(NEE_prior) | NEE_prior == 0) & NEE_unknown_prior == 0, 0L, 1L),
     # Derived flag: age < 65 (mirrors df_hosp$age_u65; used in SA_age65)
     age_u65   = as.integer(age < 65)
   )
@@ -470,7 +471,7 @@ df_hosp <- df_hosp_raw %>%
     death_flag      = as.integer(death_flag),
     hospital_type   = as.factor(hospital_type),
     location_type   = as.factor(location_type),
-    NEE_mean        = if_else(is.na(NEE_mean) | NEE_mean == 0, 0L, 1L),
+    NEE_mean        = if_else((is.na(NEE_mean) | NEE_mean == 0) & NEE_unknown_mean == 0, 0L, 1L),
     # Derived flag: age < 65 (used in SA sensitivity analysis and Table 1)
     age_u65         = as.integer(age < 65),
     event_fg = factor(event_fg, levels = c("censored", "extubated", "died"))

@@ -32,8 +32,8 @@ def _(P, PHI, pl):
         raise ValueError("sat_day_level.parquet and sbt_day_level.parquet hold different days: run steps 03 and 04 again")
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
-        columns=["hospitalization_id", "recorded_dttm", "fio2_set", "peep_set", "nee", "max_paralytics"]
-        + P("medications.sedatives") + P("medications.opioids"))
+        columns=["hospitalization_id", "recorded_dttm", "fio2_set", "peep_set", "nee", "max_paralytics", "expiry_row"]
+        + P("medications.sedatives") + P("medications.opioids")).filter(~pl.col("expiry_row"))
     print(f"Cohort: {cohort.height:,} hospitalizations; ventilator days: {sat_days['is_vent_day'].sum():,}")
     return cohort, sat_days, sbt_days, wide
 
