@@ -18,6 +18,7 @@ def _():
 
     from helper import cohort as rules
     from helper import cohort_tables as tables
+    from helper.comorbidity import calculate_cci
     from helper import consort
     from helper.elements import AUDIT_SCHEMA, columns_at_site, names_at_site, site_wall_clock, standardize
     from helper.params import ROOT, all_medications, load_params, load_site_config
@@ -47,6 +48,7 @@ def _():
         all_medications,
         audit,
         cfg,
+        calculate_cci,
         clifpy,
         columns_at_site,
         consort,
@@ -255,7 +257,7 @@ def _(
 
 
 @app.cell
-def _(P, SHARE, SITE, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, pl, standardize):
+def _(P, SHARE, SITE, SOURCE, audit, calculate_cci, cfg, clifpy, cohort_ids, columns_at_site, pl, standardize):
     # Charlson index from ICD-10 rows (P42, C10)
     _table = clifpy.HospitalDiagnosis.from_file(
         columns=columns_at_site("hospital_diagnosis", cfg, P), filters={"hospitalization_id": cohort_ids}, **SOURCE)
@@ -266,14 +268,7 @@ def _(P, SHARE, SITE, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, p
         .sort("n_rows", descending=True)
         .write_csv(SHARE / f"diagnosis_code_formats_{SITE}.csv")
     )
-    _icd10 = _dx.filter(pl.col("diagnosis_code_format") == P("comorbidity.cci_code_format"))
-    _rows = _icd10.group_by("hospitalization_id").agg(pl.len().cast(pl.Int64).alias("n_icd10cm_rows"))
-    if _icd10.height:
-        # clifpy 3.0.1 returns this one result as pandas; pl.DataFrame() takes it as is.
-        _score = pl.DataFrame(clifpy.calculate_cci(_icd10, hierarchy=P("comorbidity.cci_hierarchy")))
-        charlson = _rows.join(_score.select("hospitalization_id", pl.col("cci_score").cast(pl.Int64)), on="hospitalization_id")
-    else:
-        charlson = _rows.with_columns(pl.lit(None, pl.Int64).alias("cci_score"))
+    charlson = calculate_cci(_dx, P)
     return (charlson,)
 
 
@@ -320,7 +315,10 @@ def _(
     site_wall_clock(cohort).hstack(cohort.select(pl.col(_times).name.suffix("_instant"))).write_parquet(
         PHI / "cohort.parquet")
     print(f"cohort.parquet: {cohort.height:,} rows x {cohort.width} columns")
-    print(f"No {P('comorbidity.cci_code_format')} rows, so no Charlson score: {cohort['cci_score'].null_count():,}")
+    print(
+        f"CCI scored: {cohort['cci_score'].len() - cohort['cci_score'].null_count():,}; "
+        f"missing (no qualifying diagnosis rows): {cohort['cci_score'].null_count():,}"
+    )
     return (cohort,)
 
 

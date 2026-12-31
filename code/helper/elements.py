@@ -17,8 +17,12 @@ CATEGORY = {
     "medication_admin_continuous": ("med_category", "med_dose"),
     "patient_assessments": ("assessment_category", "numerical_value"),
 }
+# Discrete fields that are used as matching keys in pipeline rules. Do not
+# normalize demographic/display categories (for example, sex_category): R
+# reports preserve their site labels and do not use them as vocabulary keys.
 STANDARD_COLUMNS = {
-    "location_category", "device_category", "mode_category", "mar_action_category",
+    "location_category", "device_category", "mode_category", "mode_name",
+    "mar_action_category", "discharge_category", "diagnosis_code_format",
     *(category for category, _ in CATEGORY.values()),
 }
 
@@ -28,8 +32,14 @@ def _scan(table: str, cfg: dict) -> pl.LazyFrame:
     return pl.scan_parquet(path) if cfg["filetype"] == "parquet" else pl.scan_csv(path)
 
 
+def canonical_value(value: str, column: str, p: Params) -> str:
+    """Canonical spelling for a configured discrete value."""
+    value = value.strip().lower()
+    return p("vocabulary").get(column, {}).get(value, value)
+
+
 def _standard(column: str, p: Params) -> pl.Expr:
-    """Lower case, with CLIF 3.0 names mapped to the names used in this pipeline."""
+    """Lower case, trim whitespace, and map vocabulary aliases."""
     return (pl.col(column).cast(pl.Utf8).str.strip_chars().str.to_lowercase()
             .replace(p("vocabulary").get(column, {})))
 
@@ -62,6 +72,7 @@ def names_at_site(table: str, wanted: list[str], cfg: dict, p: Params) -> list[s
     """Site spellings of the wanted categories (clifpy filters are case-sensitive)."""
     column = CATEGORY[table][0]
     raw = _scan(table, cfg).select(pl.col(column).cast(pl.Utf8)).unique().collect()
+    wanted = [canonical_value(name, column, p) for name in wanted]
     found = raw.filter(_standard(column, p).is_in(wanted))[column].to_list()
     return found or ["none of the wanted categories"]  # keeps the filter valid, matches no row
 
