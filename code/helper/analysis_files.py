@@ -63,7 +63,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
         *(pl.col(source).alias(name) for name, source in PRIOR.items()),
         # A vasopressor ran at a dose that is not known: NEE_prior does not show it.
         pl.col("nee_unknown_prior").fill_null(False).cast(pl.Int8).alias("NEE_unknown_prior"),
-        # Any vasopressor on the day before. NEE_prior is a median, which is 0 after a short course.
+        # A vasopressor at any charted row of the day before. NEE_prior is a median, 0 after a short course.
         _given("vaso_prior").alias("vaso_prior"),
         _given(*(f"{drug}_prior" for drug in p("medications.sedatives")), "opioid_prior", "nmb_prior").alias("sedation_prior"),
         *(_given(f"{a}_prior").alias(f"{a}_prior_flag") for a in AGENTS),

@@ -116,7 +116,7 @@ extubation_qc:
 # -----------------------------------------------------------------------------
 death:
   # discharge_category value that means died in hospital (lower case).
-  # used at: code/helper/analysis_files.py:L129; code/helper/cohort.py:L455,L464; code/helper/trials.py:L142
+  # used at: code/helper/analysis_files.py:L129; code/helper/cohort.py:L455,L464; code/helper/trials.py:L143
   expired_category: expired
   # A death recorded within this many hours of discharge, before or after, counts as in-hospital.
   # used at: code/helper/analysis_files.py:L160; code/helper/cohort.py:L456
@@ -127,12 +127,12 @@ death:
 # -----------------------------------------------------------------------------
 medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
-  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L68,L88; code/helper/params.py:L93; code/helper/trials.py:L117; code/helper/wide.py:L86,L140
+  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L68,L88; code/helper/params.py:L93; code/helper/trials.py:L118; code/helper/wide.py:L86,L140
   sedatives: [propofol, lorazepam, midazolam, ketamine, dexmedetomidine]
   # The sedatives counted as benzodiazepines in the prior-day columns.
-  # used at: code/helper/trials.py:L130
+  # used at: code/helper/trials.py:L131
   benzodiazepines: [lorazepam, midazolam]
-  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L88; code/helper/params.py:L93; code/helper/trials.py:L117; code/helper/wide.py:L86,L140
+  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L88; code/helper/params.py:L93; code/helper/trials.py:L118; code/helper/wide.py:L86,L140
   opioids: [fentanyl, morphine, hydromorphone]
   # used at: code/03_sat.py:L61; code/04_sbt_both.py:L58; code/helper/params.py:L92; code/helper/wide.py:L86,L146
   paralytics: [cisatracurium, vecuronium, rocuronium]

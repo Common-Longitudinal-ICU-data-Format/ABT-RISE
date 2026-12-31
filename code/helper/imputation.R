@@ -20,6 +20,15 @@ fill_gaps <- function(data, targets, predictors, copies, seed) {
   model_data <- data[union(targets, intersect(predictors, names(data)))] %>%
     mutate(across(where(is.character), factor)) %>%
     select(where(~ n_distinct(.x, na.rm = TRUE) > 1))
+  # Nothing else varies, so nothing predicts the gap: a random draw from the observed values.
+  if (ncol(model_data) < 2) {
+    set.seed(seed)
+    return(lapply(seq_len(copies), function(i) {
+      v <- data[[gaps]]
+      data[[gaps]][is.na(v)] <- sample(v[!is.na(v)], sum(is.na(v)), replace = TRUE)
+      data
+    }))
+  }
   # mice would leave a covariate unfilled when it nearly determines another one. Its ridge penalty handles that.
   filled <- suppressWarnings(mice::mice(model_data, m = copies, maxit = 5, seed = seed, printFlag = FALSE,
                                         remove.collinear = FALSE))
@@ -31,13 +40,24 @@ fill_gaps <- function(data, targets, predictors, copies, seed) {
 }
 
 PATIENT_TARGETS <- c("age", "sex", "CCI", "SOFA_bl", "FiO2_bl", "PEEP_bl", "vaso_bl", "sedation_bl", "icu_type")
-PATIENT_PREDICTORS <- c("SAT_prop_final_primary", "SBT_prop_final_2min", "alive_28d", "VFD_28", "event_fg", "time_fg",
-                        "ICU_LOS", "death_in_hosp", "SOFA_mean", "FiO2_mean", "PEEP_mean", "hospital_id")
+PATIENT_PREDICTORS <- c("SAT_prop_final_primary", "SBT_prop_final_2min", "alive_28d", "VFD_28", "event_fg",
+                        "hazard_extubated", "hazard_died", "ICU_LOS", "death_in_hosp", "SOFA_mean", "FiO2_mean", "PEEP_mean", "hospital_id")
+
+# A survival time predicts through the event and the cumulative hazard at that time (Nelson-Aalen), one for each kind
+# of event, as White and Royston (2009) and Bonneville (2022) recommend over the time itself.
+add_hazards <- function(hosp) {
+  hazard <- function(event) {
+    curve <- survfit(Surv(hosp$time_fg, hosp$event_fg == event) ~ 1, timefix = FALSE)
+    curve$cumhaz[match(hosp$time_fg, curve$time)]
+  }
+  if (all(is.na(hosp$event_fg))) return(hosp)
+  mutate(hosp, hazard_extubated = hazard("extubated"), hazard_died = hazard("died"))
+}
 
 DAY_TARGETS <- c("SOFA_prior", "FiO2_prior", "PEEP_prior")
 DAY_PREDICTORS <- c("vent_day", "sedation_prior", "NEE_prior", "SAT_eligible", "SBT_eligible", "SAT_delivered_primary",
                     "SBT_delivered_2min", "extub_live", "died_today", "age", "SOFA_bl", "FiO2_bl", "PEEP_bl",
-                    "patient_SOFA", "patient_FiO2", "patient_PEEP", "hospital_id")
+                    "other_days_SOFA", "other_days_FiO2", "other_days_PEEP", "hospital_id")
 
 # The day after the intubation: its prior-day values are the values at time zero.
 MEASURED_TWICE <- c(SOFA_prior = "SOFA_bl", FiO2_prior = "FiO2_bl", PEEP_prior = "PEEP_bl")
@@ -50,16 +70,24 @@ copy_time_zero <- function(days) {
   days
 }
 
+# The mean of a patient's other days. It stands for what the days of one patient have in common, because mice itself
+# treats the days as independent. The day's own value stays out: a mean that includes it gives biased imputations
+# (Grund, Ludtke and Robitzsch 2026).
+mean_of_others <- function(v) {
+  charted <- !is.na(v)
+  others <- (sum(v[charted]) - if_else(charted, v, 0)) / (sum(charted) - charted)
+  if_else(is.finite(others), others, NA_real_)
+}
+
 # The imputed copies both levels share: list(patients = , days = ), one element per copy.
 impute_covariates <- function(hosp, days) {
   copies <- if (length(to_fill(hosp, PATIENT_TARGETS)) || length(to_fill(days, DAY_TARGETS))) N_IMPUTATIONS else 1
-  patients <- lapply(fill_gaps(hosp, PATIENT_TARGETS, PATIENT_PREDICTORS, copies, IMPUTATION_SEED), add_icu_indicators)
+  patients <- lapply(fill_gaps(add_hazards(hosp), PATIENT_TARGETS, PATIENT_PREDICTORS, copies, IMPUTATION_SEED), add_icu_indicators)
 
-  # A day takes the patient's values of the same copy. The patient's mean over the charted days stands for what
-  # the days of one patient have in common; mice itself treats the days as independent.
+  # A day takes the patient's values of the same copy.
   days <- days %>% group_by(hospitalization_id) %>%
-    mutate(patient_SOFA = mean(SOFA_prior, na.rm = TRUE), patient_FiO2 = mean(FiO2_prior, na.rm = TRUE),
-           patient_PEEP = mean(PEEP_prior, na.rm = TRUE), across(starts_with("patient_"), ~ if_else(is.nan(.x), NA, .x))) %>%
+    mutate(other_days_SOFA = mean_of_others(SOFA_prior), other_days_FiO2 = mean_of_others(FiO2_prior),
+           other_days_PEEP = mean_of_others(PEEP_prior)) %>%
     ungroup()
   from_patient <- c(PATIENT_TARGETS, ICU_INDICATORS)
   filled_days <- lapply(seq_len(copies), function(i) {

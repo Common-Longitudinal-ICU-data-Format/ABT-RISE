@@ -4,7 +4,7 @@ This covers the pull request [ABT-RISE #6](https://github.com/Common-Longitudina
 
 ## The short version
 
-Your analysis plan v8 (the Excel file) decides the models, and it is the only specification we worked from. The R scripts in the repository were older than the plan. On 2026-12-31 we corrected what gave a wrong number and wrote what was missing, so the scripts now follow the plan text except for the two items in section 4. To do this, the model part of `ABTRISE_345_outcomes_c.R` and of `ABTRISE_06_benchmarking_c.R` was rewritten: every model of the plan now goes through one function, `fit_model()` in `code/helper/models.R`. The added sensitivities of section 3 are fitted separately. **Please review these scripts as new code.** Section 5 lists each change.
+Your analysis plan v8 (the Excel file) decides the models, and it is the only specification we worked from. The R scripts in the repository were older than the plan. On 2026-12-31 we corrected what gave a wrong number and wrote what was missing, so the scripts now follow the plan text, except for the two items in section 4 that are not written and the choices listed in section 5. To do this, the model part of `ABTRISE_345_outcomes_c.R` and of `ABTRISE_06_benchmarking_c.R` was rewritten: every model of the plan now goes through one function, `fit_model()` in `code/helper/models.R`. The added sensitivities of section 3 are fitted separately. **Please review these scripts as new code.** Section 5 lists each change.
 
 What also changed is the outcome definition (VFD-28), four rules of the SAT and SBT signatures, and how two death sources are combined (section 2).
 
@@ -50,9 +50,11 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 4. **Review of the new code.** Does it do what you meant? The choices the plan leaves open are in the table "Added on 2026-12-31" in section 5.
 5. **ICU type.** The plan names medical, surgical, general, neuro and cardiac units. CLIF 2.1 has finer types. We count mixed neurological and neurosurgical units as neuro, cardiothoracic units as cardiac, and everything else as other. Each site's coding is in `icu_type_coding.csv`. Is that right?
 6. **Two items not written.** Risk-standardized rates in A6, because the plan marks the choice as undecided. `derived_qc_daylevel.csv`, because the plan says the check needs revising. Please tell us what you want.
-7. **Imputation.** The daily rows are imputed one by one, with each patient's averages as predictors. An imputation with patients as a level would be stricter and much slower. Is this enough?
-8. **Specification version.** It is now `2026-12-31`. Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to it. The definitions changed, so do not pool these results with ones made under 2026-12-08.
-9. **Your reading script.** The coefficient files have new columns: `log_estimate`, `warnings` and `n`. `hospital_variance` and `hospital_icc` are new too. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file.
+7. **Imputation.** The daily rows are imputed one by one, with the mean of the patient's other days as a predictor (Grund 2026). An imputation with patients as a level would be stricter and much slower. Is this enough? For the survival models, an imputation built around the model itself (`smcfcs`) does better when effects are large (Bonneville 2022). Do you want it?
+8. **Infinite coefficients.** Is it right to leave out the rows of a group in which nobody has the event (D-55), or do you prefer a penalized model (Firth)? For a covariate, our way gives the SAT and SBT estimates of the full model. When SAT or SBT itself has such a group, its estimate stays empty here, and Firth's method would give one.
+9. **Frailty.** The cause-specific Cox model uses `frailty()` of `survival`, because the plan asks for a gamma frailty. Its help page says that `coxme` has superseded it, but `coxme` has normal effects only. Do you want to keep the gamma frailty?
+10. **Specification version.** It is now `2026-12-31`. Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to it. The definitions changed, so do not pool these results with ones made under 2026-12-08.
+11. **Your reading script.** The coefficient files have new columns: `log_estimate`, `warnings` and `n`. A covariate without a finite estimate has an empty row. `hospital_variance` and `hospital_icc` are new too. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file.
 
 ## 5. What changed in the R scripts
 
@@ -101,12 +103,14 @@ Points for you that we did not change:
 | Where | Now | Why |
 |---|---|---|
 | A3, live extubation | Uses `extubation_day`, new in File 1. The plan's `extubated` is unchanged | `extubated` is 0 when the patient dies later on the same date. A patient extubated at 08:00 who dies at 23:00 is a live extubation by the 12-hour rule |
-| Vasopressor covariate | Any vasopressor on the day (`vaso_prior`, `vaso_mean`, new in the files) | `NEE_prior` is a median. It is 0 when a vasopressor ran for less than half of the day |
-| Sex | Any value other than Female or Male is missing and is imputed | A third group of a few patients cannot be estimated |
+| Vasopressor covariate | A vasopressor running at any charted row of the day, as for sedation (`vaso_prior`, `vaso_mean`, new in the files) | `NEE_prior` is a median. It is 0 when a vasopressor ran for less than half of the day |
+| Sex | Any value other than Female or Male (F, M) is missing and is imputed. 0/1 stops the script, because the plan does not say which is male | A third group of a few patients cannot be estimated |
 | Flowsheet gate in A2 | A site is in when a delivery field was charted on an eligible day | A site that charts only "No" was left out |
-| 0/1 covariates | Dropped and listed when nobody in one group has the event | The coefficient is infinite. The model still reported numbers |
-| Convergence | An imputed copy counts only when its fit converged. `status` says fitted, fitted on some copies, or not fitted | Before, only errors were caught |
-| Patient-only sensitivities of VFD-28 and ICU stay | `glm.nb` again, quasi-Poisson where that fails | The plan's estimator, which the rewrite had replaced. For survivors' VFDs it often reports that it cannot find the dispersion, see question 1 |
+| A 0/1 covariate, sex or ICU type with a group in which nobody has the event | The rows of that group are left out and the coefficient is reported as not estimable | The coefficient is infinite, and the model still reported numbers. The other terms have the same estimates and standard errors with and without these rows (Correia 2026; Kolassa 2023 for Cox), and the adjustment stays complete. Stata's [`logit`](https://stata.com/manuals/rlogit.pdf) does the same. Dropping the covariate but keeping the rows can bias the others (Köll 2021). A penalized model (Heinze 2001, 2002) is the alternative, see question 8 |
+| Convergence | An imputed copy counts only when its fit converged to finite estimates. `status` says fitted, fitted on some copies, or not fitted. A `glmer` fit that only misses the gradient limit counts when two optimizers agree | Before, only errors were caught. The authors of `lme4` call the agreement of optimizers [the gold standard](https://lme4.github.io/lme4/reference/convergence.html) for such a warning |
+| Imputation of a day | Uses the mean of the patient's other days | The mean included the day's own value, which gives biased imputations (Grund 2026). In 200 simulated data sets with a true coefficient of -0.50, the average estimate moved from -0.475 to -0.501, and the 95% intervals held the true value in 96% instead of 90% |
+| Survival time in the imputation | The event and the cumulative hazards of extubation and of death (Nelson–Aalen) | Recommended over the time itself (White 2009; Bonneville 2022). In our simulation it made no difference |
+| Patient-only sensitivities of VFD-28 and ICU stay | `glm.nb` again. Quasi-Poisson on all copies where it fails or finds no dispersion | The plan's estimator and fallback, which the rewrite had replaced. Quasi-Poisson is a [usual choice](https://bbolker.github.io/mm_iowa2024/notes/troubleshooting.html) for counts without extra spread. Survivors' VFDs often have no extra spread, so expect the fallback there, see question 1 |
 
 Two technical points. In the mixed logistic models each number is divided by its standard deviation during the fit, because `glmer` did not converge well otherwise. The reported coefficients are per original unit. A model that cannot be fitted now leaves empty estimates and the reason in `warnings`, and the script goes on.
 
@@ -131,15 +135,23 @@ Two technical points. In the mixed logistic models each number is divided by its
 
 ## References
 
+- Bonneville EF, et al. Multiple imputation for cause-specific Cox models. Stat Methods Med Res. 2022. [doi:10.1177/09622802221102623](https://doi.org/10.1177/09622802221102623)
+- Correia S, Guimarães P, Zylkin T. Verifying the existence of maximum likelihood estimates for generalized linear models. Econom Rev. 2026. [doi:10.1080/07474938.2026.2673989](https://doi.org/10.1080/07474938.2026.2673989)
 - Curtis MD, et al. Development and validation of a high-quality composite real-world mortality endpoint. Health Serv Res. 2018. [doi:10.1111/1475-6773.12872](https://doi.org/10.1111/1475-6773.12872)
 - Dafni U. Landmark analysis at the 25-year landmark point. Circ Cardiovasc Qual Outcomes. 2011. [doi:10.1161/CIRCOUTCOMES.110.957951](https://doi.org/10.1161/CIRCOUTCOMES.110.957951)
 - Fernandez MM, et al. Reconnection to mechanical ventilation for 1 h after a successful spontaneous breathing trial reduces reintubation. Intensive Care Med. 2017. [doi:10.1007/s00134-017-4911-0](https://doi.org/10.1007/s00134-017-4911-0)
 - Girard TD, et al. Awakening and Breathing Controlled trial. Lancet. 2008. [doi:10.1016/S0140-6736(08)60105-1](https://doi.org/10.1016/S0140-6736(08)60105-1)
+- Grund S, Lüdtke O, Robitzsch A. Multiple imputation of multilevel data with single-level models. Behav Res Methods. 2026. [doi:10.3758/s13428-025-02915-9](https://doi.org/10.3758/s13428-025-02915-9)
+- Heinze G, Schemper M. A solution to the problem of monotone likelihood in Cox regression. Biometrics. 2001. [doi:10.1111/j.0006-341X.2001.00114.x](https://doi.org/10.1111/j.0006-341X.2001.00114.x)
+- Heinze G, Schemper M. A solution to the problem of separation in logistic regression. Stat Med. 2002. [doi:10.1002/sim.1047](https://doi.org/10.1002/sim.1047)
 - King AJ, et al. An electronic phenotype series for measuring adherence to the Wake Up and Breathe protocol. Preprint, 2026. [PMC13345512](https://pmc.ncbi.nlm.nih.gov/articles/PMC13345512/)
+- Kolassa JE, Zhang J. Inference in the presence of likelihood monotonicity for proportional hazards regression. Stat Neerl. 2023. [doi:10.1111/stan.12287](https://doi.org/10.1111/stan.12287)
+- Köll S, et al. Bias reduction as a remedy to the consequences of infinite estimates in Poisson and Tobit regression. Preprint, 2021. [doi:10.48550/arXiv.2101.07141](https://doi.org/10.48550/arXiv.2101.07141)
 - Kress JP, et al. Daily interruption of sedative infusions in critically ill patients undergoing mechanical ventilation. N Engl J Med. 2000. [doi:10.1056/nejm200005183422002](https://doi.org/10.1056/nejm200005183422002)
 - Lo Y, et al. Two-part model for ventilator-free days in a cluster randomized cross-over clinical trial. BMC Med Res Methodol. 2025. [doi:10.1186/s12874-025-02653-8](https://doi.org/10.1186/s12874-025-02653-8)
 - Renard Triché L, et al. What is the optimal approach to analyse ventilator-free days? A simulation study. Crit Care. 2025. [doi:10.1186/s13054-025-05474-9](https://doi.org/10.1186/s13054-025-05474-9)
 - Shinkins B, et al. Diagnostic accuracy studies: how to report and analyse inconclusive test results. BMJ. 2013. [doi:10.1136/bmj.f2778](https://doi.org/10.1136/bmj.f2778)
 - Wan F. On the statistical limitations of landmark analysis for addressing immortal time bias. Stat Med. 2026. [doi:10.1002/sim.70679](https://doi.org/10.1002/sim.70679)
 - Wang Z, et al. Concordance of death information between two health systems serving the same region and the Social Security Administration Death Master File. JMIR Med Inform. 2026. [doi:10.2196/85136](https://doi.org/10.2196/85136)
+- White IR, Royston P. Imputing missing covariate values for the Cox model. Stat Med. 2009. [doi:10.1002/sim.3618](https://doi.org/10.1002/sim.3618)
 - Yehya N, et al. Reappraisal of ventilator-free days in critical care research. Am J Respir Crit Care Med. 2019. [PMC6812447](https://pmc.ncbi.nlm.nih.gov/articles/PMC6812447/)

@@ -172,10 +172,11 @@ run_a6 <- function(label, trial, days, observed, covariates = covariates_a6) {
 }
 
 # The reference patient, one row per covariate, with the delivery rate at an average hospital.
+# used is FALSE for a covariate with a group in which nobody was delivered: ref_rate then holds for the other group.
 reference_profile <- function(label, reference, model) {
   rate <- if (length(model$per_fit)) plogis(mean(vapply(model$per_fit, `[[`, 0, "reference"))) else NA_real_
   tibble(trial = label, covariate = names(reference), value = vapply(reference, as.character, ""),
-         used = names(reference) %in% model$covariates, ref_rate = rate)
+         used = names(reference) %in% setdiff(model$covariates, model$not_estimable), ref_rate = rate)
 }
 
 cat("============================================================\n")

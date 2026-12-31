@@ -112,7 +112,8 @@ def prior_day(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     Rows added for a lapsed dose (expiry_row) are not charted, so they are left out.
     nee_unknown_prior: the vasopressor dose was not known at some time of that day, so
     nee_prior does not show all of it.
-    vaso_prior: any vasopressor on that day. The median is 0 when it ran for less than half of the rows.
+    vaso_prior: a vasopressor was running at any charted row of that day, the same rule as for the
+    sedatives. The median is 0 when it ran for less than half of the rows.
     """
     sedatives, opioids = p("medications.sedatives"), p("medications.opioids")
 

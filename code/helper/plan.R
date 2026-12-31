@@ -119,10 +119,12 @@ time_zero <- function(days) {
 }
 
 # ---- sex --------------------------------------------------------------------------------
-# Plan: female or male. "Unknown" and other entries are missing values, which are imputed.
+# Plan: M/F or 0/1. Step 05 writes the CLIF words Female and Male. "Unknown" and other words are missing values, which
+# are imputed. 0/1 stops the script, because nothing says which of the two is male.
 known_sex <- function(sex) {
-  sex <- str_to_title(trimws(as.character(sex)))
-  if_else(sex %in% c("Female", "Male"), sex, NA_character_)
+  sex <- str_to_lower(trimws(as.character(sex)))
+  if (any(sex %in% c("0", "1"))) stop("sex is coded 0/1. Write Female and Male in File 2.")
+  case_when(sex %in% c("female", "f") ~ "Female", sex %in% c("male", "m") ~ "Male")
 }
 
 # ---- type of the index ICU ------------------------------------------------------------
