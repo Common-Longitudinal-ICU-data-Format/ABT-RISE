@@ -15,7 +15,7 @@
 
 meta:
   # Outcome definition version stamped on export_metadata.json (3.3).
-  # used at: code/01_cohort.py:L334,L340; code/03_sat.py:L132; code/04_sbt_both.py:L99; code/helper/cohort_tables.py:L129
+  # used at: code/01_cohort.py:L334,L340; code/03_sat.py:L131; code/04_sbt_both.py:L99; code/helper/cohort_tables.py:L129
   definitions_version: "2026-12-31"
   # CLIF version the site tables follow; passed to clifpy.
   # used at: code/01_cohort.py:L37; code/helper/cohort_tables.py:L127
@@ -127,14 +127,14 @@ death:
 # -----------------------------------------------------------------------------
 medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
-  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L68,L88; code/helper/params.py:L93; code/helper/trials.py:L118; code/helper/wide.py:L86,L140
+  # used at: code/03_sat.py:L62; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L68,L88; code/helper/params.py:L93; code/helper/trials.py:L118; code/helper/wide.py:L86,L140
   sedatives: [propofol, lorazepam, midazolam, ketamine, dexmedetomidine]
   # The sedatives counted as benzodiazepines in the prior-day columns.
   # used at: code/helper/trials.py:L131
   benzodiazepines: [lorazepam, midazolam]
-  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L88; code/helper/params.py:L93; code/helper/trials.py:L118; code/helper/wide.py:L86,L140
+  # used at: code/03_sat.py:L62; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L88; code/helper/params.py:L93; code/helper/trials.py:L118; code/helper/wide.py:L86,L140
   opioids: [fentanyl, morphine, hydromorphone]
-  # used at: code/03_sat.py:L61; code/04_sbt_both.py:L58; code/helper/params.py:L92; code/helper/wide.py:L86,L146
+  # used at: code/03_sat.py:L62; code/04_sbt_both.py:L58; code/helper/params.py:L92; code/helper/wide.py:L86,L146
   paralytics: [cisatracurium, vecuronium, rocuronium]
   # Sensitivity switch: a drug listed here, and taken out of the sedatives above, is in the wide
   # file but in no rule, so it may keep running during an SAT. The study team allowed

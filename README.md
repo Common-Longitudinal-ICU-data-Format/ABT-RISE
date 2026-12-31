@@ -39,6 +39,8 @@ Patients on invasive mechanical ventilation (IMV) at any point during a hospital
    - `timezone` — IANA name, e.g. `US/Central`.
 3. Leave `abtrise_input_dir` (default `./output_phi/analysis`) and `abtrise_output_dir` (default `./output_to_share`) at their defaults unless your storage layout differs. Python step 5 writes the analysis parquet files to `abtrise_input_dir`; the R steps read from it and write all shareable tables / figures / model summaries to `abtrise_output_dir` (same folder Python uses for shareable CONSORTs and Table 1s).
 
+4. Optional: `sofa_batch_size` (default `10000` hospitalizations). Lower it when step 03 or 05 runs out of memory.
+
 ### Where outputs land
 
 - `output_phi/` — site-internal intermediate parquet files (in `.gitignore`, do not share).

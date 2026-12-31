@@ -82,7 +82,7 @@ imputed_days <- impute_covariates(df_hosp, filter(df_pp, SAT_eligible == 1 | SBT
 for (trial in c("SAT", "SBT")) {
   days <- if (trial == "SAT") df_a6_sat else df_a6_sbt
   cat("A6", trial, "dataset:", nrow(days), "eligible days |", n_distinct(days$hospitalization_id), "hospitalizations |",
-      n_distinct(days$hospital_id), "hospitals | raw delivery rate:", round(mean(days$delivered) * 100, 1), "%\n")
+      n_distinct(days$hospital_id, na.rm = TRUE), "hospitals | raw delivery rate:", round(mean(days$delivered) * 100, 1), "%\n")
 }
 cat("\n")
 
@@ -92,7 +92,9 @@ cat("\n")
 
 # What the script needs from each fit: the reference patient's linear predictor, the hospital
 # effects with their conditional variance, and the patient share of the residual variance.
-hospital_estimates <- function(reference) function(fit, data) {
+# A reference patient of a group in which nobody was delivered has the rate 0: -Inf on the log scale (see models.R).
+hospital_estimates <- function(reference) function(fit, data, certain_effect) {
+  reference$certain <- certain_effect(reference)
   if (inherits(fit, "glmerMod")) {
     effects <- lme4::ranef(fit, condVar = TRUE)$hospital_id
     hospitals <- tibble(hospital_id = rownames(effects), blup = effects[, 1], variance = attr(effects, "postVar")[1, 1, ])
@@ -103,9 +105,12 @@ hospital_estimates <- function(reference) function(fit, data) {
   }
   expected <- predict(fit, type = "response")
   residual <- (data$delivered - expected) / sqrt(expected * (1 - expected) + 1e-8)
-  list(reference = at_reference, hospitals = hospitals,
+  list(reference = if (reference$certain == 0) at_reference else sign(reference$certain) * Inf, hospitals = hospitals,
        var_patient = var(tapply(residual, data$hospitalization_id, mean)), var_total = var(residual))
 }
+
+# The mean over the copies. A rate that is certain in some copies only has no mean.
+mean_reference <- function(values) if (n_distinct(is.finite(values)) > 1) NA_real_ else mean(values)
 
 # Hospital rates. The BLUP is an empirical Bayes estimate: small hospitals shrink towards the mean.
 # risk_adj_rate is the delivery rate of the reference patient at that hospital (Rogers et al. 2013).
@@ -114,6 +119,7 @@ hospital_estimates <- function(reference) function(fit, data) {
 # Over imputed copies: the mean, and the variance within plus between copies.
 hospital_rates <- function(label, model, days) {
   raw <- days %>%
+    filter(!is.na(hospital_id)) %>%
     group_by(hospital_id = as.character(hospital_id)) %>%
     summarise(n_eligible = n(), n_delivered = sum(delivered), raw_rate = mean(delivered), .groups = "drop")
   copies <- bind_rows(lapply(model$per_fit, function(fit) if (!is.null(fit$hospitals)) mutate(fit$hospitals, reference = fit$reference)))
@@ -125,7 +131,7 @@ hospital_rates <- function(label, model, days) {
   between <- function(v) if (m > 1) (1 + 1 / m) * var(v) else 0
   copies %>%
     group_by(hospital_id) %>%
-    summarise(trial = label, blup_se = sqrt(mean(variance) + between(blup)), blup = mean(blup), reference = mean(reference),
+    summarise(trial = label, blup_se = sqrt(mean(variance) + between(blup)), blup = mean(blup), reference = mean_reference(reference),
               .groups = "drop") %>%
     mutate(risk_adj_rate = plogis(reference + blup), risk_adj_rate_lo = plogis(reference + blup - 1.96 * blup_se),
            risk_adj_rate_hi = plogis(reference + blup + 1.96 * blup_se), ref_rate = plogis(reference)) %>%
@@ -172,11 +178,12 @@ run_a6 <- function(label, trial, days, observed, covariates = covariates_a6) {
 }
 
 # The reference patient, one row per covariate, with the delivery rate at an average hospital.
-# used is FALSE for a covariate with a group in which nobody was delivered: ref_rate then holds for the other group.
+# used is FALSE for a covariate that the model does not have. ref_rate is 0 when the reference patient belongs to a group
+# in which nobody was delivered.
 reference_profile <- function(label, reference, model) {
-  rate <- if (length(model$per_fit)) plogis(mean(vapply(model$per_fit, `[[`, 0, "reference"))) else NA_real_
+  rate <- if (length(model$per_fit)) plogis(mean_reference(vapply(model$per_fit, `[[`, 0, "reference"))) else NA_real_
   tibble(trial = label, covariate = names(reference), value = vapply(reference, as.character, ""),
-         used = names(reference) %in% setdiff(model$covariates, model$not_estimable), ref_rate = rate)
+         used = names(reference) %in% model$covariates, ref_rate = rate)
 }
 
 cat("============================================================\n")
@@ -214,9 +221,11 @@ for (trial in list(list("SAT", a6_sat, a6_sat_complete, df_a6_sat), list("SBT", 
 
 cat("-- 6.3 Hospital aggregate summary (CC pooled model input)\n\n")
 
+# One row per known hospital.
 build_hosp_summary <- function(trial_label, data, raw_rate_col = "delivered") {
 
   data %>%
+    filter(!is.na(hospital_id)) %>%
     group_by(hospital_id) %>%
     summarise(
       trial              = trial_label,

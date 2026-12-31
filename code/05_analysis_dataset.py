@@ -11,16 +11,16 @@ def _():
     #   File 2 (2.1-2.22): one row per hospitalization of the cohort, from File 1 and the cohort.
     # Rules are in helper/analysis_files.py, numbers in config/abtrise_params.yaml.
     import polars as pl
-    from clifpy.utils.sofa_polars import compute_sofa_polars
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
     from helper.params import ROOT, load_params, load_site_config
+    from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return P, PHI, SHARE, SITE, cfg, cohort_rules, compute_sofa_polars, pl, rules
+    return BATCH_SIZE, P, PHI, SHARE, SITE, cfg, cohort_rules, pl, rules, worst_sofa
 
 
 @app.cell
@@ -39,16 +39,14 @@ def _(P, PHI, pl):
 
 
 @app.cell
-def _(P, PHI, cfg, cohort, compute_sofa_polars, pl, rules, wide):
+def _(BATCH_SIZE, P, PHI, cfg, cohort, pl, rules, wide, worst_sofa):
     # First hours after intubation (2.19). SOFA from clifpy, as for SOFA_prior (P35, P36).
     # The window is elapsed time, so it is added to the instant and not to the local clock.
     _start = cohort.select("hospitalization_id", pl.col("intubation_time_instant").alias("start_dttm")).drop_nulls()
     _tz, _first = cfg["timezone"], pl.duration(hours=P("analysis_files.first_hours"))
-    _sofa = compute_sofa_polars(
-        data_directory=str(PHI / "clif_cohort"),
-        cohort_df=_start.with_columns((pl.col("start_dttm") + _first).alias("end_dttm")),
-        filetype="parquet", id_name="hospitalization_id", extremal_type="worst",
-        fill_na_scores_with_zero=True, remove_outliers=True, timezone=_tz,
+    _sofa = worst_sofa(
+        _start.with_columns((pl.col("start_dttm") + _first).alias("end_dttm")),
+        "hospitalization_id", str(PHI / "clif_cohort"), _tz, cfg.get("sofa_batch_size", BATCH_SIZE),
     )
     first = (
         _start.select("hospitalization_id")

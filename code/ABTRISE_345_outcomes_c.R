@@ -101,7 +101,7 @@ survivors <- function(patients) each_copy(patients, function(d) filter(d, surviv
 under_65  <- function(data) each_copy(data, function(d) filter(d, age_u65 == 1))
 
 # Pearson chi-square per degree of freedom; the mean over the imputed copies.
-dispersion <- function(fit, data) sum(residuals(fit, type = "pearson")^2) / df.residual(fit)
+dispersion <- function(fit, ...) sum(residuals(fit, type = "pearson")^2) / df.residual(fit)
 mean_dispersion <- function(model) if (length(model$per_fit)) mean(unlist(model$per_fit)) else NA_real_
 dispersion_flag <- function(value) case_when(
   is.na(value) ~ "not available", value > 2 ~ "HIGH -- investigate",

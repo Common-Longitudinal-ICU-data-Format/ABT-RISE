@@ -122,17 +122,17 @@ stopifnot(no_sbt$status == "fitted", is.finite(no_sbt$tidy$estimate[no_sbt$tidy$
 
 # ---- a group in which nobody has the event --------------------------------------------------
 # All deaths are in patients with a vasopressor, and there SAT makes no difference (10 of 20 and 40 of 80 die). A model
-# without the vasopressor would show a protective SAT. Leaving the others out gives the answer of the full model.
+# without the vasopressor would show a protective SAT. The intercept, a patient without a vasopressor, is infinite too.
 confounded <- data.frame(hospitalization_id = 1:200, hospital_id = "H1", vaso_bl = rep(c(1, 0), each = 100),
                          SAT = rep(c(1, 0, 1, 0), c(20, 80, 80, 20)), SBT = rep(0:1, 100),
                          death_in_hosp = c(rep(1:0, each = 10), rep(1:0, each = 40), rep(0, 100)))
 adjusted <- quiet(fit_model("confounded", "logistic", "death_in_hosp", exposures, "vaso_bl", confounded))
 full_model <- suppressWarnings(glm(death_in_hosp ~ SAT + SBT + vaso_bl, binomial(), confounded))
 spec <- tail(records$specs, 1)
-stopifnot(near(adjusted$tidy$estimate[adjusted$tidy$term == "SAT"], 1), near(adjusted$tidy$log_estimate[2:3], coef(full_model)[2:3], 1e-5),
-          near(adjusted$tidy$std.error[2:3], sqrt(diag(vcov(full_model)))[2:3], 1e-5),
+stopifnot(near(adjusted$tidy$estimate[adjusted$tidy$term == "SAT"], 1), near(adjusted$tidy$log_estimate[1:2], coef(full_model)[2:3], 1e-5),
+          near(adjusted$tidy$std.error[1:2], sqrt(diag(vcov(full_model)))[2:3], 1e-5),
           is.na(adjusted$tidy$estimate[adjusted$tidy$term == "vaso_bl"]), adjusted$covariates == "vaso_bl",
-          spec$not_estimable == "vaso_bl", spec$n_rows == 200, spec$n_rows_left_out == 100, spec$covariates_dropped == "",
+          spec$not_estimable == "(Intercept); vaso_bl", spec$n_rows == 200, spec$n_rows_certain == 100, spec$covariates_dropped == "",
           grepl("nobody in the group vaso_bl = 0", tail(records$checks$reason, 1)))
 
 # The same in Fine-Gray, Cox and the mixed model, against the full model with its (nearly) infinite coefficient.
@@ -150,13 +150,16 @@ same_as_full(quiet(fit_model("separated", "finegray", "event_fg", exposures, wit
 full <- suppressWarnings(coxph(Surv(time, extub_live) ~ SAT + SBT + age + unsedated, y))
 same_as_full(quiet(fit_model("separated", "cox", "extub_live", exposures, with_unsedated, y, response = "Surv(time, extub_live)", hospital = FALSE)),
              coef(full), vcov(full))
+without <- coxph(Surv(time, extub_live) ~ SAT + SBT + age + frailty(hospital_id, distribution = "gamma"), y[y$unsedated == 0, ])
+same_as_full(quiet(fit_model("separated", "cox", "extub_live", exposures, with_unsedated, y, response = "Surv(time, extub_live)")),
+             coef(without)[1:3], vcov(without)[1:3, 1:3])      # exact in a Cox model, where such rows add nothing
 full <- suppressWarnings(suppressMessages(glmer(death_in_hosp ~ SAT + SBT + age + unsedated + (1 | hospital_id), y, binomial(), glmerControl(optimizer = "bobyqa"))))
 same_as_full(quiet(fit_model("separated", "logistic", "death_in_hosp", exposures, with_unsedated, y)), fixef(full), suppressWarnings(vcov(full)))
 
 counts <- mutate(y, VFD_28 = if_else(unsedated == 1, 0, rnbinom(n, mu = exp(2 + .3 * SAT), size = 2)))
 full <- suppressWarnings(MASS::glm.nb(VFD_28 ~ SAT + SBT + age + unsedated, counts))
 same_as_full(quiet(fit_model("separated", "nb_glm", "VFD_28", exposures, with_unsedated, counts, hospital = FALSE)), coef(full), vcov(full))
-quiet(fit_model("separated", "nb", "VFD_28", exposures, with_unsedated, counts))
+invisible(quiet(fit_model("separated", "nb", "VFD_28", exposures, with_unsedated, counts)))
 stopifnot(tail(records$specs$status, 1) == "fitted", tail(records$specs$not_estimable, 1) == "unsedated")
 
 # Also a sex, a type of ICU, and the type that the others are compared with.
@@ -164,7 +167,59 @@ wards <- mutate(x, icu_surgical = as.integer(seq_len(n) %% 3 == 1), icu_neuro = 
 no_deaths_in <- function(rows) quiet(fit_model("group", "logistic", "death_in_hosp", exposures, c("sex", "icu_surgical", "icu_neuro"),
                                                mutate(wards, death_in_hosp = if_else({{ rows }}, 0, death_in_hosp))))
 stopifnot(identical(no_deaths_in(sex == "Male")$not_estimable, "sex"), identical(no_deaths_in(icu_neuro == 1)$not_estimable, "icu_neuro"),
-          identical(no_deaths_in(icu_neuro + icu_surgical == 0)$not_estimable, c("icu_surgical", "icu_neuro")))
+          identical(no_deaths_in(icu_neuro + icu_surgical == 0)$not_estimable, c("(Intercept)", "icu_surgical", "icu_neuro")))
+
+# Rows with a certain outcome still count where the full model counts them. First: the censoring in Fine-Gray.
+# Every patient of the group is censored on day 2, and that changes the weights of the others.
+censored <- data.frame(hospitalization_id = 1:400, hospital_id = "H1", SAT = rep(0:1, each = 200), SBT = rep(0:1, 200),
+                       time = rep(rep(c(1, 1.5, 3, 2), 2), c(10, 10, 80, 100, 60, 10, 30, 100)))
+censored <- mutate(censored, age = seq_len(400) %% 7, vaso_bl = as.integer(time == 2),
+                   event_fg = factor(case_when(time == 2 ~ "censored", time == 1 ~ "died", TRUE ~ "extubated"), levels(x$event_fg)))
+full <- cmprsk::crr(censored$time, censored$event_fg, as.matrix(censored[c("SAT", "SBT", "age", "vaso_bl")]), failcode = "extubated", cencode = "censored", maxiter = 100)
+same_as_full(quiet(fit_model("censored", "finegray", "event_fg", exposures, c("age", "vaso_bl"), censored, response = "Surv(time, event_fg)")),
+             full$coef, full$var)
+# Second: the days that place the spline of the discrete-time model.
+stay <- c(rep(28, 200), sample(2:14, 200, TRUE))
+daily <- data.frame(hospitalization_id = rep(1:400, stay), hospital_id = "H1", sedation_prior = rep(rep(1:0, each = 200), stay),
+                    last = rep(stay, stay), vent_day = sequence(stay))
+daily <- mutate(daily, SAT = rbinom(n(), 1, if_else(vent_day > 10, .8, .1)), SBT = rbinom(n(), 1, .5), age = rnorm(n()),
+                extub_live = as.integer(vent_day == last & sedation_prior == 0 & runif(n()) < .8))
+full <- suppressWarnings(glm(extub_live ~ SAT + SBT + age + sedation_prior + ns(vent_day, df = 3), binomial(), daily))
+same_as_full(quiet(fit_model("spline", "logistic", "extub_live", exposures, c("age", "sedation_prior"), daily, also = "ns(vent_day, df = 3)")),
+             coef(full), vcov(full))
+# Third: the dispersion of the quasi-Poisson model. Here the group is a number with two values.
+flat <- mutate(x, CCI = as.integer(seq_len(n) %% 3 > 0), VFD_28 = CCI * (20 + rbinom(n, 7, .5)))
+full <- glm(VFD_28 ~ SAT + SBT + age + CCI, quasipoisson(), flat)
+two_valued <- quiet(fit_model("dispersion", "nb_glm", "VFD_28", exposures, c("age", "CCI"), flat, hospital = FALSE))
+same_as_full(two_valued, coef(full), vcov(full))
+stopifnot(two_valued$estimator == "quasipoisson_glm", identical(two_valued$not_estimable, c("(Intercept)", "CCI")))
+
+# Two hospitals, and in one of them nobody has the event: the model that is recorded is the model that was fitted.
+two_hospitals <- mutate(x, hospital_id = if_else(seq_len(n) %% 3 == 0, "H1", "H2"), vaso_bl = as.integer(hospital_id == "H2"),
+                        death_in_hosp = vaso_bl * death_in_hosp)
+invisible(quiet(fit_model("two hospitals", "logistic", "death_in_hosp", exposures, "vaso_bl", two_hospitals)))
+spec <- tail(records$specs, 1)
+stopifnot(spec$random_effects == "(1 | hospital_id)", spec$estimator == "glmer", spec$n_hospitals == 2)
+
+# Deaths only with sedation, and there the vasopressor equals SAT. Only their joint effect is known: neither gets an estimate.
+joint <- expand.grid(SAT = 0:1, SBT = 0:1, sedation_prior = 0:1, i = 1:50)
+joint <- mutate(joint, hospitalization_id = row_number(), hospital_id = "H1", NEE_prior = if_else(sedation_prior == 1, SAT, 1L - SAT),
+                death_in_hosp = as.integer(sedation_prior == 1 & i <= if_else(SAT == 1, 40, 10)))
+alike <- quiet(fit_model("alike", "logistic", "death_in_hosp", exposures, c("NEE_prior", "sedation_prior"), joint))
+stopifnot(identical(alike$not_estimable, c("(Intercept)", "SAT", "NEE_prior", "sedation_prior")), is.na(alike$tidy$estimate[alike$tidy$term == "SAT"]),
+          near(alike$tidy$estimate[alike$tidy$term == "SBT"], 1), sum(alike$tidy$term == "SAT") == 1,
+          tail(records$specs$exposures_estimated, 1) == "SBT")
+
+# The baseline is certain in one of two copies only: its coefficient has no average.
+some_die <- mutate(confounded, death_in_hosp = replace(death_in_hosp, 101:105, 1))
+moved <- mutate(some_die, vaso_bl = replace(vaso_bl, 101:105, 1))
+baseline <- quiet(fit_model("baseline", "logistic", "death_in_hosp", exposures, "vaso_bl", list(some_die, moved)))
+stopifnot(baseline$status == "fitted", identical(baseline$tidy$term[is.finite(baseline$tidy$estimate)], exposures))
+
+# A script can ask what is certain for a patient of its own: here one without a vasopressor, and one with.
+asked <- quiet(fit_model("asked", "logistic", "death_in_hosp", exposures, "vaso_bl", confounded,
+                         per_fit = function(fit, data, certain_effect) certain_effect(data.frame(vaso_bl = c(0, 1, NA)))))
+stopifnot(identical(asked$per_fit[[1]] < 0, c(TRUE, FALSE, FALSE)))
 
 # An exposure without the event in one group has no estimate. The other exposure has.
 yes_no <- mutate(x, SBT = rbinom(n, 1, .5), extub_live = if_else(SBT == 1, 0, extub_live))
@@ -179,6 +234,11 @@ one <- x[x$hospital_id == "H1", ]
 cut <- quiet(fit_model("cut", "logistic", "death_in_hosp", exposures, "CCI", mutate(one, CCI = if_else(death_in_hosp == 1, CCI + 100, CCI))))
 twins <- quiet(fit_model("twins", "logistic", "death_in_hosp", exposures, "age", mutate(x, SBT = SAT)))
 stopifnot(cut$status == "not fitted", twins$status == "not fitted", grepl("cannot be told apart", twins$tidy$warnings))
+# Two exposures that nearly agree have finite estimates with wide limits.
+near_twins <- expand.grid(SAT = c(0, 1/28, 27/28, 1), other = 0:1, i = 1:10)
+near_twins <- mutate(near_twins, hospitalization_id = row_number(), hospital_id = "H1", death_in_hosp = as.integer(i <= 5),
+                     SBT = SAT + other * if_else(SAT < .5, 1/28, -1/28))
+stopifnot(quiet(fit_model("near twins", "logistic", "death_in_hosp", exposures, character(0), near_twins))$status == "fitted")
 
 # Only two reports of glmer() are no failure: a hospital variance of zero, and (see mixed_logistic) a missed gradient limit.
 stopifnot(!length(glmer_problems(0, "boundary (singular) fit: see help('isSingular')")),
@@ -295,7 +355,7 @@ stopifnot(imputed$n == n, observed$n == n - 200, tail(records$specs$missing_data
 
 # Analysis 6 has covariates but no exposure.
 no_exposure <- quiet(fit_model("benchmark", "logistic", "death_in_hosp", character(0), c("age", "CCI"), x,
-                               per_fit = function(fit, data) nrow(data)))
+                               per_fit = function(fit, data, certain_effect) nrow(data)))
 failed <- quiet(fit_model("benchmark", "logistic", "death_in_hosp", character(0), "age", mutate(x, death_in_hosp = 1)))
 stopifnot(nrow(failed$tidy) == 1, is.na(failed$tidy$estimate), grepl("one value only", failed$tidy$warnings))
 stopifnot(no_exposure$tidy$term == c("(Intercept)", "age", "CCI"), no_exposure$per_fit[[1]] == n)

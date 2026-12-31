@@ -69,7 +69,7 @@ suppressPackageStartupMessages({
   library(lme4)         # glmer -- A3, A4, A5, A6
   library(glmmTMB)      # truncated_nbinom2 (A5 LOS), nbinom2 (A4 Part 2)
   library(survival)     # coxph counting process (A3)
-  library(tidycmprsk)   # crr -- Fine-Gray (A3)
+  library(tidycmprsk)   # brings cmprsk::crr -- Fine-Gray (A3), see models.R
   library(sandwich)     # Robust day differences (A4 sensitivity)
   library(broom.mixed)  # tidy model output
   library(broom)        # tidy for coxph, glm
@@ -227,12 +227,12 @@ if (!all(c("extubation_day", "vaso_prior", "sat_screen_done", "sat_delivery_coun
 cat("File 1 (person-period):   ", nrow(df_pp_raw), "rows,",
     n_distinct(df_pp_raw$hospitalization_id), "hospitalizations\n")
 cat("File 2 (hospitalization): ", nrow(df_hosp_raw), "rows\n")
-cat("Hospitals in File 1:      ", n_distinct(df_pp_raw$hospital_id), "\n")
-cat("Hospitals in File 2:      ", n_distinct(df_hosp_raw$hospital_id), "\n\n")
+cat("Hospitals in File 1:      ", n_distinct(df_pp_raw$hospital_id, na.rm = TRUE), "\n")
+cat("Hospitals in File 2:      ", n_distinct(df_hosp_raw$hospital_id, na.rm = TRUE), "\n\n")
 
 # --- 1.7 Detect single-hospital site -----------------------------------------
 
-n_hospitals     <- n_distinct(df_pp_raw$hospital_id)
+n_hospitals     <- n_distinct(df_pp_raw$hospital_id, na.rm = TRUE)
 single_hospital <- (n_hospitals == 1)
 
 if (single_hospital) {
@@ -475,7 +475,7 @@ waterfall <- log_step(waterfall, "3_vent_day_filter",
 
 cat("File 1 after prep:", nrow(df_pp), "person-days,",
     n_distinct(df_pp$hospitalization_id), "hospitalizations,",
-    n_distinct(df_pp$hospital_id), "hospitals\n")
+    n_distinct(df_pp$hospital_id, na.rm = TRUE), "hospitals\n")
 cat("Extubation events:", sum(df_pp$extubated,            na.rm = TRUE),
     "of which live:", sum(df_pp$extub_live, na.rm = TRUE), "\n")
 cat("Death events:     ", sum(df_pp$died_today,           na.rm = TRUE), "\n")
