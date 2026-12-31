@@ -80,3 +80,16 @@ def test_shifted_source_times_need_a_zone(tmp_path, year, zone, accepted):
     else:
         with pytest.raises(ValueError, match="recorded_dttm.*time zone"):
             elements.columns_at_site("patient_assessments", site, load_params())
+
+
+@pytest.mark.parametrize("time, accepted", [("2150-07-01 12:00:00", False), ("2150-07-01T12:00:00Z", True),
+                                            ("2024-07-01 12:00:00", True)])
+def test_the_zone_is_checked_in_csv_files_too(tmp_path, time, accepted):
+    (tmp_path / "clif_patient_assessments.csv").write_text(
+        f"hospitalization_id,recorded_dttm,assessment_category\nH1,{time},rass\n")
+    site = {"data_directory": tmp_path, "filetype": "csv"}
+    if accepted:
+        assert "recorded_dttm" in elements.columns_at_site("patient_assessments", site, load_params())
+    else:
+        with pytest.raises(ValueError, match="recorded_dttm.*time zone"):
+            elements.columns_at_site("patient_assessments", site, load_params())

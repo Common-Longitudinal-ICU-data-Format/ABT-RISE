@@ -56,7 +56,7 @@ None of these replaces a model of the plan. They are in `code/helper/outcomes.R`
 
 ## 6. How it was checked
 
-- 258 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and checks that the four analysis scripts parse and still hold the two-part model.
+- 282 Python tests and `Rscript tests/test_outcomes.R` pass on synthetic patients. The R test covers section 4.7 and checks that the four analysis scripts parse and still hold the two-part model.
 - The same 3,000 synthetic timelines give identical eligibility and delivery in ABT-RISE and in Compass.
 - The whole pipeline ran once end to end on the synthetic CLIF release (synth_clif_10k) on 2026-12-31: steps 01 to 05, then `ABTRISE_run_all.R`. Setup, A3, A4 with section 4.7, A5, the age-under-65 analyses and A6 completed. Your models were fitted there, on synthetic patients only. They have not been fitted on site data.
 

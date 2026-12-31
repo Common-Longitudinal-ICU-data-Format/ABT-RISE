@@ -44,7 +44,7 @@ landmark_days <- function(x) {
 landmark_cohort <- function(x, endpoint = "linked") {
   days <- landmark_days(x)
   d <- exposure_data(x, "landmark", endpoint)
-  d[d$index_imv_hours > 24 * days & d$liberation_time > days, , drop = FALSE]
+  d[which(d$index_imv_hours > 24 * days & d$liberation_time > days), , drop = FALSE]
 }
 
 # ---- models -------------------------------------------------------------------

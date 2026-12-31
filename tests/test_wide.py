@@ -99,12 +99,21 @@ def test_a_dose_that_could_not_be_converted_replaces_the_earlier_dose():
     assert out["nee_unconverted"].to_list() == [False, False, True]
 
 
-@pytest.mark.parametrize("new_dose, nee, unknown", [(0.1, 0.1, False), (NOT_CONVERTED, 0.0, True)])
+@pytest.mark.parametrize("new_dose, nee, unknown", [(0.1, 0.1, False), (NOT_CONVERTED, None, True)])
 def test_a_vasopressor_bag_change_is_not_a_stop(new_dose, nee, unknown):
     """A stop and a start at 02:00. A new dose that could not be converted leaves the vasopressor not known."""
     out = running((t(1), "norepinephrine", "start", 0.3), (t(2), "norepinephrine", "stop", 0.0),
                   (t(2), "norepinephrine", "start", new_dose))
     assert (out["nee"][1], out["nee_unconverted"][1]) == (nee, unknown)
+    assert out["norepinephrine"][1] == nee      # never the 0 of a charted stop
+
+
+def test_a_mode_name_is_carried_like_the_other_ventilator_settings():
+    """A T-piece charted by its mode name lasts through the vital sign a minute later, until the mode changes."""
+    vent = vent_table((t(1), "imv", None, None, None), (t(1, 1), None, None, None, None),
+                      (t(2), "imv", "pressure control", None, None), (t(3), "nasal cannula", None, None, None))
+    out = rules.carry_forward(vent.with_columns(pl.Series("mode_name", ["t-piece", None, None, None])), P)
+    assert out["mode_name"].to_list() == ["t-piece", "t-piece", None, None]
 
 
 def test_settings_do_not_cross_a_device_or_mode_change():

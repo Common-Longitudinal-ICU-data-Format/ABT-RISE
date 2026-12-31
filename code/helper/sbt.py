@@ -55,7 +55,12 @@ def low_support(p: Params) -> pl.Expr:
     peep_max = pl.when(ps == 0).then(p("sbt.delivery_cpap_max")).otherwise(p("sbt.delivery_peep_max"))
     supported = (pl.col("mode_category") == p("sbt.ps_cpap_mode")) & (ps <= p("sbt.delivery_ps_max")) & (peep <= peep_max)
     return ((on_imv(p) & (supported.fill_null(False) | pl.col("mode_name").is_in(t_piece).fill_null(False)))
-            | pl.col("device_category").is_in(t_piece).fill_null(False))
+            | on_t_piece_device(p))
+
+
+def on_t_piece_device(p: Params) -> pl.Expr:
+    """A T-piece charted as the device: the patient is off the ventilator."""
+    return pl.col("device_category").is_in(p("sbt.t_piece_names")).fill_null(False)
 
 
 def blank_support(p: Params) -> pl.Expr:
@@ -120,6 +125,9 @@ def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
     ICU ventilation ends. Full support must have run for sbt.minimum_full_support_minutes without a break
     right up to it (C7). With sbt.skip_blank_ps_before_switch, rows with blank support just before
     the switch are skipped and the last known support counts (DEV-10).
+
+    Time on the ventilator counts up to the end of the followed ventilation. A T-piece charted as the
+    device ends that ventilation, and the trial goes on.
     """
     blank = blank_support(p) if p("sbt.skip_blank_ps_before_switch") else pl.lit(False)
     before = follows_full_support(wide, full_support(p), blank, p("sbt.minimum_full_support_minutes"))
@@ -130,6 +138,10 @@ def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
         .filter(pl.col("start") >= pl.col("eligible_time"), pl.col("start") < midnight,
                 (pl.col("start") <= pl.col("episode_end")).fill_null(True))
     )
+    t_piece = spells(wide, on_t_piece_device(p)).select(ID, pl.col("start").alias("_t_piece"))
+    goes_on = low.join(t_piece, on=ID).filter(pl.col("_t_piece").is_between("start", "end", closed="left"))
+    low = low.join(goes_on.select(DAY, "start", _goes_on=True).unique(), on=[DAY, "start"], how="left").with_columns(
+        pl.when("_goes_on").then("end").otherwise(pl.min_horizontal("end", "episode_end")).alias("end"))
     switch, out = low.filter("from_full_support"), days
     for name, key in DELIVERY.items():
         held = switch.filter(pl.col("end") - pl.col("start") >= minutes(p(key)))

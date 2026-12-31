@@ -39,15 +39,26 @@ def running(p: Params, *groups: str) -> pl.Expr:
 
 
 def charted_stops(wide: pl.DataFrame, p: Params, *groups: str) -> pl.DataFrame:
-    """The times at which a stop was charted for a drug of these groups, in ID and `stop`.
+    """The times at which a stop was charted and no drug of these groups runs: ID, `stop` and `ran_until`.
 
     The last dose known before must be above 0: the drug was running, or its entries had ended (a
     lapse) and the stop was charted late. Repeating a stop is not a new one. A dose of 0 always comes
     from a charted stop, because a lapsed dose is null (trial_contract.limit_carry).
+    ran_until: until when the stopped drug was known to run. This is the stop itself, or an earlier lapse.
     """
     drugs = [drug for group in groups for drug in p(f"medications.{group}")]
-    stops = pl.any_horizontal((pl.col(d) == 0) & (pl.col(d).forward_fill().shift(1).over(ID) > 0) for d in drugs)
-    return wide.sort(ID, "recorded_dttm").filter(stops).select(ID, pl.col("recorded_dttm").alias("stop"))
+    time = pl.col("recorded_dttm")
+
+    def ran_until(drug):
+        dose = pl.col(drug)
+        stopped = (dose == 0) & (dose.forward_fill().shift(1).over(ID) > 0)
+        went_off = pl.when(dose.shift(1) > 0).then(time).forward_fill().over(ID)
+        return pl.when(stopped).then(went_off)
+
+    return (wide.sort(ID, "recorded_dttm")
+            .select(ID, time.alias("stop"), pl.max_horizontal(ran_until(drug) for drug in drugs).alias("ran_until"),
+                    running(p, *groups).alias("_running"))
+            .filter(pl.col("ran_until").is_not_null(), ~pl.col("_running")).drop("_running"))
 
 
 def eligible_state(p: Params) -> pl.Expr:
@@ -87,23 +98,25 @@ def interruptions(wide: pl.DataFrame, days: pl.DataFrame, groups: tuple[str, ...
     """Per eligible day: `stopped`, the `time` of the first stop that lasted, and `lapsed`.
 
     A stop is a time at which a stop was charted and no drug of the groups runs any more. It must
-    fall at or after eligible_time, before midnight and before the first ICU ventilation ends. All
-    drugs must then stay off, on IMV, for delivery_off_min.
+    fall at or after eligible_time, before midnight and before the first ICU ventilation ends. The
+    stopped drug must have run in that night or later: a 0 charted for a drug that lapsed before the
+    night only tidies up the chart. All drugs must then stay off, on IMV, for delivery_off_min.
     `lapsed`: all drugs went off in that time, but by a lapse. Nobody charted when, so this alone is
     not a stop. If the stop was charted later, the period counts from then.
     """
     off = spells(wide, ~running(p, *groups)).rename({"start": "off_start", "end": "restart"})
     quiet = spells(wide, ~running(p, *groups) & on_imv(p))
     last = pl.min_horizontal((pl.col("icu_day_date") + pl.duration(days=1)).cast(pl.Datetime("us")), "episode_end")
-    eligible = days.filter("is_eligible").select(ID, DAY, "icu_day_date", "eligible_time", "episode_end")
+    eligible = days.filter("is_eligible").select(
+        ID, DAY, "icu_day_date", "night_start", "eligible_time", "episode_end")
 
     def in_time(time):
         after = pl.col(time) >= pl.col("eligible_time") if p("sat.delivery_after_threshold") else pl.lit(True)
         return after & (pl.col(time) < last) & (pl.col(time).dt.date() >= pl.col("icu_day_date"))
 
     stops = (charted_stops(wide, p, *groups).join(off, on=ID)
-             .filter(pl.col("stop") >= pl.col("off_start"), pl.col("stop") < pl.col("restart"))
-             .join(eligible, on=ID).filter(in_time("stop")))
+             .filter(pl.col("stop").is_between("off_start", "restart"))
+             .join(eligible, on=ID).filter(in_time("stop"), pl.col("ran_until") > pl.col("night_start")))
     begin = pl.max_horizontal("start", "stop")        # off from the stop on, or from the return to IMV after it
     held = (
         stops.join(quiet, on=ID)

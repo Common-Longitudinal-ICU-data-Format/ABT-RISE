@@ -70,7 +70,7 @@ def doses(meds: pl.DataFrame, p: Params) -> pl.DataFrame:
 
     def dose(n):
         d = pl.col("_dose").filter(pl.col("med_category") == n)
-        return pl.coalesce(d.filter(d > 0).mean(), d.max()).alias(n)
+        return pl.coalesce(d.filter(d > 0).mean(), d.filter(d == NO_DOSE).first(), d.max()).alias(n)
 
     def unconverted(n):
         """1: only a dose without a usable unit runs. 0: a usable dose or only a stop. Null: not charted."""

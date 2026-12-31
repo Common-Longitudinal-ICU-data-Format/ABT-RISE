@@ -27,9 +27,9 @@ STANDARD_COLUMNS = {
 }
 
 
-def _scan(table: str, cfg: dict) -> pl.LazyFrame:
+def _scan(table: str, cfg: dict, **csv_options) -> pl.LazyFrame:
     path = Path(cfg["data_directory"]) / f"clif_{table}.{cfg['filetype']}"
-    return pl.scan_parquet(path) if cfg["filetype"] == "parquet" else pl.scan_csv(path)
+    return pl.scan_parquet(path) if cfg["filetype"] == "parquet" else pl.scan_csv(path, **csv_options)
 
 
 def canonical_value(value: str, column: str, p: Params) -> str:
@@ -57,7 +57,7 @@ def columns_at_site(table: str, cfg: dict, p: Params) -> list[str]:
 
 def _refuse_shifted_times_without_a_zone(table: str, columns: list[str], cfg: dict) -> None:
     """clifpy reads such a time as local time by the polars rules, which are an hour off in a shifted summer (D-50)."""
-    data = _scan(table, cfg)
+    data = _scan(table, cfg, try_parse_dates=True)
     naive = [c for c in columns if isinstance(kind := data.collect_schema()[c], pl.Datetime) and kind.time_zone is None]
     if not naive:
         return

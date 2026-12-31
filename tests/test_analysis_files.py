@@ -54,7 +54,7 @@ def cohort(*hosps, **extra):
 def build(sat_rows, sbt_rows, hosps=("H1",), first=None, p=P, **extra):
     sat, co = frame(sat_rows), cohort(*hosps, **extra)
     sbt = frame(sbt_rows).with_columns(pl.col("eligible_time").cast(pl.Datetime("us")))
-    f1 = rules.file1(sat, sbt, co)
+    f1 = rules.file1(sat, sbt, co, p)
     first = first if first is not None else pl.DataFrame(
         {"hospitalization_id": list(hosps), **{c: [None] * len(hosps) for c in
                                                 ("SOFA_24h", "FiO2_24h", "PEEP_24h", "vaso_24h", "sedation_24h")}})
@@ -87,6 +87,16 @@ def test_sedation_prior_counts_every_sedative_and_the_paralytics(given, sedation
     f1, _ = build([sat_day(**given)], [sbt_day()])
     assert f1["sedation_prior"].item() == sedation
     assert f1["nmb_prior_flag"].item() == int(given.get("nmb_prior", False))
+
+
+def test_sedation_prior_follows_the_sedative_list():
+    """DEV-17 has a switch back: dexmedetomidine may run during an SAT, and step 03 then writes no column for it."""
+    allowed = P.replace(medications__sedatives=["propofol", "lorazepam", "midazolam", "ketamine"],
+                        medications__allowed_during_sat=["dexmedetomidine"])
+    day = sat_day(ketamine_prior=True)
+    del day["dexmedetomidine_prior"]
+    f1, _ = build([day], [sbt_day()], p=allowed)
+    assert f1["sedation_prior"].item() == 1
 
 
 def test_flowsheet_documented():
@@ -186,6 +196,8 @@ def test_a_recorded_death_before_the_intubation_is_a_wrong_record(death, died):
     """Discharged alive 20 h after intubation, so the 24 h window alone would accept the first one."""
     row = score([(0, 12)], 20, "Home", death)[0]
     assert (row["death_28d_linked"], row["death_time_conflict"]) == (died, not died)
+    row = score([(0, 12)], 20, "Expired", death)[0]         # the expired discharge is the death either way
+    assert (row["death_28d_linked"], row["death_time_conflict"]) == (1, not died)
 
 
 def test_the_linked_days_keep_their_exact_value():

@@ -45,6 +45,7 @@ stopifnot(nrow(d) == n, sum(d$no_sat) == 10, all(r$overall$n == n),
           all(r$overall$scale == "days"), all(r$mortality$scale == "odds ratio"),
           abs(term_row(r$survivors, SAT)$estimate - 8) < 1)
 
+stopifnot(term_row(r$overall, SAT)$variance == "hospital HC1")
 one_hospital <- analyse_vfd(transform(d, hospital_id = 1))
 stopifnot(term_row(one_hospital$overall, SAT)$n_hospitals == 1, term_row(one_hospital$overall, SAT)$variance == "HC3",
           all(is.finite(one_hospital$overall$std.error)))
@@ -54,12 +55,18 @@ stopifnot(nrow(nobody_died$mortality) == 1, is.na(nobody_died$mortality$estimate
           is.finite(term_row(nobody_died$overall, SAT)$estimate))
 
 # The two endpoints are read from their own columns.
-later_death <- transform(x, death_28d_disposition = 0)
+later_death <- transform(x, death_28d_disposition = 0, VFD_28_disposition = VFD_28_linked + 1)
 stopifnot(sum(exposure_data(later_death, endpoint = "disposition")$death_28d) == 0,
-          sum(exposure_data(later_death)$death_28d) == sum(died))
+          sum(exposure_data(later_death)$death_28d) == sum(died),
+          all.equal(exposure_data(later_death, endpoint = "disposition")$VFD_28, vfd + 1),
+          all.equal(exposure_data(later_death)$VFD_28, vfd))
 
 # ---- landmark -------------------------------------------------------------------
 stopifnot(nrow(landmark_cohort(x)) == n - 1)                             # all but the first patient
+stopifnot(all.equal(landmark_cohort(x)[[SAT]], x$SAT_prop_final_primary_landmark[-1]))   # exposure up to the landmark
+off_follow_up <- transform(x, liberation_time = replace(liberation_time, 2, landmark / 24),
+                           index_imv_hours = replace(index_imv_hours, 3, NA))
+stopifnot(nrow(landmark_cohort(off_follow_up)) == n - 3, !anyNA(landmark_cohort(off_follow_up)$hospitalization_id))
 fg <- liberation_model(x)
 for (term in c(SAT, SBT)) term_row(fg$tidy, term)
 stopifnot(fg$n == n - 1, min(fg$curve$day) == 2, max(fg$curve$day) <= 28,   # days from intubation

@@ -30,7 +30,7 @@ def _given(*columns: str) -> pl.Expr:
     return pl.any_horizontal(pl.col(columns).fill_null(False)).cast(pl.Int8)
 
 
-def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame) -> pl.DataFrame:
+def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
     """1.1-1.26 from the step 03 and 04 day files: ventilator days only.
 
     Delivery flags are 0 on days that are not eligible (the day files hold null there).
@@ -59,8 +59,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame) -> pl.Data
         *(pl.col(source).alias(name) for name, source in PRIOR.items()),
         # A vasopressor ran at a dose that is not known: NEE_prior does not show it.
         pl.col("nee_unknown_prior").fill_null(False).cast(pl.Int8).alias("NEE_unknown_prior"),
-        _given("propofol_prior", "bzd_prior", "ketamine_prior", "dexmedetomidine_prior", "opioid_prior", "nmb_prior")
-        .alias("sedation_prior"),
+        _given(*(f"{drug}_prior" for drug in p("medications.sedatives")), "opioid_prior", "nmb_prior").alias("sedation_prior"),
         *(_given(f"{a}_prior").alias(f"{a}_prior_flag") for a in AGENTS),
         *AWAKENING,
     ).sort(ID, "vent_day")
@@ -155,8 +154,8 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
     window = pl.duration(hours=p("death.in_hospital_window_hours"))
     in_hospital = pl.col("_expired")
     impossible = ~in_hospital & ((death < left - window) | (death < start))
-    far_from_expired_discharge = in_hospital & ((death < left - window) | (death > left + window))
-    conflict = (impossible | far_from_expired_discharge).fill_null(False)
+    contradicts_the_discharge = in_hospital & ((death < left - window) | (death > left + window) | (death < start))
+    conflict = (impossible | contradicts_the_discharge).fill_null(False)
     linked = pl.when(in_hospital).then(left).when(~impossible).then(death)
     summary = (clock.join(last, on=ID, how="left")
                .select(

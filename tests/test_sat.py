@@ -109,6 +109,33 @@ def test_a_stop_charted_after_the_lapse_counts_from_that_stop(end, delivered, wh
     assert out["SAT_primary_delivery_time"] == (t("2 11:00") if delivered else None)
 
 
+@pytest.mark.parametrize("lapse, delivered", [("1 21:59", 0), ("1 22:00", 0), ("1 22:01", 1)])
+def test_a_late_stop_counts_only_for_a_drug_that_still_ran_in_that_night(lapse, delivered):
+    """Fentanyl runs on. A 0 charted at 09:00 for propofol that lapsed before the night only tidies up the chart."""
+    out = result(("1 20:00", "imv", {**PROP, **FENT}), (lapse, "imv", FENT), ("2 09:00", "imv", {**FENT, "propofol": 0.0}),
+                 ("2 12:00", "imv", {**FENT, "propofol": 0.0}))
+    assert (out["opioid_only"], out["SAT_modified_delivery"]) == (not delivered, delivered)
+
+
+def test_a_stop_of_an_earlier_drug_does_not_explain_a_lapse():
+    """Propofol lapsed the evening before, fentanyl lapses at 08:00. The 0 of propofol at 09:00 is no stop of fentanyl."""
+    out = result(("1 20:00", "imv", {**PROP, **FENT}), ("1 21:00", "imv", FENT), ("2 08:00", "imv", LAPSED),
+                 ("2 09:00", "imv", {"propofol": 0.0}), ("2 12:00", "imv", {"propofol": 0.0}))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "lapsed")
+
+
+@pytest.mark.parametrize("before", [[], [("2 08:00", "imv", LAPSED)]])
+def test_a_stop_on_the_last_charted_row_is_a_stop_that_was_not_held(before):
+    out = result(*NIGHT, *before, ("2 09:00", "imv", OFF))
+    assert (out["SAT_primary_delivery"], out["SAT_primary_delivery_failure"]) == (0, "not_held")
+
+
+@pytest.mark.parametrize("start, eligible_flags", [("2 04:59", (True, False)), ("2 05:00", (False, True))])
+def test_a_drug_started_when_the_night_ends_did_not_run_in_it(start, eligible_flags):
+    out = result(("1 21:00", "imv", FENT), (start, "imv", {**PROP, "rocuronium": 5.0}), ("2 06:00", "imv", PROP))
+    assert out["is_eligible"] and (out["has_paralytics"], out["opioid_only"]) == eligible_flags
+
+
 def test_a_first_entry_of_zero_is_not_a_stop():
     """Fentanyl was never running, so its 0 at 10:00 says nothing about the propofol that lapsed at 09:00."""
     out = result(*NIGHT, ("2 09:00", "imv", LAPSED), ("2 10:00", "imv", {"fentanyl": 0.0}), ("2 12:00", "imv", {"fentanyl": 0.0}))

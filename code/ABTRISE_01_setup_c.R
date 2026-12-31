@@ -205,7 +205,7 @@ source(here::here("code", "helper", "outcomes.R"))
 df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.parquet"))
 
 # Step 05 ships two 28-day endpoints (docs/outcomes.md):
-#   linked       death within 28 days of intubation by the recorded death time.
+#   linked       death within 28 days of intubation (sources combined, D-49).
 #                This is the outcome of the analysis plan v8 (A4).
 #   disposition  expired discharge within 28 days: the endpoint shared with CLIF Compass.
 # The plan's models use the linked endpoint. Its count model (A4 Part 2) needs whole
@@ -459,7 +459,7 @@ df_pp <- df_pp_raw %>%
     # almost certainly means no vasopressor administered; avoids complete case
     # loss from NEE missingness)
     # A vasopressor at a dose that is not known (NEE_unknown_prior) is a vasopressor.
-    NEE_prior = if_else((is.na(NEE_prior) | NEE_prior == 0) & NEE_unknown_prior == 0, 0L, 1L),
+    NEE_prior = if_else(coalesce(NEE_prior, 0) == 0 & coalesce(NEE_unknown_prior, 0) == 0, 0L, 1L),
     # Derived flag: age < 65 (mirrors df_hosp$age_u65; used in SA_age65)
     age_u65   = as.integer(age < 65)
   )
@@ -491,7 +491,7 @@ df_hosp <- df_hosp_raw %>%
     death_flag      = as.integer(death_flag),
     hospital_type   = as.factor(hospital_type),
     location_type   = as.factor(location_type),
-    NEE_mean        = if_else((is.na(NEE_mean) | NEE_mean == 0) & NEE_unknown_mean == 0, 0L, 1L),
+    NEE_mean        = if_else(coalesce(NEE_mean, 0) == 0 & coalesce(NEE_unknown_mean, 0) == 0, 0L, 1L),
     # Derived flag: age < 65 (used in SA sensitivity analysis and Table 1)
     age_u65         = as.integer(age < 65),
     event_fg        = factor(

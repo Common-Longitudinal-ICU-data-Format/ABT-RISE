@@ -75,7 +75,7 @@ def _(P, PHI, cohort, cohort_rules, pl, rules):
 
 @app.cell
 def _(P, PHI, cohort, first, outcome, pl, rules, sat_days, sbt_days):
-    file1 = rules.file1(sat_days, sbt_days, cohort)
+    file1 = rules.file1(sat_days, sbt_days, cohort, P)
     file2 = rules.file2(file1, cohort, sat_days, sbt_days, first, outcome, P)
     assert file1.select(pl.struct("hospitalization_id", "vent_day").is_unique().all()).item(), "one row per ventilator day"
     assert file2["hospitalization_id"].is_unique().all() and file2.height == cohort.height, "one row per hospitalization"

@@ -165,6 +165,31 @@ def test_two_and_five_minutes(back, expected):
     assert out["SBT_delivery_5min_secondary_failure"] == (None if expected[1] else "not_held")
 
 
+T_PIECE = {"device_category": "t-piece"}
+
+
+@pytest.mark.parametrize("switch, state, expected", [
+    ("2 13:58", PS5, (1, 0)), ("2 13:59", PS5, (0, 0)), ("2 14:00", PS5, (0, 0)),
+    ("2 14:00", T_PIECE, (1, 1)),                     # a T-piece ends the ventilation, and the trial goes on
+])
+def test_time_on_the_ventilator_counts_up_to_the_end_of_the_followed_ventilation(switch, state, expected):
+    """The last ventilator record is at 14:00. Later vital signs only carry its settings on."""
+    out = result(*night(AC), (switch, state), ("2 14:10", state), ("2 15:00", state), episode_end="2 14:00")
+    assert flags(out) == expected
+
+
+def test_a_trial_that_moves_from_pressure_support_to_a_t_piece_goes_on():
+    out = result(*night(AC), ("2 13:59", PS5), ("2 14:00", T_PIECE), ("2 14:30", T_PIECE), episode_end="2 14:00")
+    assert flags(out) == (1, 1)
+
+
+@pytest.mark.parametrize("full_from, delivered", [("2 08:00", 0), ("2 07:30", 1)])
+def test_blank_rows_add_no_time_to_the_full_support(full_from, delivered):
+    """40 or 70 minutes of a controlled mode, then 30 minutes of blank support, then the switch."""
+    out = result(*night(AC), ("2 07:00", {**OK, "mode_category": "other"}), (full_from, AC), ("2 08:40", PS_MODE), ("2 09:10", PS5), ("2 10:00", PS5))
+    assert (out["SBT_delivery_2min_primary_time"] == t("2 09:10")) == bool(delivered)
+
+
 def test_later_switch_counts_when_the_first_was_too_short():
     out = result(*night(AC), ("2 08:00", PS5), ("2 08:03", AC), ("2 10:00", PS5), ("2 11:00", PS5))
     assert out["SBT_delivery_2min_primary_time"] == t("2 08:00") and out["SBT_delivery_5min_secondary_time"] == t("2 10:00")

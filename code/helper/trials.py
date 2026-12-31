@@ -58,12 +58,12 @@ def night_eligibility(wide: pl.DataFrame, days: pl.DataFrame, state: pl.Expr, ho
 
 
 def any_in_night(wide: pl.DataFrame, days: pl.DataFrame, **conditions: pl.Expr) -> pl.DataFrame:
-    """True when a condition holds at any time of the night, per ventilator day."""
+    """True when a condition holds at any time of the night, per ventilator day. The night ends just before night_end."""
     nights = days.filter("is_vent_day").select(ID, DAY, "night_start", "night_end")
     out = nights.select(DAY)
     for name, condition in conditions.items():
         hit = (nights.join(spells(wide, condition), on=ID)
-               .filter((pl.col("start") <= pl.col("night_end")) & (pl.col("end") > pl.col("night_start"))))
+               .filter((pl.col("start") < pl.col("night_end")) & (pl.col("end") > pl.col("night_start"))))
         out = out.with_columns(pl.col(DAY).is_in(hit[DAY].implode()).alias(name))
     return out
 
