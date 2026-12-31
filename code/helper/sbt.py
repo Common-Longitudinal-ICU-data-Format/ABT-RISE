@@ -12,7 +12,7 @@ from helper.trial_contract import follows_full_support
 from helper.trials import DAY, ID, any_in_night, held_in_night, minutes, night_eligibility, spells
 
 NOT_ELIGIBLE = {
-    "unknown": "Not known: a needed value was missing or a dose lapsed",
+    "unknown": "Not known: a paralytic or vasopressor dose lapsed or could not be converted",
     "paralytic": "Paralytic during the night",
     "resp_unstable": "FiO2, PEEP and SpO2 not within the limits long enough",
     "hemo_unstable": "Vasopressor dose (NEE) not within the limit long enough",
@@ -30,9 +30,10 @@ DELIVERY = {"SBT_delivery_2min_primary": "sbt.delivery_min_primary",
 
 # -- what the ventilator and the patient are doing on a row ------------------------
 def respiratory_stable(p: Params) -> pl.Expr:
-    """P28. Null (not known) when FiO2, PEEP or SpO2 is not charted, unless another value already fails."""
-    return ((pl.col("fio2_set") <= p("sbt.fio2_max")) & (pl.col("peep_set") <= p("sbt.peep_max"))
-            & (pl.col("spo2") >= p("sbt.spo2_min")))
+    """P28. A value that is not charted passes (analysis plan v8, to be stated in the methods)."""
+    return ((pl.col("fio2_set") <= p("sbt.fio2_max")).fill_null(True)
+            & (pl.col("peep_set") <= p("sbt.peep_max")).fill_null(True)
+            & (pl.col("spo2") >= p("sbt.spo2_min")).fill_null(True))
 
 
 def hemodynamic_stable(p: Params) -> pl.Expr:

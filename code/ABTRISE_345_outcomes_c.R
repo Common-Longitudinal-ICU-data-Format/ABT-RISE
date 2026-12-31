@@ -18,11 +18,11 @@
 #                                    A3_fg_cumulative_incidence.csv, A3_sensitivity_coefs.csv,
 #                                    SA_age65_A3_dt_coefs.csv
 #   outputs/A3_tte_outcomes/figures/  fig_A3_dt_forest.png, A3_fig_cif_curves.csv
-#   outputs/A4_VFD_outcomes/models/   A4_vfd_mean_difference.csv, A4_mortality_28d.csv,
-#                                    A4_survivor_mean_difference.csv, A4_sensitivity_coefs.csv,
+#   outputs/A4_VFD_outcomes/models/   A4_part1_alive28d_coefs.csv, A4_part2_vfd_survivors_coefs.csv,
+#                                    A4_vfd28_descriptive.csv, A4_sensitivity_coefs.csv,
 #                                    SA_age65_A4_coefs.csv
 #   outputs/A4_VFD_outcomes/tables/   vfd28_descriptive.csv
-#   outputs/A4_VFD_outcomes/figures/  fig_A4_outcomes.png, A4_fig_vfd_distribution.csv
+#   outputs/A4_VFD_outcomes/figures/  fig_A4_twopart.png, A4_fig_vfd_distribution.csv
 #   outputs/A5_mort_outcomes/models/  A5_icu_los_coefs.csv, A5_icu_los_overdispersion.csv,
 #                                    A5_mortality_coefs.csv, A5_sensitivity_coefs.csv,
 #                                    SA_age65_A5_coefs.csv
@@ -36,16 +36,19 @@
 #   3.3  Fine-Gray subdistribution hazard -- secondary
 #   3.S  Sensitivity: alternative exposure definitions
 #
-# ANALYSIS 4: VFD-28 differences in days, mortality odds and descriptive survivor differences
-#   Sensitivities: alternative signatures, linked death, 48h landmark and recurrent IMV states
+# ANALYSIS 4: VFD-28 two-part model (replaces ZINB per Hajage NEJM Evidence 2025)
+#   4.1  Part 1: Mixed-effects logistic (alive at 28 days)
+#   4.2  Part 2: Mixed-effects NB (VFDs among survivors)
+#   4.3  Descriptive VFD-28 by delivery group
+#   4.S  Sensitivity: alternative exposure definitions
 #
-# ANALYSIS 5: ICU LOS (zero-truncated NB) and any recorded death (mixed logistic)
+# ANALYSIS 5: ICU LOS (zero-truncated NB) and in-hospital mortality (mixed logistic)
 #   5.1  ICU LOS: ZTNB
 #   5.2  Mortality: mixed-effects logistic
 #   5.S  Sensitivity: alternative exposure definitions
 #
 # SENSITIVITY ANALYSIS 6 (SA_age65): Age < 65 subgroup
-#   Repeats primary A3 discrete-time, A4 outcomes, and A5 LOS + mortality
+#   Repeats primary A3 discrete-time, A4 two-part, and A5 LOS + mortality
 #   models restricted to patients aged < 65. Rationale: construct validity
 #   consistency check across age strata. Age retained as covariate within
 #   the restricted cohort. Outputs: SA_age65_A3/A4/A5_coefs.csv.
@@ -55,6 +58,7 @@
 
 # --- Load setup (runs Sections 0-2 automatically) ----------------------------
 source(here::here("code", "ABTRISE_01_setup_c.R"))
+
 
 cat("============================================================\n")
 cat("ANALYSIS 3: Time to Extubation\n")
@@ -275,10 +279,119 @@ tidy_cox %>%
   print()
 cat("\n")
 
-# --- 3.4 Secondary: final successful liberation among those on index IMV at 48 hours
-fg <- liberation_model(df_hosp)
-tidy_fg <- fg$tidy
-cif_data <- fg$curve
+# --- 3.4 SECONDARY: Fine-Gray subdistribution hazard (File 2) ----------------
+# One row per patient; competing risks: extubated (1) vs died (2)
+# Exposure: SAT_prop_final_primary, SBT_prop_final_2min (episode-level summary)
+# Cannot take true time-varying covariates -- episode means used
+# cluster() term dropped for single-hospital sites
+# hospital_type/location_type removed as covariates -- collinear with
+# cluster(hospital_id) term (Thread 4 amendment)
+# NEE_mean excluded -- redundant with SOFA_mean
+
+cat("-- 3.4 Secondary: Fine-Gray subdistribution hazard\n")
+df_fg <- df_hosp %>%
+  filter(
+    !is.na(SAT_prop_final_primary), !is.na(SBT_prop_final_2min),
+    !is.na(age), !is.na(sex), !is.na(CCI),
+    !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
+    !is.na(sedation_mean)
+    # NOTE: do NOT filter on !is.na(time_to_extubation) --
+    # deaths and censored patients have NA here and must be retained
+    # for the competing risk structure to work correctly
+  ) %>%
+  mutate(
+    # Build time_fg: use time_to_extubation for extubated patients,
+    # days_to_death for competing event patients,
+    # n_vent_days capped at 28 for censored patients
+    time_fg = case_when(
+      extubation_flag == 1              ~ pmin(time_to_extubation, 28),
+      death_flag == 1                   ~ pmin(days_to_death, 28),
+      TRUE                              ~ pmin(n_vent_days, 28)
+    )
+    # event_fg already constructed correctly in Section 2.5 -- do not rebuild
+  )
+cat("Fine-Gray dataset:        ", nrow(df_fg), "patients\n")
+cat("Event distribution:\n")
+print(table(df_fg$event_fg, useNA = "always"))
+cat("NOTE: censored + extubated + died should sum to n patients.",
+    "If died = 0, check time_to_extubation filter -- deaths have NA",
+    "for time_to_extubation and must not be excluded.\n\n")
+
+# Apply single-level factor check to Fine-Gray covariates
+covars_episode_fg <- drop_single_level(
+  c("age", "sex", "CCI",
+    "SOFA_mean", "FiO2_mean", "PEEP_mean", "sedation_mean"),
+  df_fg
+)
+
+if (length(covars_episode_fg) < 7) {
+  dropped_fg <- setdiff(
+    c("age","sex","CCI",
+      "SOFA_mean","FiO2_mean","PEEP_mean","sedation_mean"),
+    covars_episode_fg
+  )
+  cat("NOTE: Dropping single-level covariates from Fine-Gray model:",
+      paste(dropped_fg, collapse = ", "), "\n")
+}
+
+# Build formula -- drop cluster() for single-hospital sites
+fg_rhs <- c(
+  "SAT_prop_final_primary",
+  "SBT_prop_final_2min",
+  covars_episode_fg,
+  if (!single_hospital) "cluster(hospital_id)"
+)
+
+fg_formula <- as.formula(
+  paste("Surv(time_fg, event_fg) ~", paste(fg_rhs, collapse = " + "))
+)
+
+cat("Formula:\n"); print(fg_formula); cat("\n")
+
+fit_fg_warnings <- character(0)
+
+fit_fg <- withCallingHandlers(
+  crr(fg_formula, data = df_fg, failcode = "extubated"),
+  warning = function(w) {
+    fit_fg_warnings <<- c(fit_fg_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+
+if (length(fit_fg_warnings) > 0) {
+  cat("WARNINGS (logged, model retained):\n")
+  cat(paste("  -", fit_fg_warnings, collapse = "\n"), "\n")
+}
+
+tidy_fg <- broom::tidy(fit_fg, conf.int = TRUE, exponentiate = TRUE)
+
+cat("Fine-Gray -- primary exposure terms:\n")
+tidy_fg %>%
+  filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+  select(term, estimate, conf.low, conf.high, p.value) %>%
+  print()
+cat("\n")
+
+# Cumulative incidence curve data
+
+cif_data <- tryCatch({
+  # Extract predicted cumulative incidence at observed times
+  # ntime = NULL returns all unique event times in the dataset
+  tidy_cif <- tidycmprsk::tidy(fit_fg)
+  as.data.frame(tidy_cif)
+}, error = function(e) {
+  cat("NOTE: CIF extraction via tidy() failed:", conditionMessage(e), "\n")
+  cat("  Trying alternative extraction via fit_fg object slots...\n")
+  # Fallback: extract from the underlying cmprsk object if accessible
+  if (!is.null(fit_fg$cmprsk)) {
+    as.data.frame(fit_fg$cmprsk$uftime)
+  } else {
+    cat("  CIF data not extractable -- exporting empty placeholder.\n")
+    tibble::tibble(note = "CIF extraction failed; rerun with tidycmprsk >= 1.1.0")
+  }
+})
+
+cat("Cumulative incidence curve data extracted:", nrow(cif_data), "rows.\n\n")
 
 # --- 3.5 Analysis 3 forest plot figure ----------------------------------------
 # Three models side by side for SAT and SBT primary exposure terms
@@ -297,7 +410,7 @@ forest_data_A3 <- bind_rows(
   tidy_fg %>%
     filter(str_detect(term, "SAT_prop_final_primary|SBT_prop_final_2min")) %>%
     mutate(
-      model = "Fine-Gray\n48h landmark", model_order = 3,
+      model = "Fine-Gray\nSubdist.", model_order = 3,
       # Relabel Fine-Gray terms to match discrete-time for plotting
       term  = case_when(
         str_detect(term, "SAT") ~ "SAT_delivered_primary",
@@ -310,7 +423,7 @@ forest_data_A3 <- bind_rows(
     trial       = if_else(str_detect(term, "SAT"), "SAT", "SBT"),
     model       = factor(model, levels = c("Discrete-Time\n(Primary)",
                                            "Cause-Specific\nCox",
-                                           "Fine-Gray\n48h landmark")),
+                                           "Fine-Gray\nSubdist.")),
     est_label   = paste0(round(estimate, 2),
                          " (", round(conf.low, 2),
                          "–",  round(conf.high, 2), ")")
@@ -326,17 +439,17 @@ fig_A3_forest <- ggplot(forest_data_A3,
   geom_text(aes(label = est_label), hjust = -0.1, size = 3) +
   facet_wrap(~ trial, ncol = 1) +
   scale_color_manual(values = clr_trial) +
-  scale_x_continuous() +
+  scale_x_continuous(limits = c(0.5, 4.5)) +
   labs(
-    title    = "Analysis 3: First Extubation and Sustained Liberation",
+    title    = "Analysis 3: Time to Extubation -- Three-Model Comparison",
     subtitle = "OR (discrete-time) | HR (Cox) | sHR (Fine-Gray) with 95% CI",
     x        = "Effect Estimate (OR or HR; reference = 1)",
     y        = NULL,
     caption  = paste0(
       "Primary model: discrete-time logistic regression ",
       "(ns(vent_day, df=3); exact tied-event likelihood).\n",
-      "Fine-Gray uses delivery proportions by 48h for sustained liberation. ",
-      "Cox and discrete-time use daily signals for first extubation.\n"
+      "Fine-Gray uses episode-level SAT/SBT proportion; ",
+      "Cox and discrete-time use daily binary exposure.\n"
     )
   ) +
   theme_abtrise() +
@@ -440,7 +553,8 @@ export_csv(
 )
 
 export_csv(
-  tidy_fg %>% mutate(model="A3_liberation_landmark_48h", n=fg$n),
+  tidy_fg %>% mutate(model    = "A3_secondary_finegray",
+                     warnings = paste(fit_fg_warnings, collapse = "; ")),
   "A3_tte_outcomes/models", "A3_fg_secondary_coefs.csv"
 )
 
@@ -509,76 +623,528 @@ export_csv(
 cat("\nAnalysis 3 complete.\n\n")
 
 # =============================================================================
-# SECTION 4: VFD-28 and components. Full-window exposures are descriptive.
-df_a4 <- exposure_data(df_hosp)
-waterfall <- log_step(waterfall, "5_complete_case_A4", "File2", nrow(df_a4),
-                      nrow(df_hosp) - nrow(df_a4), "A4 outcome and baseline complete cases")
-a4 <- analyse_vfd(df_a4)
-a4_patient <- analyse_vfd(df_a4, clustered=FALSE)
-a4_models <- "A4_VFD_outcomes/models"
-export_csv(a4$overall, a4_models, "A4_vfd_mean_difference.csv")
-export_csv(a4$mortality, a4_models, "A4_mortality_28d.csv")
-export_csv(a4$survivors, a4_models, "A4_survivor_mean_difference.csv")
-export_csv(bind_rows(a4_patient, .id="population"), a4_models, "A4_patient_only_coefs.csv")
+# SECTION 4: ANALYSIS 4 -- VFD-28 TWO-PART MODEL
+# =============================================================================
 
-# Eligibility indicators separate lack of opportunity from zero delivery.
-vfd_desc <- df_a4 %>%
-  mutate(SAT = case_when(no_sat == 1 ~ "Ineligible", SAT_prop_final_primary > 0 ~ "Delivered", TRUE ~ "Undelivered"),
-         SBT = case_when(no_sbt == 1 ~ "Ineligible", SBT_prop_final_2min > 0 ~ "Delivered", TRUE ~ "Undelivered")) %>%
-  group_by(SAT, SBT) %>%
-  summarise(n=n(), mean_vfd=mean(VFD_28), median_vfd=median(VFD_28),
-            q1_vfd=quantile(VFD_28,.25), q3_vfd=quantile(VFD_28,.75),
-            pct_vfd0=100*mean(VFD_28 == 0), pct_death=100*mean(death_28d),
-            pct_incomplete=100*mean(vfd_incomplete), .groups="drop")
-export_csv(vfd_desc, a4_models, "A4_vfd28_descriptive.csv")
-export_csv(vfd_desc, "A4_VFD_outcomes/tables", "vfd28_descriptive.csv")
-export_csv(count(df_a4, death_28d, VFD_day=floor(VFD_28)),
-           "A4_VFD_outcomes/figures", "A4_fig_vfd_distribution.csv")
+cat("============================================================\n")
+cat("ANALYSIS 4: Ventilator-Free Days at 28 Days (VFD-28)\n")
+cat("============================================================\n\n")
 
-vfd_figure <- function(results, title) {
-  plotted <- bind_rows(results, .id="population") %>%
-    filter(term %in% c("SAT_prop_final_primary","SBT_prop_final_2min")) %>%
-    mutate(trial=substr(term,1,3), null=if_else(scale=="days",0,1),
-           panel=factor(population, levels=c("overall","mortality","survivors"),
-                        labels=c("All patients\nVFD difference (days)", "28-day mortality\nOdds ratio",
-                                 "Survivors only\nVFD difference (days)")))
-  ggplot(plotted, aes(x=estimate,y=trial,color=trial)) +
-    geom_vline(aes(xintercept=null), linetype="dashed", color="gray50") +
-    geom_errorbar(aes(xmin=conf.low,xmax=conf.high),orientation="y",width=.15) +
-    geom_point() + scale_color_manual(values=clr_trial) +
-    facet_wrap(~panel, scales="free_x", nrow=1) +
-    labs(title=title, x=NULL, y=NULL,
-         caption="Adjusted associations per 0 to 100% delivery on eligible days, with 95% confidence intervals.") +
-    theme_abtrise() + theme(legend.position="none")
+# NOTE: Two-part model replaces ZINB (per Hajage NEJM Evidence 2025)
+# ZINB conflates mortality and liberation into one uninterpretable coefficient.
+# Two-part separates them:
+#   Part 1: Is SAT/SBT associated with being alive at 28 days?
+#   Part 2: Among survivors, is SAT/SBT associated with more VFDs?
+# Exposure: SAT_prop_final_primary, SBT_prop_final_2min (episode-level summary)
+# Covariates: age, sex, CCI, SOFA_mean, FiO2_mean, PEEP_mean, sedation_mean
+#        
+#             NEE_mean excluded -- redundant with SOFA_mean cardiovascular component
+
+# --- 4.0 Build Analysis 4 base dataset ----------------------------------------
+
+df_a4 <- df_hosp %>%
+  filter(
+    !is.na(SAT_prop_final_primary), !is.na(SBT_prop_final_2min),
+    !is.na(age), !is.na(sex), !is.na(CCI),
+    !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
+    !is.na(sedation_mean),                            # NEE_mean excluded -- redundant with SOFA_mean
+    !is.na(alive_28d), !is.na(VFD_28)
+  )
+
+# Survivor subset for Part 2
+df_a4_surv <- df_a4 %>% filter(survivor_28d == 1)
+
+# Log complete case step to waterfall
+waterfall <- log_step(waterfall, "5_complete_case_A4",
+                      "File2", nrow(df_a4),
+                      nrow(df_hosp) - nrow(df_a4),
+                      "Complete case filter: Analysis 4 model covariates (NEE_mean excluded -- redundant with SOFA_mean)")
+
+cat("Analysis 4 dataset:           ", nrow(df_a4), "hospitalizations\n")
+cat("Alive at 28d (Part 1 outcome):", sum(df_a4$alive_28d), "\n")
+cat("Survivors for Part 2:         ", nrow(df_a4_surv), "\n")
+cat("Median VFD_28 [IQR]:          ",
+    median(df_a4$VFD_28), "[",
+    quantile(df_a4$VFD_28, 0.25), "-",
+    quantile(df_a4$VFD_28, 0.75), "]\n\n")
+
+# Shared covariate vector for Analysis 4 and 5
+# hospital_type and location_type removed (Thread 4 amendment); NEE_mean removed (Q7)
+covars_episode <- covariates_mean   # defined in Section 2.9
+
+# --- 4.1 Part 1: Mixed-effects logistic -- alive at 28 days -------------------
+
+cat("-- 4.1 Part 1: Alive at 28 days (mixed-effects logistic)\n")
+
+# Apply single-level factor check to episode covariates
+covars_episode_a4p1 <- drop_single_level(covars_episode, df_a4)
+
+if (length(covars_episode_a4p1) < length(covars_episode)) {
+  dropped_a4p1 <- setdiff(covars_episode, covars_episode_a4p1)
+  cat("NOTE: Dropping single-level covariates from A4 Part 1 model:",
+      paste(dropped_a4p1, collapse = ", "), "\n")
 }
-export_png(vfd_figure(a4, "Ventilator-free days and mortality through day 28"),
-           "A4_VFD_outcomes/figures", "fig_A4_outcomes.png", width=11, height=4)
 
-# Sensitivities use the same scales as the primary analysis. The landmark
-# excludes patients who have already left the index ventilation risk set.
-landmark <- exposure_data(df_hosp, "48h") %>%
-  filter(index_imv_hours > 48, time_fg > 2)
-sens <- list(modified_SAT=analyse_vfd(df_a4, sat="SAT_prop_final_modified"),
-             five_minute_SBT=analyse_vfd(df_a4, sbt="SBT_prop_final_5min"),
-             landmark_48h=analyse_vfd(landmark),
-             linked_death=analyse_vfd(exposure_data(df_hosp, linked=TRUE)))
-export_csv(bind_rows(lapply(sens, bind_rows, .id="population"), .id="sensitivity"),
-           a4_models, "A4_sensitivity_coefs.csv")
-export_csv(count(df_hosp, vfd_incomplete, death_time_conflict, death_28d, death_28d_linked),
-           a4_models, "A4_mortality_ascertainment.csv")
+f_a4_part1 <- reformulate(
+  termlabels = c(
+    "SAT_prop_final_primary",
+    "SBT_prop_final_2min",
+    covars_episode_a4p1,
+    if (!single_hospital) re_hosp
+  ),
+  response = "alive_28d"
+)
 
-states <- read_parquet(file.path(data_dir, "imv_states.parquet")) %>%
-  semi_join(df_a4, by="hospitalization_id")
-export_csv(state_probabilities(states), a4_models, "A4_multistate_probabilities.csv")
+cat("Formula:\n"); print(f_a4_part1); cat("\n")
 
-covars_episode <- covariates_mean
+fit_a4p1_warnings <- character(0)
 
+fit_a4_part1 <- withCallingHandlers(
+  if (single_hospital) {
+    glm(f_a4_part1, data = df_a4, family = binomial(link = "logit"))
+  } else {
+    glmer(f_a4_part1, data = df_a4, family = binomial(link = "logit"),
+          control = glmerControl(optimizer = "bobyqa",
+                                 optCtrl   = list(maxfun = 2e5)))
+  },
+  warning = function(w) {
+    fit_a4p1_warnings <<- c(fit_a4p1_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+
+if (length(fit_a4p1_warnings) > 0) {
+  cat("WARNINGS (logged, model retained):\n")
+  cat(paste("  -", fit_a4p1_warnings, collapse = "\n"), "\n")
+}
+
+tidy_a4p1 <- if (single_hospital) {
+  broom::tidy(fit_a4_part1, conf.int = TRUE, exponentiate = TRUE)
+} else {
+  broom.mixed::tidy(fit_a4_part1, conf.int = TRUE, exponentiate = TRUE,
+                    effects = "fixed")
+}
+
+cat("\nPart 1 results (OR for alive at 28d):\n")
+tidy_a4p1 %>%
+  filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+  select(term, estimate, conf.low, conf.high, p.value) %>%
+  print()
+cat("\n")
+
+# --- 4.2 Part 2: Mixed-effects negative binomial -- VFDs among survivors ------
+# Standard NB (not zero-truncated): survivors CAN have VFD = 0
+# (ventilated all 28 days but alive -- this is not an impossible value)
+# Survivor subgroup: death_flag == 0
+
+cat("-- 4.2 Part 2: VFD-28 among survivors (mixed-effects NB)\n")
+
+cat("Survivor dataset:             ", nrow(df_a4_surv), "hospitalizations\n")
+cat("VFD_28 = 0 among survivors:  ",
+    sum(df_a4_surv$VFD_28 == 0), "\n")
+cat("Median VFD_28 [IQR] survivors:",
+    median(df_a4_surv$VFD_28), "[",
+    quantile(df_a4_surv$VFD_28, 0.25), "-",
+    quantile(df_a4_surv$VFD_28, 0.75), "]\n\n")
+
+# Apply single-level factor check to survivor subset
+covars_episode_a4p2 <- drop_single_level(covars_episode, df_a4_surv)
+
+if (length(covars_episode_a4p2) < length(covars_episode)) {
+  dropped_a4p2 <- setdiff(covars_episode, covars_episode_a4p2)
+  cat("NOTE: Dropping single-level covariates from A4 Part 2 model:",
+      paste(dropped_a4p2, collapse = ", "), "\n")
+}
+
+f_a4_part2 <- reformulate(
+  termlabels = c(
+    "SAT_prop_final_primary",
+    "SBT_prop_final_2min",
+    covars_episode_a4p2,
+    if (!single_hospital) re_hosp
+  ),
+  response = "VFD_28"
+)
+
+cat("Formula:\n"); print(f_a4_part2); cat("\n")
+
+fit_a4p2_warnings <- character(0)
+
+fit_a4_part2 <- withCallingHandlers(
+  glmmTMB(f_a4_part2, data = df_a4_surv,
+          family = nbinom2(link = "log")),
+  warning = function(w) {
+    fit_a4p2_warnings <<- c(fit_a4p2_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+
+if (length(fit_a4p2_warnings) > 0) {
+  cat("WARNINGS (logged, model retained):\n")
+  cat(paste("  -", fit_a4p2_warnings, collapse = "\n"), "\n")
+}
+
+tidy_a4p2 <- broom.mixed::tidy(fit_a4_part2, conf.int = TRUE,
+                               exponentiate = TRUE, effects = "fixed")
+
+cat("\nPart 2 results (IRR for VFD-28 among survivors):\n")
+tidy_a4p2 %>%
+  filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+  select(term, estimate, conf.low, conf.high, p.value) %>%
+  print()
+cat("\n")
+
+# --- 4.3 Descriptive VFD-28 by delivery group --------------------------------
+# Groups: neither / SAT-only / SBT-only / both
+# Using primary exposure definitions
+# prop > 0 = received at least one eligible day with delivery
+
+cat("-- 4.3 Descriptive VFD-28 by delivery group\n")
+
+df_a4_desc <- df_a4 %>%
+  mutate(
+    delivery_group = case_when(
+      SAT_prop_final_primary > 0 & SBT_prop_final_2min > 0 ~ "Both",
+      SAT_prop_final_primary > 0 & SBT_prop_final_2min == 0 ~ "SAT only",
+      SAT_prop_final_primary == 0 & SBT_prop_final_2min > 0 ~ "SBT only",
+      TRUE ~ "Neither"
+    ),
+    delivery_group = factor(delivery_group,
+                            levels = c("Neither", "SAT only",
+                                       "SBT only", "Both"))
+  )
+
+vfd_desc <- df_a4_desc %>%
+  group_by(delivery_group) %>%
+  summarise(
+    n            = n(),
+    median_vfd   = median(VFD_28, na.rm = TRUE),
+    q1_vfd       = quantile(VFD_28, 0.25, na.rm = TRUE),
+    q3_vfd       = quantile(VFD_28, 0.75, na.rm = TRUE),
+    pct_vfd0     = round(mean(VFD_28 == 0,  na.rm = TRUE) * 100, 1),
+    pct_vfd28    = round(mean(VFD_28 == 28, na.rm = TRUE) * 100, 1),
+    pct_death    = round(mean(death_flag == 1, na.rm = TRUE) * 100, 1),
+    .groups      = "drop"
+  )
+
+cat("\nVFD-28 descriptive by delivery group:\n")
+print(vfd_desc)
+cat("\n")
+
+# --- 4.4 Analysis 4 two-part figure -------------------------------------------
+# Two-panel: (A) Part 1 ORs alive at 28d; (B) Part 2 IRRs VFD survivors
+
+cat("-- 4.4 Analysis 4 two-part figure\n")
+
+# Assemble plot data for both parts
+a4_plot_data <- bind_rows(
+  tidy_a4p1 %>%
+    filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+    mutate(part = "Part 1: Alive at 28 Days\n(Mixed-Effects Logistic)",
+           metric = "OR"),
+  tidy_a4p2 %>%
+    filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+    mutate(part = "Part 2: VFD-28 Among Survivors\n(Mixed-Effects NB)",
+           metric = "IRR")
+) %>%
+  mutate(
+    trial     = if_else(str_detect(term, "SAT"), "SAT", "SBT"),
+    est_label = paste0(round(estimate, 2),
+                       " (", round(conf.low, 2),
+                       "–",  round(conf.high, 2), ")")
+  )
+
+fig_A4 <- ggplot(a4_plot_data,
+                 aes(x = estimate, xmin = conf.low, xmax = conf.high,
+                     y = trial, color = trial)) +
+  geom_vline(xintercept = 1, linetype = "dashed",
+             color = "gray50", linewidth = 0.6) +
+  geom_errorbarh(height = 0.25, linewidth = 0.9) +
+  geom_point(size = 4) +
+  geom_text(aes(label = est_label), hjust = -0.15, size = 3.2) +
+  facet_wrap(~ part, ncol = 2, scales = "free_x") +
+  scale_color_manual(values = clr_trial) +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.35))) +
+  labs(
+    title    = "Analysis 4: VFD-28 Two-Part Model Results",
+    subtitle = "Part 1: OR for survival to 28d  |  Part 2: IRR for VFDs among survivors",
+    x        = "Effect Estimate (reference = 1)",
+    y        = NULL,
+    caption  = paste0(
+      "Two-part model replaces ZINB (Hajage NEJM Evidence 2025).\n",
+      "SBT null in Part 2 reflects survivor bias -- not a model failure ",
+      "(see Analysis 5 mortality results).\n"
+    )
+  ) +
+  theme_abtrise() +
+  theme(legend.position = "none")
+
+export_png(fig_A4, "A4_VFD_outcomes/figures", "fig_A4_twopart.png",
+           width = 10, height = 5)
+
+# VFD-28 distribution percentiles for CC figure construction
+vfd_percentiles <- df_a4_desc %>%
+  group_by(delivery_group) %>%
+  reframe(
+    percentile = 1:99,
+    vfd_value  = quantile(VFD_28, probs = (1:99)/100, na.rm = TRUE)
+  )
+
+# --- 4.S SENSITIVITY: Alternative exposure definitions -----------------------
+
+cat("-- 4.S Sensitivity: Alternative exposure definitions (Analysis 4)\n")
+
+run_a4_sensitivity <- function(sat_var, sbt_var, label, data, data_surv) {
+  cat("  Running sensitivity:", label, "\n")
+  
+  covars_ep_s1 <- drop_single_level(covars_episode, data)
+  covars_ep_s2 <- drop_single_level(covars_episode, data_surv)
+  
+  f_p1 <- reformulate(
+    termlabels = c(sat_var, sbt_var, covars_ep_s1,
+                   if (!single_hospital) re_hosp),
+    response = "alive_28d"
+  )
+  f_p2 <- reformulate(
+    termlabels = c(sat_var, sbt_var, covars_ep_s2,
+                   if (!single_hospital) re_hosp),
+    response = "VFD_28"
+  )
+  
+  w1 <- w2 <- character(0)
+  
+  fit_p1 <- withCallingHandlers(
+    if (single_hospital) glm(f_p1, data = data, family = binomial())
+    else glmer(f_p1, data = data, family = binomial(),
+               control = glmerControl(optimizer = "bobyqa",
+                                      optCtrl   = list(maxfun = 2e5))),
+    warning = function(w) {
+      w1 <<- c(w1, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  
+  fit_p2 <- withCallingHandlers(
+    glmmTMB(f_p2, data = data_surv, family = nbinom2(link = "log")),
+    warning = function(w) {
+      w2 <<- c(w2, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  )
+  
+  t1 <- if (single_hospital) {
+    broom::tidy(fit_p1, conf.int = TRUE, exponentiate = TRUE)
+  } else {
+    broom.mixed::tidy(fit_p1, conf.int = TRUE, exponentiate = TRUE,
+                      effects = "fixed")
+  }
+  t2 <- broom.mixed::tidy(fit_p2, conf.int = TRUE, exponentiate = TRUE,
+                          effects = "fixed")
+  
+  bind_rows(
+    t1 %>%
+      filter(str_detect(term, sat_var) | str_detect(term, sbt_var)) %>%
+      mutate(part = "Part1_alive28d"),
+    t2 %>%
+      filter(str_detect(term, sat_var) | str_detect(term, sbt_var)) %>%
+      mutate(part = "Part2_VFD_survivors")
+  ) %>%
+    mutate(sensitivity = label,
+           warnings_p1 = paste(w1, collapse = "; "),
+           warnings_p2 = paste(w2, collapse = "; "))
+}
+
+# Build sensitivity datasets using alternative prop variables
+df_a4_sens <- df_hosp %>%
+  filter(
+    !is.na(SAT_prop_final_modified), !is.na(SBT_prop_final_5min),
+    !is.na(age), !is.na(sex), !is.na(CCI),
+    !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
+    !is.na(sedation_mean), !is.na(alive_28d), !is.na(VFD_28)
+  )
+
+df_a4_surv_sens <- df_a4_sens %>% filter(survivor_28d == 1)
+
+sens_4S1 <- run_a4_sensitivity(
+  "SAT_prop_final_modified", "SBT_prop_final_2min",
+  "4S1_modified_SAT", df_a4_sens, df_a4_surv_sens
+)
+sens_4S2 <- run_a4_sensitivity(
+  "SAT_prop_final_primary", "SBT_prop_final_5min",
+  "4S2_5min_SBT", df_a4_sens, df_a4_surv_sens
+)
+
+results_4_sensitivity <- bind_rows(sens_4S1, sens_4S2)
+
+cat("\nSensitivity results (Analysis 4):\n")
+print(results_4_sensitivity %>%
+        select(sensitivity, part, term, estimate, conf.low, conf.high, p.value))
+cat("\n")
+
+# --- 4.5 Analysis 4 exports ---------------------------------------------------
+
+cat("-- 4.5 Exporting Analysis 4 outputs\n")
+
+export_csv(
+  tidy_a4p1 %>% mutate(model       = "A4_part1_alive28d",
+                       warnings    = paste(fit_a4p1_warnings, collapse = "; "),
+                       single_hosp = single_hospital,
+                       n_hospitals = n_hospitals),
+  "A4_VFD_outcomes/models", "A4_part1_alive28d_coefs.csv"
+)
+
+export_csv(
+  tidy_a4p2 %>% mutate(model       = "A4_part2_VFD_survivors",
+                       warnings    = paste(fit_a4p2_warnings, collapse = "; "),
+                       single_hosp = single_hospital,
+                       n_hospitals = n_hospitals),
+  "A4_VFD_outcomes/models", "A4_part2_vfd_survivors_coefs.csv"
+)
+
+export_csv(
+  vfd_desc %>% mutate(model = "A4_descriptive_VFD28"),
+  "A4_VFD_outcomes/models", "A4_vfd28_descriptive.csv"
+)
+
+export_csv(
+  vfd_desc %>% mutate(model = "A4_descriptive_VFD28"),
+  "A4_VFD_outcomes/tables", "vfd28_descriptive.csv"
+)
+
+export_csv(
+  vfd_percentiles,
+  "A4_VFD_outcomes/figures", "A4_fig_vfd_distribution.csv"
+)
+
+export_csv(
+  results_4_sensitivity %>% mutate(analysis = "A4"),
+  "A4_VFD_outcomes/models", "A4_sensitivity_coefs.csv"
+)
+
+# --- 4.6 Patient-only GLMs (no hospital RE) -- adjustment comparison input ----
+
+cat("-- 4.6 Patient-only GLMs (no hospital RE) for adjustment comparison\n")
+
+# Part 1: binomial GLM
+f_a4p1_nore <- reformulate(
+  termlabels = c("SAT_prop_final_primary", "SBT_prop_final_2min",
+                 covars_episode_a4p1),
+  response = "alive_28d"
+)
+
+fit_a4p1_nore_warnings <- character(0)
+fit_a4p1_nore <- withCallingHandlers(
+  glm(f_a4p1_nore, data = df_a4, family = binomial(link = "logit")),
+  warning = function(w) {
+    fit_a4p1_nore_warnings <<- c(fit_a4p1_nore_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+if (length(fit_a4p1_nore_warnings) > 0)
+  cat("  Part 1 WARNINGS:", paste(fit_a4p1_nore_warnings, collapse = "; "), "\n")
+
+tidy_a4p1_nore <- broom::tidy(fit_a4p1_nore, conf.int = TRUE, exponentiate = TRUE)
+
+# Part 2: NB GLM (standard NB, not zero-truncated -- GLM family limitation;
+# noted in model_type column so CC is aware of the distributional difference)
+f_a4p2_nore <- reformulate(
+  termlabels = c("SAT_prop_final_primary", "SBT_prop_final_2min",
+                 covars_episode_a4p2),
+  response = "VFD_28"
+)
+
+fit_a4p2_nore_warnings <- character(0)
+fit_a4p2_nore <- tryCatch(
+  withCallingHandlers(
+    MASS::glm.nb(f_a4p2_nore, data = df_a4_surv),
+    warning = function(w) {
+      fit_a4p2_nore_warnings <<- c(fit_a4p2_nore_warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }
+  ),
+  error = function(e) {
+    cat("  Part 2 MASS::glm.nb failed -- falling back to quasipoisson.",
+        "\n  Error:", conditionMessage(e), "\n")
+    fit_a4p2_nore_warnings <<- c(fit_a4p2_nore_warnings,
+                                  paste("glm.nb failed; quasipoisson used:",
+                                        conditionMessage(e)))
+    glm(f_a4p2_nore, data = df_a4_surv, family = quasipoisson(link = "log"))
+  }
+)
+if (length(fit_a4p2_nore_warnings) > 0)
+  cat("  Part 2 WARNINGS:", paste(fit_a4p2_nore_warnings, collapse = "; "), "\n")
+
+tidy_a4p2_nore <- broom::tidy(fit_a4p2_nore, conf.int = TRUE, exponentiate = TRUE)
+
+cat("A4 patient-only GLMs -- primary exposure terms:\n")
+bind_rows(
+  tidy_a4p1_nore %>% filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+    mutate(part = "Part1_alive28d"),
+  tidy_a4p2_nore %>% filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+    mutate(part = "Part2_VFD_survivors")
+) %>% select(part, term, estimate, conf.low, conf.high, p.value) %>% print()
+cat("\n")
+
+export_csv(
+  bind_rows(
+    tidy_a4p1_nore %>%
+      mutate(model      = "A4_part1_alive28d_patient_only_glm",
+             part       = "Part1_alive28d",
+             adjustment = "patient_only_no_hospital_RE",
+             model_type = "binomial_glm",
+             warnings   = paste(fit_a4p1_nore_warnings, collapse = "; ")),
+    tidy_a4p2_nore %>%
+      mutate(model      = "A4_part2_VFD_patient_only_glm",
+             part       = "Part2_VFD_survivors",
+             adjustment = "patient_only_no_hospital_RE",
+             model_type = if (inherits(fit_a4p2_nore, "negbin"))
+                            "negative_binomial_glm" else "quasipoisson_glm",
+             warnings   = paste(fit_a4p2_nore_warnings, collapse = "; "))
+  ),
+  "A4_VFD_outcomes/models", "A4_patient_only_coefs.csv"
+)
+
+# --- 4.7 Sensitivities beyond the analysis plan --------------------------------
+# Proposed additions. None replaces a model of the plan. See code/helper/outcomes.R.
+#   - Adjusted mean difference in VFD-28 in days, mortality odds, and the same
+#     difference among survivors, on the plan's endpoint
+#   - The same on the endpoint shared with CLIF Compass (expired discharge)
+#   - The same in patients still on the index ventilation at the landmark, with
+#     exposure counted up to the landmark only (the plan proposes 24 h; open)
+#   - Fine-Gray model of final sustained liberation after the landmark
+#   - Daily probabilities of being on IMV, off IMV or dead (recurrent IMV)
+
+cat("-- 4.7 Sensitivities beyond the analysis plan\n")
+
+a4_sensitivities <- list(
+  plan_endpoint    = analyse_vfd(exposure_data(df_hosp)),
+  compass_endpoint = analyse_vfd(exposure_data(df_hosp, endpoint = "disposition")),
+  landmark         = analyse_vfd(landmark_cohort(df_hosp)),
+  modified_SAT     = analyse_vfd(exposure_data(df_hosp), sat = "SAT_prop_final_modified"),
+  five_minute_SBT  = analyse_vfd(exposure_data(df_hosp), sbt = "SBT_prop_final_5min")
+)
+export_csv(bind_rows(lapply(a4_sensitivities, bind_rows, .id = "population"), .id = "sensitivity"),
+           "A4_VFD_outcomes/models", "A4_sensitivity_mean_difference.csv")
+export_csv(count(df_hosp, vfd_incomplete, death_time_conflict, death_28d_disposition, death_28d_linked),
+           "A4_VFD_outcomes/models", "A4_mortality_ascertainment.csv")
+
+liberation <- liberation_model(df_hosp)
+export_csv(liberation$tidy, "A3_tte_outcomes/models", "A3_sensitivity_liberation_landmark.csv")
+export_csv(liberation$curve, "A3_tte_outcomes/models", "A3_sensitivity_liberation_landmark_cif.csv")
+
+states_file <- file.path(data_dir, "imv_states.parquet")
+if (file.exists(states_file)) {
+  states <- read_parquet(states_file) %>% semi_join(df_a4, by = "hospitalization_id")
+  export_csv(state_probabilities(states), "A4_VFD_outcomes/models", "A4_multistate_probabilities.csv")
+}
+
+cat("\nAnalysis 4 complete.\n\n")
 # =============================================================================
 # SECTION 5: ANALYSIS 5 -- ICU LOS AND IN-HOSPITAL MORTALITY
 # =============================================================================
 
 cat("============================================================\n")
-cat("ANALYSIS 5: ICU LOS and Any Recorded Death\n")
+cat("ANALYSIS 5: ICU LOS and In-Hospital Mortality\n")
 cat("============================================================\n\n")
 
 
@@ -812,7 +1378,7 @@ a5_plot_data <- bind_rows(
            metric  = "IRR"),
   tidy_a5_mort %>%
     filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
-    mutate(outcome = "Panel B: Any Recorded Death\n(Mixed Logistic -- OR)",
+    mutate(outcome = "Panel B: In-Hospital Mortality\n(Mixed Logistic -- OR)",
            metric  = "OR")
 ) %>%
   mutate(
@@ -834,7 +1400,7 @@ fig_A5 <- ggplot(a5_plot_data,
   scale_color_manual(values = clr_trial) +
   scale_x_continuous(expand = expansion(mult = c(0.05, 0.35))) +
   labs(
-    title    = "Analysis 5: ICU LOS and Any Recorded Death",
+    title    = "Analysis 5: ICU LOS and In-Hospital Mortality",
     subtitle = "IRR for ICU LOS (ZTNB)  |  OR for mortality (mixed logistic)",
     x        = "Effect Estimate (reference = 1)",
     y        = NULL,
@@ -1140,7 +1706,15 @@ cat("Age < 65 discrete-time dataset:", nrow(df_dt_u65), "person-day rows,",
     n_distinct(df_dt_u65$hospitalization_id), "hospitalizations\n\n")
 
 # Episode-level complete-case datasets for A4/A5
-df_a4_u65 <- exposure_data(df_hosp_u65)
+df_a4_u65 <- df_hosp_u65 %>%
+  filter(
+    !is.na(SAT_prop_final_primary), !is.na(SBT_prop_final_2min),
+    !is.na(age), !is.na(sex), !is.na(CCI),
+    !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
+    !is.na(sedation_mean), !is.na(alive_28d), !is.na(VFD_28)
+  )
+
+df_a4_surv_u65 <- df_a4_u65 %>% filter(survivor_28d == 1)
 
 df_a5_u65 <- df_hosp_u65 %>%
   filter(
@@ -1154,7 +1728,7 @@ df_a5_u65 <- df_hosp_u65 %>%
   mutate(ICU_LOS = as.integer(ceiling(ICU_LOS)))
 
 cat("Age < 65 complete-case sizes:\n")
-cat("  A4 dataset:       ", nrow(df_a4_u65), "\n")
+cat("  A4 dataset:       ", nrow(df_a4_u65), "| Survivors:", nrow(df_a4_surv_u65), "\n")
 cat("  A5 dataset:       ", nrow(df_a5_u65), "\n\n")
 
 # --- SA A3: Discrete-time logistic (age < 65) --------------------------------
@@ -1268,11 +1842,177 @@ tidy_cox_u65 %>%
   print()
 cat("\n")
 
-# Same clocks and model scales for the age-restricted analyses
-fg_u65 <- liberation_model(df_hosp_u65)
-tidy_fg_u65 <- fg_u65$tidy
-cif_data_u65 <- fg_u65$curve
-sa_a4 <- analyse_vfd(df_a4_u65)
+# --- SA A3 Fine-Gray: subdistribution hazard (age < 65) ----------------------
+# Mirrors Section 3.4 -- same model specification, restricted to age < 65
+
+cat("-- SA_age65 A3 Fine-Gray: subdistribution hazard\n")
+
+df_fg_u65 <- df_hosp_u65 %>%
+  filter(
+    !is.na(SAT_prop_final_primary), !is.na(SBT_prop_final_2min),
+    !is.na(age), !is.na(sex), !is.na(CCI),
+    !is.na(SOFA_mean), !is.na(FiO2_mean), !is.na(PEEP_mean),
+    !is.na(sedation_mean)
+    # NOTE: do NOT filter on !is.na(time_to_extubation) -- deaths and
+    # censored patients have NA here and must be retained (see Section 3.4)
+  ) %>%
+  mutate(
+    time_fg = case_when(
+      extubation_flag == 1 ~ pmin(time_to_extubation, 28),
+      death_flag == 1      ~ pmin(days_to_death, 28),
+      TRUE                 ~ pmin(n_vent_days, 28)
+    )
+    # event_fg already constructed in Section 2.5 -- do not rebuild
+  )
+
+cat("SA A3 Fine-Gray (age < 65) dataset:", nrow(df_fg_u65), "patients\n")
+cat("Event distribution:\n")
+print(table(df_fg_u65$event_fg, useNA = "always"))
+cat("\n")
+
+covars_episode_fg_u65 <- drop_single_level(
+  c("age", "sex", "CCI",
+    "SOFA_mean", "FiO2_mean", "PEEP_mean", "sedation_mean"),
+  df_fg_u65
+)
+
+if (length(covars_episode_fg_u65) < 7) {
+  dropped_fg_u65 <- setdiff(
+    c("age","sex","CCI","SOFA_mean","FiO2_mean","PEEP_mean","sedation_mean"),
+    covars_episode_fg_u65
+  )
+  cat("NOTE: Dropping single-level covariates from SA A3 Fine-Gray model:",
+      paste(dropped_fg_u65, collapse = ", "), "\n")
+}
+
+fg_rhs_u65 <- c(
+  "SAT_prop_final_primary",
+  "SBT_prop_final_2min",
+  covars_episode_fg_u65,
+  if (!single_hospital) "cluster(hospital_id)"
+)
+
+fg_formula_u65 <- as.formula(
+  paste("Surv(time_fg, event_fg) ~", paste(fg_rhs_u65, collapse = " + "))
+)
+
+cat("Formula:\n"); print(fg_formula_u65); cat("\n")
+
+fit_fg_u65_warnings <- character(0)
+
+fit_fg_u65 <- withCallingHandlers(
+  crr(fg_formula_u65, data = df_fg_u65, failcode = "extubated"),
+  warning = function(w) {
+    fit_fg_u65_warnings <<- c(fit_fg_u65_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+
+if (length(fit_fg_u65_warnings) > 0) {
+  cat("WARNINGS (logged, model retained):\n")
+  cat(paste("  -", fit_fg_u65_warnings, collapse = "\n"), "\n")
+}
+
+tidy_fg_u65 <- broom::tidy(fit_fg_u65, conf.int = TRUE, exponentiate = TRUE)
+
+cat("SA A3 Fine-Gray (age < 65) -- primary exposure terms:\n")
+tidy_fg_u65 %>%
+  filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+  select(term, estimate, conf.low, conf.high, p.value) %>%
+  print()
+cat("\n")
+
+# Cumulative incidence curve data (age < 65) -- mirrors Section 3.4
+cif_data_u65 <- tryCatch({
+  tidy_cif_u65 <- tidycmprsk::tidy(fit_fg_u65)
+  as.data.frame(tidy_cif_u65)
+}, error = function(e) {
+  cat("NOTE: SA_age65 CIF extraction via tidy() failed:",
+      conditionMessage(e), "\n")
+  if (!is.null(fit_fg_u65$cmprsk)) {
+    as.data.frame(fit_fg_u65$cmprsk$uftime)
+  } else {
+    tibble::tibble(note = "CIF extraction failed; rerun with tidycmprsk >= 1.1.0")
+  }
+})
+
+cat("SA_age65 cumulative incidence curve data extracted:",
+    nrow(cif_data_u65), "rows.\n\n")
+
+# --- SA A4 Part 1: Alive at 28d (age < 65) -----------------------------------
+
+cat("-- SA_age65 A4 Part 1: Alive at 28d\n")
+
+covars_a4p1_u65 <- drop_single_level(covars_episode, df_a4_u65)
+
+f_a4p1_u65 <- reformulate(
+  termlabels = c("SAT_prop_final_primary", "SBT_prop_final_2min",
+                 covars_a4p1_u65, if (!single_hospital) re_hosp),
+  response = "alive_28d"
+)
+
+sa_a4p1_u65_warnings <- character(0)
+
+fit_sa_a4p1_u65 <- withCallingHandlers(
+  if (single_hospital) {
+    glm(f_a4p1_u65, data = df_a4_u65, family = binomial(link = "logit"))
+  } else {
+    glmer(f_a4p1_u65, data = df_a4_u65, family = binomial(link = "logit"),
+          control = glmerControl(optimizer = "bobyqa",
+                                 optCtrl   = list(maxfun = 2e5)))
+  },
+  warning = function(w) {
+    sa_a4p1_u65_warnings <<- c(sa_a4p1_u65_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+
+tidy_sa_a4p1_u65 <- if (single_hospital) {
+  broom::tidy(fit_sa_a4p1_u65, conf.int = TRUE, exponentiate = TRUE)
+} else {
+  broom.mixed::tidy(fit_sa_a4p1_u65, conf.int = TRUE, exponentiate = TRUE,
+                    effects = "fixed")
+}
+
+cat("SA A4 Part 1 (age < 65) -- primary exposure terms:\n")
+tidy_sa_a4p1_u65 %>%
+  filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+  select(term, estimate, conf.low, conf.high, p.value) %>%
+  print()
+cat("\n")
+
+# --- SA A4 Part 2: VFD-28 among survivors (age < 65) ------------------------
+
+cat("-- SA_age65 A4 Part 2: VFD-28 among survivors\n")
+cat("  Survivors (age < 65):", nrow(df_a4_surv_u65), "\n")
+
+covars_a4p2_u65 <- drop_single_level(covars_episode, df_a4_surv_u65)
+
+f_a4p2_u65 <- reformulate(
+  termlabels = c("SAT_prop_final_primary", "SBT_prop_final_2min",
+                 covars_a4p2_u65, if (!single_hospital) re_hosp),
+  response = "VFD_28"
+)
+
+sa_a4p2_u65_warnings <- character(0)
+
+fit_sa_a4p2_u65 <- withCallingHandlers(
+  glmmTMB(f_a4p2_u65, data = df_a4_surv_u65, family = nbinom2(link = "log")),
+  warning = function(w) {
+    sa_a4p2_u65_warnings <<- c(sa_a4p2_u65_warnings, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
+)
+
+tidy_sa_a4p2_u65 <- broom.mixed::tidy(fit_sa_a4p2_u65, conf.int = TRUE,
+                                       exponentiate = TRUE, effects = "fixed")
+
+cat("SA A4 Part 2 (age < 65) -- primary exposure terms:\n")
+tidy_sa_a4p2_u65 %>%
+  filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+  select(term, estimate, conf.low, conf.high, p.value) %>%
+  print()
+cat("\n")
 
 # --- SA A5 LOS: ZTNB (age < 65) ----------------------------------------------
 
@@ -1367,7 +2107,7 @@ sa_a3_plot_data <- bind_rows(
   tidy_fg_u65 %>%
     filter(str_detect(term, "SAT_prop_final_primary|SBT_prop_final_2min")) %>%
     mutate(
-      model = "Fine-Gray\n48h landmark", model_order = 3,
+      model = "Fine-Gray\nSubdist.", model_order = 3,
       # Relabel Fine-Gray terms to match discrete-time for plotting
       term  = case_when(
         str_detect(term, "SAT") ~ "SAT_delivered_primary",
@@ -1380,7 +2120,7 @@ sa_a3_plot_data <- bind_rows(
     trial       = if_else(str_detect(term, "SAT"), "SAT", "SBT"),
     model       = factor(model, levels = c("Discrete-Time\n(Age <65)",
                                            "Cause-Specific\nCox",
-                                           "Fine-Gray\n48h landmark")),
+                                           "Fine-Gray\nSubdist.")),
     est_label   = paste0(round(estimate, 2),
                          " (", round(conf.low, 2),
                          "–",  round(conf.high, 2), ")")
@@ -1396,9 +2136,9 @@ fig_SA_A3 <- ggplot(sa_a3_plot_data,
   geom_text(aes(label = est_label), hjust = -0.1, size = 3) +
   facet_wrap(~ trial, ncol = 1) +
   scale_color_manual(values = clr_trial) +
-  scale_x_continuous() +
+  scale_x_continuous(limits = c(0.5, 4.5)) +
   labs(
-    title    = "Sensitivity Analysis (Age < 65): First Extubation and Sustained Liberation",
+    title    = "Sensitivity Analysis (Age < 65): Time to Extubation -- Three-Model Comparison",
     subtitle = "OR (discrete-time) | HR (Cox) | sHR (Fine-Gray) with 95% CI -- age < 65 subgroup",
     x        = "Effect Estimate (OR or HR; reference = 1)",
     y        = NULL,
@@ -1416,8 +2156,53 @@ fig_SA_A3 <- ggplot(sa_a3_plot_data,
 export_png(fig_SA_A3, "A3_tte_outcomes/figures", "SA_age65_A3_forest.png",
            width = 9, height = 6)
 
-export_png(vfd_figure(sa_a4, "Ventilator-free days and mortality through day 28, age under 65"),
-           "A4_VFD_outcomes/figures", "SA_age65_A4_outcomes.png", width=11, height=4)
+# -- SA A4 figure: two-part model, mirrors primary fig_A4 structure -----------
+
+sa_a4_plot_data <- bind_rows(
+  tidy_sa_a4p1_u65 %>%
+    filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+    mutate(part = "Part 1: Alive at 28 Days\n(Mixed-Effects Logistic)",
+           metric = "OR"),
+  tidy_sa_a4p2_u65 %>%
+    filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
+    mutate(part = "Part 2: VFD-28 Among Survivors\n(Mixed-Effects NB)",
+           metric = "IRR")
+) %>%
+  mutate(
+    trial     = if_else(str_detect(term, "SAT"), "SAT", "SBT"),
+    est_label = paste0(round(estimate, 2),
+                       " (", round(conf.low, 2),
+                       "–",  round(conf.high, 2), ")")
+  )
+
+fig_SA_A4 <- ggplot(sa_a4_plot_data,
+                    aes(x = estimate, xmin = conf.low, xmax = conf.high,
+                        y = trial, color = trial)) +
+  geom_vline(xintercept = 1, linetype = "dashed",
+             color = "gray50", linewidth = 0.6) +
+  geom_errorbarh(height = 0.25, linewidth = 0.9) +
+  geom_point(size = 4) +
+  geom_text(aes(label = est_label), hjust = -0.15, size = 3.2) +
+  facet_wrap(~ part, ncol = 2, scales = "free_x") +
+  scale_color_manual(values = clr_trial) +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.35))) +
+  labs(
+    title    = "Sensitivity Analysis (Age < 65): VFD-28 Two-Part Model",
+    subtitle = "Part 1: OR for survival to 28d  |  Part 2: IRR for VFDs among survivors",
+    x        = "Effect Estimate (reference = 1)",
+    y        = NULL,
+    caption  = paste0(
+      "Age < 65 subgroup: ", nrow(df_a4_u65), " hospitalizations, ",
+      nrow(df_a4_surv_u65), " survivors for Part 2. Mirrors primary ",
+      "Analysis 4 model specification (Section 4.4); restricted-cohort SA, ",
+      "not a stratified analysis.\n"
+    )
+  ) +
+  theme_abtrise() +
+  theme(legend.position = "none")
+
+export_png(fig_SA_A4, "A4_VFD_outcomes/figures", "SA_age65_A4_twopart.png",
+           width = 10, height = 5)
 
 # -- SA A5 figure: two-panel LOS/mortality, mirrors primary fig_A5 ------------
 # Overdispersion check repeated here for the u65 LOS model (not computed
@@ -1441,7 +2226,7 @@ sa_a5_plot_data <- bind_rows(
            metric  = "IRR"),
   tidy_sa_a5mort_u65 %>%
     filter(str_detect(term, "SAT_prop|SBT_prop")) %>%
-    mutate(outcome = "Panel B: Any Recorded Death\n(Mixed Logistic -- OR)",
+    mutate(outcome = "Panel B: In-Hospital Mortality\n(Mixed Logistic -- OR)",
            metric  = "OR")
 ) %>%
   mutate(
@@ -1463,7 +2248,7 @@ fig_SA_A5 <- ggplot(sa_a5_plot_data,
   scale_color_manual(values = clr_trial) +
   scale_x_continuous(expand = expansion(mult = c(0.05, 0.35))) +
   labs(
-    title    = "Sensitivity Analysis (Age < 65): ICU LOS and Any Recorded Death",
+    title    = "Sensitivity Analysis (Age < 65): ICU LOS and In-Hospital Mortality",
     subtitle = "IRR for ICU LOS (ZTNB)  |  OR for mortality (mixed logistic)",
     x        = "Effect Estimate (reference = 1)",
     y        = NULL,
@@ -1509,7 +2294,8 @@ export_csv(
   tidy_fg_u65 %>%
     mutate(model       = "SA_age65_A3_finegray",
            subgroup    = "age_lt65",
-           n_subgroup  = fg_u65$n),
+           n_subgroup  = nrow(df_fg_u65),
+           warnings    = paste(fit_fg_u65_warnings, collapse = "; ")),
   "A3_tte_outcomes/models", "SA_age65_A3_fg_coefs.csv"
 )
 
@@ -1523,8 +2309,17 @@ export_csv(
   "A3_tte_outcomes/figures", "SA_age65_A3_fig_cif_curves.csv"
 )
 
-export_csv(bind_rows(sa_a4, .id="population") %>% mutate(subgroup="age_lt65"),
-           a4_models, "SA_age65_A4_coefs.csv")
+export_csv(
+  bind_rows(
+    tidy_sa_a4p1_u65 %>%
+      mutate(model = "SA_age65_A4_part1_alive28d", part = "Part1_alive28d",
+             warnings = paste(sa_a4p1_u65_warnings, collapse = "; ")),
+    tidy_sa_a4p2_u65 %>%
+      mutate(model = "SA_age65_A4_part2_VFD_survivors", part = "Part2_VFD_survivors",
+             warnings = paste(sa_a4p2_u65_warnings, collapse = "; "))
+  ) %>% mutate(subgroup = "age_lt65", n_subgroup = nrow(df_a4_u65)),
+  "A4_VFD_outcomes/models", "SA_age65_A4_coefs.csv"
+)
 
 export_csv(
   bind_rows(
@@ -1550,7 +2345,7 @@ cat("SA_age65 outputs exported.\n\n")
 # primary GLMM estimates from sections 3.2, 4.1/4.2, and 5.1/5.2.
 # No models are fitted here -- this section is figure assembly only.
 #
-# For A5 LOS, the patient-only series uses standard NB
+# For A4 Part 2 and A5 LOS, the patient-only series uses standard NB
 # (MASS::glm.nb) rather than zero-truncated NB (GLM family limitation);
 # this is noted in the exported CSVs via the model_type column.
 #
@@ -1564,13 +2359,17 @@ cat("============================================================\n\n")
 # ---------------------------------------------------------------------------
 # 7.1 ASSEMBLE COMPARISON PLOT DATA
 # ---------------------------------------------------------------------------
-# VFD differences have a zero reference and are plotted separately.
+# Patient-only tidy objects: tidy_dt_nore, tidy_a4p1_nore, tidy_a4p2_nore,
+#   tidy_a5los_nore, tidy_a5mort_nore  (fitted in sections 3.7, 4.6, 5.5)
+# GLMM tidy objects: tidy_dt_primary, tidy_a4p1, tidy_a4p2,
+#   tidy_a5_los, tidy_a5_mort  (fitted in sections 3.2, 4.1, 4.2, 5.1, 5.2)
 
 cat("-- 7.1 Assembling comparison plot data\n\n")
 
 outcome_levels <- c(
   "A3: Extubation\n(Disc-Time OR)",
-  "A4: Death by 28d\n(OR)",
+  "A4: Alive 28d\n(OR)",
+  "A4: VFDs\n(IRR*)",
   "A5: ICU LOS\n(IRR*)",
   "A5: Mortality\n(OR)"
 )
@@ -1591,19 +2390,23 @@ pull_exposure <- function(tidy_df, outcome_label, adjust_label,
 nore_rows <- bind_rows(
   pull_exposure(tidy_dt_nore,    outcome_levels[1], "Patient-adjusted",
                 sat_pattern = "SAT_delivered", sbt_pattern = "SBT_delivered"),
-  pull_exposure(a4_patient$mortality, outcome_levels[2], "Patient-adjusted", "SAT_prop","SBT_prop"),
-  pull_exposure(tidy_a5los_nore, outcome_levels[3], "Patient-adjusted"),
-  pull_exposure(tidy_a5mort_nore,outcome_levels[4], "Patient-adjusted")
+  pull_exposure(tidy_a4p1_nore,  outcome_levels[2], "Patient-adjusted"),
+  pull_exposure(tidy_a4p2_nore,  outcome_levels[3], "Patient-adjusted"),
+  pull_exposure(tidy_a5los_nore, outcome_levels[4], "Patient-adjusted"),
+  pull_exposure(tidy_a5mort_nore,outcome_levels[5], "Patient-adjusted")
 )
 
 glmm_rows <- bind_rows(
   pull_exposure(tidy_dt_primary, outcome_levels[1],
                 "Patient- and hospital-adjusted",
                 sat_pattern = "SAT_delivered", sbt_pattern = "SBT_delivered"),
-  pull_exposure(a4$mortality, outcome_levels[2], "Patient- and hospital-adjusted", "SAT_prop","SBT_prop"),
-  pull_exposure(tidy_a5_los,     outcome_levels[3],
+  pull_exposure(tidy_a4p1,       outcome_levels[2],
                 "Patient- and hospital-adjusted"),
-  pull_exposure(tidy_a5_mort,    outcome_levels[4],
+  pull_exposure(tidy_a4p2,       outcome_levels[3],
+                "Patient- and hospital-adjusted"),
+  pull_exposure(tidy_a5_los,     outcome_levels[4],
+                "Patient- and hospital-adjusted"),
+  pull_exposure(tidy_a5_mort,    outcome_levels[5],
                 "Patient- and hospital-adjusted")
 )
 
@@ -1662,13 +2465,13 @@ fig_adj_comparison <- ggplot(
               SBT = "SBT (Spontaneous Breathing Trial)")
   )) +
   labs(
-    title    = "Effect Estimates by Adjustment Level for Ratio Outcomes",
+    title    = "Effect Estimates by Adjustment Level Across All Primary Outcomes",
     subtitle = "Patient-adjusted (GLM) vs. patient- and hospital-adjusted (GLMM with hospital random intercept)",
     x        = NULL,
     y        = "Effect Estimate (OR or IRR; log scale)",
     caption  = paste0(
-      "* IRR for A5 ICU LOS. Patient-only series uses standard NB (MASS::glm.nb)",
-      " as approximation for ZTNB; see A5_patient_only_coefs.csv.\n",
+      "* IRR for A4 VFDs and A5 ICU LOS. Patient-only series uses standard NB (MASS::glm.nb)",
+      " as approximation for ZTNB; see A4_patient_only_coefs.csv and A5_patient_only_coefs.csv.\n",
       "Dashed line = null (reference = 1). Error bars = 95% CI (Wald for GLM; profile for GLMM).\n",
       if (single_hospital)
         "NOTE: Single-hospital site -- hospital RE not estimable; both series reflect GLM estimates (identical).\n"

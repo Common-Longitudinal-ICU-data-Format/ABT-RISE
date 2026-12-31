@@ -92,18 +92,12 @@ def hospital_rates(days: pl.DataFrame, cohort: pl.DataFrame, flags: list[str], s
     )
 
 
-def agreement(days: pl.DataFrame, flags: list[str], trial: str) -> pl.DataFrame:
-    """Each delivery flag against the flowsheet reference. The R step adds the confidence intervals.
-
-    Only eligible days with a positive or negative reference, in a hospital-year that charts the
-    trial often enough (<trial>_covered). A day without a readable record is in neither column.
-    """
-    reference = pl.col(f"{trial}_ground_truth")
-    compared = days.filter("is_eligible", f"{trial}_covered", reference.is_not_null())
-    rows = []
+def agreement(days: pl.DataFrame, flags: list[str], reference: str) -> pl.DataFrame:
+    """Each delivery flag against the flowsheet label on eligible days. The R step adds the confidence intervals."""
+    rows, sub = [], days.filter("is_eligible")
     for flag in flags:
-        found, charted = pl.col(flag) == 1, reference == 1
-        tp, fp, fn, tn = compared.select(
+        found, charted = pl.col(flag) == 1, pl.col(reference) == 1
+        tp, fp, fn, tn = sub.select(
             (found & charted).sum().alias("tp"), (found & ~charted).sum().alias("fp"),
             (~found & charted).sum().alias("fn"), (~found & ~charted).sum().alias("tn")).row(0)
         n = tp + fp + fn + tn

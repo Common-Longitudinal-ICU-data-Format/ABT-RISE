@@ -53,7 +53,7 @@ if (!exists("site_id") || !exists("data_dir") || !exists("out_dir")) {
 # `splines` is base R (ships with R) and is intentionally omitted.
 ensure_packages(c(
   "here", "arrow", "dplyr", "tidyr", "stringr", "lme4", "glmmTMB",
-  "survival", "sandwich", "broom.mixed", "broom", "readr", "ggplot2",
+  "survival", "tidycmprsk", "sandwich", "broom.mixed", "broom", "readr", "ggplot2",
   "patchwork", "purrr", "scales", "epiR", "blandr", "forcats", "flextable"
 ))
 
@@ -65,9 +65,10 @@ suppressPackageStartupMessages({
   library(stringr)
   library(splines)      # ns() for vent_day spline in A3
   library(lme4)         # glmer -- A3, A4, A5, A6
-  library(glmmTMB)      # truncated_nbinom2 (A5 LOS)
+  library(glmmTMB)      # truncated_nbinom2 (A5 LOS), nbinom2 (A4 Part 2)
   library(survival)     # coxph counting process (A3)
-  library(sandwich)     # Robust day differences (A4)
+  library(tidycmprsk)   # crr -- Fine-Gray (A3)
+  library(sandwich)     # Robust day differences (A4 sensitivity)
   library(broom.mixed)  # tidy model output
   library(broom)        # tidy for coxph, glm
   library(readr)        # write_csv
@@ -203,6 +204,25 @@ df_pp_raw   <- read_parquet(file.path(data_dir, "file1_person_period.parquet"))
 source(here::here("code", "helper", "outcomes.R"))
 df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.parquet"))
 
+# Step 05 ships two 28-day endpoints (docs/outcomes.md):
+#   linked       death within 28 days of intubation by the recorded death time.
+#                This is the outcome of the analysis plan v8 (A4).
+#   disposition  expired discharge within 28 days: the endpoint shared with CLIF Compass.
+# The plan's models use the linked endpoint. Its count model (A4 Part 2) needs whole
+# days, so VFD_28 is the number of complete ventilator-free days.
+if (!all(c("death_28d_linked", "VFD_28_linked") %in% names(df_hosp_raw)))
+  stop("File 2 has no linked 28-day endpoint: run step 05 again")
+df_hosp_raw <- df_hosp_raw %>%
+  mutate(death_28d_disposition = death_28d,
+         VFD_28_disposition    = VFD_28,
+         death_28d             = death_28d_linked,
+         VFD_28                = floor(VFD_28_linked))
+
+# Added on 2026-12-30: a vasopressor ran at a dose that is not known. Files made
+# before that have no such column, which reads as no such dose.
+if (!"NEE_unknown_prior" %in% names(df_pp_raw))  df_pp_raw$NEE_unknown_prior  <- 0L
+if (!"NEE_unknown_mean" %in% names(df_hosp_raw)) df_hosp_raw$NEE_unknown_mean <- 0
+
 cat("File 1 (person-period):   ", nrow(df_pp_raw), "rows,",
     n_distinct(df_pp_raw$hospitalization_id), "hospitalizations\n")
 cat("File 2 (hospitalization): ", nrow(df_hosp_raw), "rows\n")
@@ -318,7 +338,7 @@ waterfall <- log_step(waterfall, "2_zero_vent_exclusion",
 #         - ICU_LOS upper cap: no cap applied -- LOS = 400 is a real patient,
 #           just not flagged as an error. Lower bound (>= 1) enforced in
 #           Analysis 5 dataset build as a structural cohort constraint.
-#         - time_to_extubation > 28: outside the VFD window
+#         - time_to_extubation > 28: capped at 28 in Fine-Gray construction
 #           (Section 3.4 of ABTRISE_345_outcomes.R), not a data error
 #         - days_to_death > 28: real patients who die after follow-up window;
 #           handled as censoring in survival models, not dropped here
@@ -420,14 +440,13 @@ df_pp <- df_pp_raw %>%
   filter(vent_day >= 1, vent_day <= 28) %>%
   left_join(
     df_hosp_raw %>%
-      select(hospitalization_id, death_flag, days_to_death, death_28d, discharge_dttm,
-             intubation_dttm, time_to_extubation, age, sex, CCI),
+      select(hospitalization_id, death_flag, days_to_death, age, sex, CCI),
     by = "hospitalization_id"
   ) %>%
   mutate(
-    # File 1 rows are calendar days. An ordinal vent_day need not equal elapsed days.
-    died_today = death_on_day(death_28d, discharge_dttm, icu_day_date),
-    extubated = as.integer(coalesce(extubated == 1 & time_to_extubation <= 28 & died_today == 0, FALSE)),
+    died_today             = case_when(
+      death_flag == 1 & days_to_death == vent_day ~ 1L, TRUE ~ 0L),
+    extubated              = as.integer(extubated),
     SAT_delivered_primary  = as.integer(SAT_delivered_primary),
     SBT_delivered_2min     = as.integer(SBT_delivered_2min),
     SAT_delivered_modified = as.integer(SAT_delivered_modified),
@@ -465,6 +484,7 @@ cat("Median vent_day:  ", median(df_pp$vent_day,          na.rm = TRUE),
 cat("-- 2.5 Hospitalization-level file preparation\n")
 df_hosp <- df_hosp_raw %>%
   mutate(
+    # Analysis plan v8: alive at 28 d = no death within 28 days of intubation
     survivor_28d    = as.integer(death_28d == 0),
     alive_28d       = as.integer(death_28d == 0),
     extubation_flag = as.integer(extubation_flag),
@@ -474,7 +494,14 @@ df_hosp <- df_hosp_raw %>%
     NEE_mean        = if_else((is.na(NEE_mean) | NEE_mean == 0) & NEE_unknown_mean == 0, 0L, 1L),
     # Derived flag: age < 65 (used in SA sensitivity analysis and Table 1)
     age_u65         = as.integer(age < 65),
-    event_fg = factor(event_fg, levels = c("censored", "extubated", "died"))
+    event_fg        = factor(
+      case_when(
+        extubation_flag == 1 ~ "extubated",
+        death_flag == 1      ~ "died",
+        TRUE                 ~ "censored"
+      ),
+      levels = c("censored", "extubated", "died")
+    )
   )
 
 # mv_count range check -- flag implausible values (count must be >= 1 by
@@ -847,11 +874,13 @@ cc_a3 <- cc_preview(
     "age", "sex", "CCI")
 )
 
-# A4 (File 2, complete baseline and endpoint)
+# A4 (File 2 -- hospitalization-level two-part model):
 cc_a4 <- cc_preview(
-  df_hosp, "File2", "A4_VFD28_overall",
-  c("SAT_prop_final_primary_28d", "SBT_prop_final_2min_28d", "SAT_eligible_28d", "SBT_eligible_28d",
-    "age", "sex", "CCI", "hospital_id", "death_28d", "VFD_28")
+  df_hosp, "File2", "A4_VFD28_twopart",
+  c("SAT_prop_final_primary", "SBT_prop_final_2min",
+    "age", "sex", "CCI",
+    "SOFA_mean", "FiO2_mean", "PEEP_mean", "sedation_mean",
+    "alive_28d", "VFD_28")
 )
 
 # A5 (File 2 -- ICU LOS + mortality):

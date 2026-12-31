@@ -15,7 +15,7 @@
 
 meta:
   # Outcome definition version stamped on export_metadata.json (3.3).
-  # used at: code/01_cohort.py:L336,L342; code/03_sat.py:L137; code/04_sbt_both.py:L105; code/helper/cohort_tables.py:L128
+  # used at: code/01_cohort.py:L336,L342; code/03_sat.py:L131; code/04_sbt_both.py:L99; code/helper/cohort_tables.py:L128
   definitions_version: "2026-12-30"
   # CLIF version the site tables follow; passed to clifpy.
   # used at: code/01_cohort.py:L36; code/helper/cohort_tables.py:L126
@@ -116,7 +116,7 @@ extubation_qc:
 # -----------------------------------------------------------------------------
 death:
   # discharge_category value that means died in hospital (lower case).
-  # used at: code/helper/analysis_files.py:L124; code/helper/cohort.py:L452,L459; code/helper/trials.py:L97
+  # used at: code/helper/analysis_files.py:L121; code/helper/cohort.py:L452,L459; code/helper/trials.py:L125
   expired_category: expired
   # A death this many hours or less after discharge counts as in-hospital.
   # used at: code/helper/cohort.py:L453
@@ -127,14 +127,14 @@ death:
 # -----------------------------------------------------------------------------
 medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
-  # used at: code/03_sat.py:L62; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L83; code/helper/params.py:L93; code/helper/trials.py:L77; code/helper/wide.py:L81,L112
+  # used at: code/03_sat.py:L60; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L80; code/helper/params.py:L93; code/helper/trials.py:L105; code/helper/wide.py:L81,L112
   sedatives: [propofol, lorazepam, midazolam, ketamine]
   # The sedatives counted as benzodiazepines in the prior-day columns.
-  # used at: code/helper/trials.py:L89
+  # used at: code/helper/trials.py:L117
   benzodiazepines: [lorazepam, midazolam]
-  # used at: code/03_sat.py:L62; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L83; code/helper/params.py:L93; code/helper/trials.py:L77; code/helper/wide.py:L81,L112
+  # used at: code/03_sat.py:L60; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L80; code/helper/params.py:L93; code/helper/trials.py:L105; code/helper/wide.py:L81,L112
   opioids: [fentanyl, morphine, hydromorphone]
-  # used at: code/03_sat.py:L62; code/04_sbt_both.py:L59; code/helper/params.py:L92; code/helper/wide.py:L82,L118
+  # used at: code/03_sat.py:L60; code/04_sbt_both.py:L58; code/helper/params.py:L92; code/helper/wide.py:L82,L118
   paralytics: [cisatracurium, vecuronium, rocuronium]
   # Tracked in the wide file, but may keep running during an SAT (study team, 2026-12-23).
   # used at: code/helper/params.py:L93
@@ -207,10 +207,6 @@ labs:
 # 6. ASSESSMENTS AND FLOWSHEETS (P12, P22, P23, C5)
 # -----------------------------------------------------------------------------
 assessments:
-  # A hospital-year is compared with the flowsheet only when this share of its ventilated
-  # hospitalizations has a readable delivery record (study team, 2026-11-11).
-  # used at: code/03_sat.py:L94; code/04_sbt_both.py:L83
-  coverage_threshold: 0.10
   # The eight SAT/SBT flowsheet fields.
   # used at: code/01_cohort.py:L242; code/helper/cohort_tables.py:L64,L90,L108; code/helper/wide.py:L43
   flowsheet_categories:
@@ -295,7 +291,7 @@ sat:
   # used at: code/helper/params.py:L68; code/helper/sat.py:L67
   eligibility_hours: 5
   # Sedation must stay off this long on IMV, minutes.
-  # used at: code/helper/analysis_files.py:L206; code/helper/sat.py:L98
+  # used at: code/helper/analysis_files.py:L204; code/helper/sat.py:L98
   delivery_off_min: 30
   # true = the drugs must stop at or after the time the eligible hours are reached (C6).
   # false = any stop on the eligible calendar day.
@@ -308,47 +304,47 @@ sat:
 sbt:
   # Continuous eligible time needed inside the night window, hours. Study team,
   # 2026-12-15: 5 h (DEV-09). The v8 Excel says 6 h and will be updated.
-  # used at: code/helper/params.py:L68; code/helper/sbt.py:L87
+  # used at: code/helper/params.py:L68; code/helper/sbt.py:L88
   eligibility_hours: 5
   # Full support must run this long without a break, right up to the switch to low support
   # (study team, 2026-12-23). 0 = the earlier rule: the row just before the switch.
-  # used at: code/helper/sbt.py:L122
+  # used at: code/helper/sbt.py:L123
   minimum_full_support_minutes: 60
-  # Hemodynamic and respiratory stability. A value that is not known cannot show stability:
-  # the day is indeterminate, not eligible.
-  # used at: code/helper/sbt.py:L40
+  # Hemodynamic and respiratory stability. FiO2, PEEP or SpO2 that is not charted passes (analysis
+  # plan v8). A vasopressor dose that is not known cannot show stability: the day is indeterminate.
+  # used at: code/helper/sbt.py:L41
   nee_max: 0.2
   # used at: code/helper/sbt.py:L34
   fio2_max: 0.5
-  # used at: code/helper/sbt.py:L34
-  peep_max: 8
   # used at: code/helper/sbt.py:L35
+  peep_max: 8
+  # used at: code/helper/sbt.py:L36
   spo2_min: 88
   # Controlled mode or pressure support above 8: false = needed only at some time of the night
   # before the hours are reached (DEV-13, study team 2026-12-29). true = for all of the hours (Excel, C7).
-  # used at: code/04_sbt_both.py:L111; code/helper/sbt.py:L67,L94
+  # used at: code/04_sbt_both.py:L105; code/helper/sbt.py:L68,L95
   mode_whole_time: false
   # Eligible only from a controlled mode, or pressure support above this (C7).
-  # used at: code/helper/sbt.py:L46
-  controlled_modes: [assist control-volume control, pressure control, pressure-regulated volume control, simv]
   # used at: code/helper/sbt.py:L47
+  controlled_modes: [assist control-volume control, pressure control, pressure-regulated volume control, simv]
+  # used at: code/helper/sbt.py:L48
   eligibility_ps_above: 8
   # Low support that counts as a trial: this mode, with pressure support and PEEP at or
   # below the limits. CPAP = the same mode with pressure support charted as 0.
-  # used at: code/helper/sbt.py:L54,L61
+  # used at: code/helper/sbt.py:L55,L62
   ps_cpap_mode: pressure support/cpap
   # Before the switch, skip rows in that mode with no pressure support charted and use the
   # last known support (DEV-10, study team 2026-12-18). false = the Excel rule (C7): the row just before.
-  # used at: code/helper/sbt.py:L121
+  # used at: code/helper/sbt.py:L122
   skip_blank_ps_before_switch: true
-  # used at: code/helper/sbt.py:L54
+  # used at: code/helper/sbt.py:L55
   delivery_ps_max: 8
-  # used at: code/helper/sbt.py:L53
+  # used at: code/helper/sbt.py:L54
   delivery_peep_max: 8
-  # used at: code/helper/sbt.py:L53
+  # used at: code/helper/sbt.py:L54
   delivery_cpap_max: 8
   # device_category or mode_name values that mean T-piece (lower case).
-  # used at: code/helper/sbt.py:L52
+  # used at: code/helper/sbt.py:L53
   t_piece_names: [t-piece, tpiece, t piece, t_piece]
   # Minutes on low support: primary and sensitivity definitions.
   # used at: code/helper/sbt.py:L27
@@ -372,13 +368,17 @@ awakening:
 # -----------------------------------------------------------------------------
 analysis_files:
   # Final uninterrupted time off IMV by this elapsed day (2.12, DEV-15).
-  # used at: code/helper/analysis_files.py:L125,L198; code/helper/params.py:L62
+  # used at: code/helper/analysis_files.py:L122,L196; code/helper/params.py:L62
   vfd_days: 28
   # Compare exact duration before rounding to hundredths of a day (Compass V10-25).
-  # used at: code/helper/analysis_files.py:L126; code/helper/params.py:L62
+  # used at: code/helper/analysis_files.py:L123; code/helper/params.py:L62
   minimum_free_hours: 48
+  # Landmark for the sensitivity analyses: exposure is counted up to this many hours after
+  # intubation and follow-up starts there. The analysis plan v8 proposes 24 h (still open).
+  # used at: code/helper/analysis_files.py:L196,L243
+  landmark_hours: 24
   # Hours after intubation for SOFA_24h, FiO2_24h, PEEP_24h, vaso_24h and sedation_24h (2.19).
-  # used at: code/05_analysis_dataset.py:L48; code/helper/analysis_files.py:L82
+  # used at: code/05_analysis_dataset.py:L48; code/helper/analysis_files.py:L79
   first_hours: 24
 
 # -----------------------------------------------------------------------------

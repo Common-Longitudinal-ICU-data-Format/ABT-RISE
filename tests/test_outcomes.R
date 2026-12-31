@@ -1,50 +1,78 @@
-# Rscript tests/test_outcomes.R from the study root. Synthetic only.
+# Rscript tests/test_outcomes.R from the study root. Synthetic patients only.
+# Checks the sensitivity analyses of code/helper/outcomes.R, and that the analysis
+# scripts still parse and still fit the analysis plan's two-part model for A4.
 library(dplyr)
 library(survival)
 source("code/helper/outcomes.R")
 set.seed(20261230)
+
+# ---- 600 patients in 20 hospitals ----------------------------------------------
 n <- 600
+landmark <- 24
 x <- data.frame(hospitalization_id = seq_len(n), hospital_id = rep(1:20, each = 30),
-                age = sample(20:80, n, TRUE), sex = sample(c("Female","Male"), n, TRUE),
-                CCI = sample(0:8, n, TRUE), SAT_eligible_28d = 1, SBT_eligible_28d = 1,
-                SAT_prop_final_primary_28d = runif(n), SBT_prop_final_2min_28d = runif(n))
-x$death_28d <- rbinom(n, 1, plogis(-1 + rep(rnorm(20), each = 30)))
-x$VFD_28 <- (1 - x$death_28d) * (6 + 8*x$SAT_prop_final_primary_28d + runif(n))
-x$VFD_28[1:4] <- 0
-x$SAT_eligible_28d[1:10] <- 0
+                age = sample(20:80, n, TRUE), sex = sample(c("Female", "Male"), n, TRUE),
+                CCI = sample(0:8, n, TRUE), landmark_hours = landmark,
+                SAT_eligible_28d = 1, SBT_eligible_28d = 1,
+                SAT_prop_final_primary_28d = runif(n), SBT_prop_final_2min_28d = runif(n),
+                SAT_eligible_landmark = 1, SBT_eligible_landmark = 1,
+                SAT_prop_final_primary_landmark = runif(n), SBT_prop_final_2min_landmark = runif(n))
+died <- rbinom(n, 1, plogis(-1 + rep(rnorm(20), each = 30)))
+vfd <- (1 - died) * (6 + 8 * x$SAT_prop_final_primary_28d + runif(n))   # 8 more days per 0 to 100% SAT
+vfd[1:4] <- 0                                                            # survivors without a free day
+x$death_28d_linked <- x$death_28d_disposition <- died
+x$VFD_28_linked <- x$VFD_28_disposition <- vfd
+x$SAT_eligible_28d[1:10] <- 0                                            # ten patients never SAT-eligible
 x$SAT_prop_final_primary_28d[1:10] <- 0
-x$event_fg <- factor(ifelse(x$death_28d == 1, "died", ifelse(x$VFD_28 == 0,"censored","extubated")),
-                     levels=c("censored","extubated","died"))
-x$time_fg <- ifelse(x$death_28d == 1, runif(n,3,25),28-x$VFD_28)
-x$index_imv_hours <- c(48,rep(96,n-1))
-x$SAT_prop_final_primary_48h <- runif(n)
-x$SBT_prop_final_2min_48h <- runif(n)
-x$SAT_eligible_48h <- x$SBT_eligible_48h <- 1
+x$liberation_event <- ifelse(died == 1, "died", ifelse(vfd == 0, "censored", "extubated"))
+x$liberation_time <- ifelse(died == 1, runif(n, 3, 25), 28 - vfd)
+x$index_imv_hours <- c(landmark, rep(96, n - 1))                         # the first leaves IMV at the landmark
+
+# ---- mean difference, mortality and survivors -----------------------------------
 d <- exposure_data(x)
 r <- analyse_vfd(d)
 stopifnot(nrow(d) == n, sum(d$no_sat) == 10, all(r$overall$n == n),
-          all(r$survivors$n == sum(x$death_28d == 0)),
+          all(r$survivors$n == sum(died == 0)),
           all(r$overall$scale == "days"), all(r$mortality$scale == "odds ratio"),
-          abs(r$survivors$estimate[r$survivors$term=="SAT_prop_final_primary"] - 8) < 1)
-s <- analyse_vfd(transform(d, hospital_id=1))
-stopifnot(all(s$overall$n_hospitals == 1), all(is.finite(s$overall$std.error)))
+          abs(r$survivors$estimate[r$survivors$term == "SAT_prop_final_primary"] - 8) < 1)
+
+one_hospital <- analyse_vfd(transform(d, hospital_id = 1))
+stopifnot(all(one_hospital$overall$n_hospitals == 1), all(is.finite(one_hospital$overall$std.error)))
+
+nobody_died <- analyse_vfd(transform(d, death_28d = 0))
+stopifnot(is.na(nobody_died$mortality$estimate), all(is.finite(nobody_died$overall$estimate)))
+
+# The two endpoints are read from their own columns.
+later_death <- transform(x, death_28d_disposition = 0)
+stopifnot(sum(exposure_data(later_death, endpoint = "disposition")$death_28d) == 0,
+          sum(exposure_data(later_death)$death_28d) == sum(died))
+
+# ---- landmark -------------------------------------------------------------------
+stopifnot(nrow(landmark_cohort(x)) == n - 1)                             # all but the first patient
 fg <- liberation_model(x)
-stopifnot(fg$n == n-1, nrow(fg$curve) == 26, all(diff(fg$curve$extubated) >= -1e-9))
-states <- data.frame(hospitalization_id=c(1,1,1,2,2,3), start=c(0,2,4,0,1,0),
-                     stop=c(2,4,28,1,3,28), state=c("imv","off","imv","imv","off","imv"),
-                     event=c("off","imv","censored","off","dead","censored"))
+stopifnot(fg$n == n - 1, min(fg$curve$day) == 2, max(fg$curve$day) <= 28,   # days from intubation
+          all(diff(fg$curve$extubated) >= -1e-9))
+stopifnot(liberation_model(transform(x, index_imv_hours = landmark))$n == 0)
+
+# ---- recurrent ventilation --------------------------------------------------------
+states <- data.frame(hospitalization_id = c(1, 1, 1, 2, 2, 3), start = c(0, 2, 4, 0, 1, 0),
+                     stop = c(2, 4, 28, 1, 3, 28), state = c("imv", "off", "imv", "imv", "off", "imv"),
+                     event = c("off", "imv", "censored", "off", "dead", "censored"))
 p <- state_probabilities(states)
-stopifnot(abs(p$dead[3] - 1/3)<1e-8, abs(p$imv[4] - 2/3)<1e-8,
-          all(abs(p$imv+p$off+p$dead-1)<1e-8))
+stopifnot(abs(p$dead[3] - 1/3) < 1e-8, abs(p$imv[4] - 2/3) < 1e-8,
+          all(abs(p$imv + p$off + p$dead - 1) < 1e-8))
 
-stopifnot(identical(death_on_day(c(1,0,1), as.POSIXct("2024-01-05 14:20:00",tz="UTC"),
-                                  as.Date("2024-01-05")+c(0,0,1)), c(1L,0L,0L)))
-daily <- summarise_delivery_by_day(data.frame(vent_day=1, SAT_eligible=c(0,1), SBT_eligible=0,
-                  SAT_delivered_primary=c(0,1), SAT_delivered_modified=c(0,1),
-                  SBT_delivered_2min=0, SBT_delivered_5min=0))
-stopifnot(daily$rate_SAT_primary==100, is.na(daily$rate_SBT_2min))
+# ---- delivery by day --------------------------------------------------------------
+daily <- summarise_delivery_by_day(data.frame(vent_day = 1, SAT_eligible = c(0, 1), SBT_eligible = 0,
+                  SAT_delivered_primary = c(0, 1), SAT_delivered_modified = c(0, 1),
+                  SBT_delivered_2min = 0, SBT_delivered_5min = 0))
+stopifnot(daily$rate_SAT_primary == 100, is.na(daily$rate_SBT_2min))
 
-no_events <- analyse_vfd(transform(d, death_28d=0))
-stopifnot(is.na(no_events$mortality$estimate), all(is.finite(no_events$overall$estimate)))
-stopifnot(liberation_model(transform(x, index_imv_hours=24))$n == 0)
+# ---- the analysis scripts ---------------------------------------------------------
+scripts <- file.path("code", c("ABTRISE_01_setup_c.R", "ABTRISE_02_criterion_c.R", "ABTRISE_345_outcomes_c.R",
+                               "ABTRISE_06_benchmarking_c.R"))
+for (script in scripts) invisible(parse(script))
+a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
+stopifnot(grepl("TWO-PART MODEL", a4, fixed = TRUE),                     # the plan's A4 primary
+          grepl("nbinom2", a4, fixed = TRUE),
+          grepl("tidycmprsk::crr", a4, fixed = TRUE) || grepl("crr(", a4, fixed = TRUE))
 cat("Synthetic outcome models passed\n")

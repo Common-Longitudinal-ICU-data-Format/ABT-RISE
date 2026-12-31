@@ -7,7 +7,7 @@ import polars as pl
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import reports, trial_contract, trials  # noqa: E402
+from helper import reports, trials  # noqa: E402
 from helper import sat as rules  # noqa: E402
 from helper.params import load_params  # noqa: E402
 
@@ -225,43 +225,20 @@ def test_time_to_restart():
 
 
 # -- day labels --------------------------------------------------------------------
-def charted(*entries):
-    """Entries of (field, text, number) on the day under test."""
-    return pl.DataFrame([("H1", t("2 10:00"), *e) for e in entries], orient="row", schema={
-        "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8,
-        "categorical_value": pl.Utf8, "numerical_value": pl.Float64})
-
-
-@pytest.mark.parametrize("field, text, number, status, label, count", [
-    ("sat_delivery_pass_fail", "Fail", 0.0, "positive", 1, 1),          # a charted fail means a trial happened
-    ("sat_delivery_pass_fail", "Other", None, "invalid", None, 1),
-    ("sat_delivery_performed", "Yes", 1.0, "positive", 1, 0),
-    ("sat_delivery_performed", "1", None, "positive", 1, 0),            # the digit charted as text only
-    ("sat_delivery_performed", "No - unstable", 0.0, "negative", 0, 0),
-    ("sat_screen_pass_fail", "Pass", 1.0, "unknown", None, 0),          # screening never counts
-    ("sat_delivery_pass_fail", None, None, "unknown", None, 0),
+@pytest.mark.parametrize("field, text, number, label, count", [
+    ("sat_delivery_pass_fail", "Fail", 0.0, 1, 1),        # a charted fail means a trial happened
+    ("sat_delivery_pass_fail", "Other", None, 1, 1),
+    ("sat_delivery_performed", "Yes", 1.0, 1, 0),
+    ("sat_delivery_performed", "No - unstable", 0.0, 0, 0),
+    ("sat_screen_pass_fail", "Pass", 1.0, 0, 0),          # screening never counts
+    ("sat_delivery_pass_fail", None, None, 0, 0),
 ])
-def test_flowsheet_reference(field, text, number, status, label, count):
-    out = trial_contract.reference_days(charted((field, text, number)), day_table(), "sat").row(0, named=True)
-    assert (out["sat_reference_status"], out["sat_ground_truth"], out["sat_delivery_pass_fail_count"]) == (status, label, count)
-    assert out[f"{field}_raw"] == text
-
-
-def test_a_yes_and_a_no_on_the_same_day_is_a_conflict():
-    entries = charted(("sat_delivery_performed", "No", 0.0), ("sat_delivery_pass_fail", "Pass", 1.0))
-    out = trial_contract.reference_days(entries, day_table(), "sat").row(0, named=True)
-    assert (out["sat_reference_status"], out["sat_ground_truth"]) == ("conflict", None)
-
-
-def test_a_hospital_year_is_covered_from_ten_percent_of_its_ventilated_hospitalizations():
-    def covered(readable):
-        days = pl.DataFrame({
-            "hospitalization_id": [f"H{i}" for i in range(10)], "hospital_id": ["A"] * 10, "is_vent_day": [True] * 10,
-            "icu_day_date": [date(2020, 1, 2)] * 10, "sat_ground_truth": [0] * readable + [None] * (10 - readable)},
-            schema_overrides={"sat_ground_truth": pl.Int8})
-        return trial_contract.with_coverage(days, "sat", P("assessments.coverage_threshold"))["sat_covered"].all()
-
-    assert covered(1) and not covered(0)
+def test_flowsheet_label(field, text, number, label, count):
+    charted = pl.DataFrame([("H1", t("2 10:00"), field, number, text)], orient="row", schema={
+        "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8,
+        "numerical_value": pl.Float64, "categorical_value": pl.Utf8})
+    out = trials.flowsheet_days(charted, day_table(), "sat").row(0, named=True)
+    assert (out["sat_ground_truth"], out["sat_delivery_pass_fail_count"], out[f"{field}_raw"]) == (label, count, text)
 
 
 def test_death_outranks_extubation_on_the_same_day():
@@ -287,9 +264,7 @@ def test_prior_day_is_the_calendar_day_before():
 
 
 def test_agreement_table():
-    """Days without a readable record (null) or in a hospital-year that is not covered are left out."""
-    days = pl.DataFrame({"is_eligible": [True] * 7 + [False], "flag": [1, 1, 0, 0, 1, 1, 1, None],
-                         "x_ground_truth": [1, 0, 1, 0, 1, None, 1, 1], "x_covered": [True] * 6 + [False, True]})
-    out = reports.agreement(days, ["flag"], "x").row(0, named=True)
+    days = pl.DataFrame({"is_eligible": [True] * 5 + [False], "flag": [1, 1, 0, 0, 1, None], "label": [1, 0, 1, 0, 1, 1]})
+    out = reports.agreement(days, ["flag"], "label").row(0, named=True)
     assert (out["TP"], out["FP"], out["FN"], out["TN"]) == (2, 1, 1, 1)
     assert out["Cohen_Kappa"] == pytest.approx(1 / 6, abs=1e-4)

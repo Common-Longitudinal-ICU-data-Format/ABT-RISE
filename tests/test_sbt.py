@@ -71,9 +71,9 @@ def test_every_controlled_mode_is_eligible(mode):
     ({**AC, "nee": 0.21}, "hemo_unstable"),
     ({**AC, "nee": None}, None),                                   # no vasopressor charted passes
     ({**AC, "nee_unconverted": True}, "unknown"),                  # a dose that is not known cannot show stability
-    ({**AC, "spo2": None}, "unknown"),                             # nor can a value that is not charted
+    ({**AC, "fio2_set": None, "peep_set": None, "spo2": None}, None),   # a respiratory value not charted passes
     ({**AC, "paralytics_unknown": True}, "unknown"),
-    ({**AC, "spo2": None, "peep_set": 8.1}, "resp_unstable"),      # a value that fails settles it
+    ({**AC, "nee_unconverted": True, "peep_set": 8.1}, "resp_unstable"),   # a value that fails settles it
     ({**AC, "rocuronium": 5.0}, "paralytic"),
     ({**AC, "rocuronium": 5.0, "peep_set": 12.0}, "paralytic"),    # first reason in the listed order
 ])

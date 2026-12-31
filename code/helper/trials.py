@@ -67,6 +67,34 @@ def any_in_night(wide: pl.DataFrame, days: pl.DataFrame, **conditions: pl.Expr) 
     return out
 
 
+def flowsheet_days(assessments: pl.DataFrame, days: pl.DataFrame, trial: str) -> pl.DataFrame:
+    """1.14-1.17 for trial 'sat' or 'sbt': label, last charted text and number of entries, per ICU day.
+
+    Label 1 = delivery pass/fail charted with any value, or delivery performed = yes. Screening
+    fields never count. Nothing charted = 0. Step 01 has already mapped yes / no to 1 / 0.
+    """
+    fields = [f"{trial}_{x}" for x in ("screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed")]
+    pass_fail, performed = f"{trial}_delivery_pass_fail", f"{trial}_delivery_performed"
+    field, text = pl.col("assessment_category"), pl.col("_text")
+    charted = (
+        assessments.filter(field.is_in(fields))
+        .with_columns(pl.coalesce("categorical_value", pl.col("numerical_value").cast(pl.Utf8)).alias("_text"),
+                      TIME.dt.date().alias("icu_day_date"))
+        .filter(text.is_not_null())
+        .sort(ID, "recorded_dttm")
+        .group_by(ID, "icu_day_date", maintain_order=True).agg(
+            *(text.filter(field == f).last().alias(f"{f}_raw") for f in fields),
+            (field == pass_fail).sum().cast(pl.Int64).alias(f"{pass_fail}_count"),
+            ((field == pass_fail) | ((field == performed) & (pl.col("numerical_value") == 1))).any()
+            .cast(pl.Int8).alias(f"{trial}_ground_truth"))
+    )
+    return (
+        days.select(ID, DAY, "icu_day_date").join(charted, on=[ID, "icu_day_date"], how="left")
+        .with_columns(pl.col(f"{pass_fail}_count", f"{trial}_ground_truth").fill_null(0))
+        .drop(ID, "icu_day_date")
+    )
+
+
 def prior_day(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     """P37-P41: medians and any dose > 0 on the calendar day before, keyed by the day itself.
 

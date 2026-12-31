@@ -20,7 +20,6 @@ def _():
     from helper import consort, reports, trials
     from helper import cohort as cohort_rules
     from helper import sat as rules
-    from helper import trial_contract as reference
     from helper.params import ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
@@ -37,7 +36,6 @@ def _():
         consort,
         json,
         pl,
-        reference,
         reports,
         rules,
         trials,
@@ -77,21 +75,17 @@ def _(P, icu_days, rules, wide):
 
 
 @app.cell
-def _(P, assessments, cohort, eligible, pl, reference, rules, trials, wide):
-    # Delivery (P27, 1.10, 1.11), awakening (1.23-1.25), flowsheet reference (P32, 1.14-1.17), outcome (P34)
+def _(P, assessments, cohort, eligible, pl, rules, trials, wide):
+    # Delivery (P27, 1.10, 1.11), awakening (1.23-1.25), flowsheet label (P32, 1.14-1.17), outcome (P34)
     _delivered = rules.delivery(wide, eligible, P)
     _parts = [
         rules.awakening(wide, _delivered, assessments, cohort, P),
-        reference.reference_days(assessments, eligible, "sat"),
+        trials.flowsheet_days(assessments, eligible, "sat"),
         trials.day_outcome(eligible, cohort, P),
     ]
     sat = _delivered
     for _part in _parts:
         sat = sat.join(_part, on="hosp_id_icu_day", how="left")
-    # Compared with the flowsheet only where the hospital charts it often enough that year
-    sat = reference.with_coverage(
-        sat.join(cohort.select("hospitalization_id", "hospital_id"), on="hospitalization_id", how="left"),
-        "sat", P("assessments.coverage_threshold")).drop("hospital_id")
     for _flag in ("SAT_primary_delivery", "SAT_modified_delivery", "sat_ground_truth"):
         print(f"{_flag}: {sat.filter('is_eligible', pl.col(_flag) == 1).height:,} of the eligible days")
     return (sat,)
@@ -155,11 +149,12 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
         print(_rates)
 
     _agreement = SHARE / "sat_standard" / "delivery_concordance_summary.csv"
-    if _vent["sat_covered"].any():
-        reports.agreement(sat_days, _flags, "sat").write_csv(_agreement)
+    _charted = pl.any_horizontal(pl.col("sat_delivery_pass_fail_raw", "sat_delivery_performed_raw").is_not_null())
+    if _vent.select(_charted.any()).item():
+        reports.agreement(sat_days, _flags, "sat_ground_truth").write_csv(_agreement)
     else:
         _agreement.unlink(missing_ok=True)
-        print("No hospital-year with enough SAT delivery flowsheets: agreement table not written")
+        print("No SAT delivery flowsheet at this site: agreement table not written")
     return
 
 

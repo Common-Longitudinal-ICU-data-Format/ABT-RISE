@@ -33,7 +33,6 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame) -> pl.Data
     """1.1-1.26 from the step 03 and 04 day files: ventilator days only.
 
     Delivery flags are 0 on days that are not eligible (the day files hold null there).
-    The flowsheet reference stays null where it is not known: R compares complete pairs only.
     The awakening columns stay null on days without a primary SAT (1.23-1.25).
     """
     trial = {"sat": sat, "sbt": sbt}
@@ -50,9 +49,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame) -> pl.Data
         pl.col("is_eligible").cast(pl.Int8).alias("SAT_eligible"),
         pl.col("_sbt_eligible").cast(pl.Int8).alias("SBT_eligible"),
         *(pl.col(source).fill_null(0).cast(pl.Int8).alias(name) for name, source in DELIVERY.items()),
-        # 1 / 0 only for a readable record in a hospital-year that charts the trial often enough. Null = not known.
-        *(pl.when(f"{t}_covered").then(f"{t}_ground_truth").cast(pl.Int8).alias(f"flowsheet_{t.upper()}") for t in trial),
-        *(pl.col(f"{t}_reference_status").alias(f"flowsheet_{t.upper()}_status") for t in trial),
+        *(pl.col(f"{t}_ground_truth").fill_null(0).cast(pl.Int8).alias(f"flowsheet_{t.upper()}") for t in trial),
         *raw,
         *(pl.col(f"{t}_delivery_pass_fail_count").fill_null(0).alias(f"{t}_delivery_pass_fail_count") for t in trial),
         *(pl.when(pl.any_horizontal(pl.col([f"{t}_{f}_raw" for f in FIELDS]).is_not_null()))
@@ -159,8 +156,8 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
                    pl.when(valid & ~conflict).then((linked <= cutoff).fill_null(False).cast(pl.Int8))
                    .alias("death_28d_linked"),
                    pl.when(valid).then(pl.when(died).then(pl.lit("died")).when(success).then(pl.lit("extubated"))
-                                       .otherwise(pl.lit("censored"))).alias("event_fg"),
-                   pl.when(valid).then(_days(pl.when(success).then("_final").otherwise(stop) - start)).alias("time_fg"),
+                                       .otherwise(pl.lit("censored"))).alias("liberation_event"),
+                   pl.when(valid).then(_days(pl.when(success).then("_final").otherwise(stop) - start)).alias("liberation_time"),
                )
                .with_columns(pl.when(pl.col("death_28d_linked").is_not_null())
                              .then(pl.when(pl.col("death_28d_linked") == 1).then(0.0).otherwise("VFD_28"))
@@ -195,7 +192,8 @@ def window_exposures(days: pl.DataFrame, cohort: pl.DataFrame, trial: str, p: Pa
 
     at = timestamp("eligible_time")
     cols = []
-    for label, hours in (("48h", 48), ("28d", 24 * p("analysis_files.vfd_days"))):
+    # Two windows after intubation: up to the landmark, and the whole VFD period.
+    for label, hours in (("landmark", p("analysis_files.landmark_hours")), ("28d", 24 * p("analysis_files.vfd_days"))):
         cutoff = start + pl.duration(hours=hours)
         eligible = (at <= cutoff) & (at >= start)
         cols.append(eligible.sum().alias(f"{trial}_eligible_{label}"))
@@ -241,7 +239,8 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
             *FINAL, *MEANS, *windows, "n_vent_days", "mv_count_in_whole_hospitalization", "mv_count_in_index_icu_stay",
             (pl.col("first_icu_los_hours") / 24).alias("ICU_LOS"),
             "death_flag", "days_to_death", "extubation_flag", "time_to_extubation",
-            "VFD_28", "death_28d", "vfd_incomplete", "event_fg", "time_fg",
+            "VFD_28", "death_28d", "vfd_incomplete", "liberation_event", "liberation_time",
+            pl.lit(p("analysis_files.landmark_hours")).alias("landmark_hours"),
             "death_time_conflict", "death_28d_linked", "VFD_28_linked", "discharge_dttm", "index_imv_hours",
             *(pl.lit(v).alias(k) for k, v in flowsheet.items()),
             "death_in_hosp", "discharge_category",

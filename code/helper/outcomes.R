@@ -1,132 +1,175 @@
-# Outcome associations. Episode summaries are descriptive. A fixed landmark
-# separates exposure ascertainment from follow-up in the competing-risk analysis.
-exposure_data <- function(x, window = "28d", linked = FALSE) {
+# Sensitivity analyses beyond the analysis plan v8, and one shared summary.
+#
+# None of these replaces a model of the plan. ABTRISE_345_outcomes_c.R calls them in
+# section 4.7. tests/test_outcomes.R checks them on synthetic data.
+#
+# File 2 columns used here (step 05):
+#   <exposure>_28d, <exposure>_landmark   delivery counted over the whole VFD period,
+#                                         or up to landmark_hours after intubation
+#   death_28d_linked, VFD_28_linked       death by the recorded death time (the plan)
+#   death_28d_disposition, VFD_28_disposition   expired discharge (shared with CLIF Compass)
+#   liberation_event, liberation_time     final sustained liberation, death or censoring
+#   index_imv_hours, landmark_hours
+
+ADJUSTMENT <- c("no_sat", "no_sbt", "age", "sex", "CCI")
+
+# ---- data ---------------------------------------------------------------------
+
+# One row per hospitalization, with the exposure of one window and the outcome of
+# one endpoint under the plain names the models use. Incomplete rows are dropped.
+exposure_data <- function(x, window = "28d", endpoint = "linked") {
   suffix <- paste0("_", window)
-  required_window <- paste0(c("SAT_eligible","SBT_eligible","SAT_prop_final_primary",
-                              "SBT_prop_final_2min"), suffix)
-  if (!all(required_window %in% names(x))) stop("Rebuild ABT-RISE from step 01 for windowed exposures")
-  cols <- grep(paste0("^(SAT|SBT)_(prop_final_|eligible).*", suffix, "$"), names(x), value = TRUE)
-  for (v in cols) x[[sub(paste0(suffix, "$"), "", v)]] <- x[[v]]
-  if (linked) {
-    x$death_28d <- x$death_28d_linked
-    x$VFD_28 <- x$VFD_28_linked
-  }
+  exposures <- grep(paste0("^(SAT|SBT)_(prop_final_|eligible).*", suffix, "$"), names(x), value = TRUE)
+  if (!length(exposures)) stop("File 2 has no exposure columns for the window '", window, "': run step 05 again")
+  for (name in exposures) x[[sub(paste0(suffix, "$"), "", name)]] <- x[[name]]
+
+  x$death_28d <- x[[paste0("death_28d_", endpoint)]]
+  x$VFD_28    <- x[[paste0("VFD_28_", endpoint)]]
+  # No eligible day is not the same as no delivery on eligible days.
   x$no_sat <- as.integer(x$SAT_eligible == 0)
   x$no_sbt <- as.integer(x$SBT_eligible == 0)
-  required <- c("SAT_prop_final_primary", "SBT_prop_final_2min", "no_sat", "no_sbt",
-                "age", "sex", "CCI", "hospital_id", "death_28d", "VFD_28")
-  x[complete.cases(x[required]), , drop = FALSE]
+
+  needed <- c("SAT_prop_final_primary", "SBT_prop_final_2min", ADJUSTMENT, "hospital_id", "death_28d", "VFD_28")
+  x[complete.cases(x[needed]), , drop = FALSE]
 }
 
+landmark_days <- function(x) {
+  hours <- unique(x$landmark_hours)
+  if (length(hours) != 1) stop("File 2 needs one landmark_hours value: run step 05 again")
+  hours / 24
+}
+
+# Patients still on the index ventilation and under follow-up at the landmark.
+# Their exposure is counted up to the landmark only, so it cannot follow the outcome.
+landmark_cohort <- function(x, endpoint = "linked") {
+  days <- landmark_days(x)
+  d <- exposure_data(x, "landmark", endpoint)
+  d[d$index_imv_hours > 24 * days & d$liberation_time > days, , drop = FALSE]
+}
+
+# ---- models -------------------------------------------------------------------
+
+# The model terms that vary in these data. A constant term cannot be estimated.
 varying_terms <- function(d, terms) {
   terms[vapply(d[terms], function(v) length(unique(v)) > 1L, logical(1))]
 }
 
+# One row saying why a model was not fitted, in the columns of a fitted model.
 unavailable <- function(d, scale, reason) {
-  tibble::tibble(term=NA_character_, estimate=NA_real_, conf.low=NA_real_, conf.high=NA_real_,
-                 p.value=NA_real_, n=nrow(d), n_hospitals=n_distinct(d$hospital_id),
-                 scale=scale, reason=reason)
+  tibble::tibble(term = NA_character_, estimate = NA_real_, conf.low = NA_real_, conf.high = NA_real_,
+                 p.value = NA_real_, n = nrow(d), n_hospitals = n_distinct(d$hospital_id),
+                 scale = scale, reason = reason)
 }
 
-# Retain survivors with zero VFD. Estimate absolute day differences, with
-# hospital-clustered HC1 and t(G-1) limits or HC3 for a single site.
+# Adjusted mean difference in VFD-28, in days. Survivors with zero days stay in.
+# Standard errors: clustered by hospital (HC1, t with hospitals - 1 degrees of
+# freedom), or HC3 when there is one hospital or clustering is switched off.
 days_model <- function(d, terms, clustered) {
   rhs <- varying_terms(d, terms)
   if (!length(rhs) || n_distinct(d$VFD_28) < 2)
     return(unavailable(d, "days", "No variation in outcomes or predictors"))
   fit <- lm(reformulate(rhs, "VFD_28"), data = d)
   if (df.residual(fit) <= 0) return(unavailable(d, "days", "No residual degrees of freedom"))
-  g <- length(unique(d$hospital_id))
-  use_cluster <- clustered && g > 1
-  v <- if (use_cluster) sandwich::vcovCL(fit, cluster=d$hospital_id, type="HC1") else
-    sandwich::vcovHC(fit, type="HC3")
-  df <- if (use_cluster) g - 1 else df.residual(fit)
-  se <- sqrt(diag(v))
-  b <- coef(fit)[names(se)]
+
+  hospitals <- length(unique(d$hospital_id))
+  by_hospital <- clustered && hospitals > 1
+  variance <- if (by_hospital) sandwich::vcovCL(fit, cluster = d$hospital_id, type = "HC1") else
+    sandwich::vcovHC(fit, type = "HC3")
+  df <- if (by_hospital) hospitals - 1 else df.residual(fit)
+
+  se <- sqrt(diag(variance))
+  estimate <- coef(fit)[names(se)]
   margin <- qt(.975, df) * se
-  tibble::tibble(term=names(se), estimate=unname(b), std.error=unname(se),
-                 statistic=b/se, p.value=2*pt(-abs(b/se), df),
-                 conf.low=b-margin, conf.high=b+margin, n=nrow(d), n_hospitals=g,
-                 scale="days", variance=if (use_cluster) "hospital HC1" else "HC3")
+  tibble::tibble(term = names(se), estimate = unname(estimate), std.error = unname(se),
+                 statistic = estimate / se, p.value = 2 * pt(-abs(estimate / se), df),
+                 conf.low = estimate - margin, conf.high = estimate + margin,
+                 n = nrow(d), n_hospitals = hospitals, scale = "days",
+                 variance = if (by_hospital) "hospital HC1" else "HC3")
 }
 
-analyse_vfd <- function(d, sat="SAT_prop_final_primary", sbt="SBT_prop_final_2min", clustered=TRUE) {
-  d <- d[complete.cases(d[c(sat,sbt)]), , drop=FALSE]
-  terms <- c(sat, sbt, "no_sat", "no_sbt", "age", "sex", "CCI")
-  g <- length(unique(d$hospital_id))
+# Odds of death within 28 days, with a hospital random intercept when there are several hospitals.
+mortality_model <- function(d, terms, clustered) {
   rhs <- varying_terms(d, terms)
-  if (n_distinct(d$death_28d) < 2 || !length(rhs)) {
-    mortality <- unavailable(d, "odds ratio", "No variation in mortality or predictors")
-  } else if (clustered && g > 1) {
-    model <- lme4::glmer(reformulate(c(rhs, "(1 | hospital_id)"), "death_28d"),
-                         data=d, family=binomial(), control=lme4::glmerControl(optimizer="bobyqa"))
-    mortality <- broom.mixed::tidy(model, effects="fixed", conf.int=TRUE, exponentiate=TRUE)
-    mortality$singular <- lme4::isSingular(model)
+  hospitals <- length(unique(d$hospital_id))
+  if (n_distinct(d$death_28d) < 2 || !length(rhs))
+    return(unavailable(d, "odds ratio", "No variation in mortality or predictors"))
+  if (clustered && hospitals > 1) {
+    fit <- lme4::glmer(reformulate(c(rhs, "(1 | hospital_id)"), "death_28d"), data = d, family = binomial(),
+                       control = lme4::glmerControl(optimizer = "bobyqa"))
+    result <- broom.mixed::tidy(fit, effects = "fixed", conf.int = TRUE, exponentiate = TRUE)
+    result$singular <- lme4::isSingular(fit)
   } else {
-    model <- glm(reformulate(rhs, "death_28d"), data=d, family=binomial())
-    mortality <- broom::tidy(model, conf.int=TRUE, exponentiate=TRUE)
+    fit <- glm(reformulate(rhs, "death_28d"), data = d, family = binomial())
+    result <- broom::tidy(fit, conf.int = TRUE, exponentiate = TRUE)
   }
-  list(overall=days_model(d, terms, clustered),
-       mortality=mutate(mortality, scale="odds ratio", n=nrow(d), n_hospitals=g),
-       survivors=days_model(d[d$death_28d == 0, , drop=FALSE], terms, clustered))
+  mutate(result, scale = "odds ratio", n = nrow(d), n_hospitals = hospitals)
 }
 
-# Only use observed times with subjects at risk. Export integer-day probabilities,
-# never individual transition times. Aalen-Johansen supports recurrent IMV.
+# The three views of one data set: days in everyone, odds of death, days in survivors.
+analyse_vfd <- function(d, sat = "SAT_prop_final_primary", sbt = "SBT_prop_final_2min", clustered = TRUE) {
+  d <- d[complete.cases(d[c(sat, sbt)]), , drop = FALSE]
+  terms <- c(sat, sbt, ADJUSTMENT)
+  list(overall   = days_model(d, terms, clustered),
+       mortality = mortality_model(d, terms, clustered),
+       survivors = days_model(d[d$death_28d == 0, , drop = FALSE], terms, clustered))
+}
+
+# Fine-Gray model of final sustained liberation after the landmark, death competing.
+# The clock starts at the landmark. The curve is in days from intubation.
+liberation_model <- function(x) {
+  start <- landmark_days(x)
+  d <- landmark_cohort(x, endpoint = "disposition")
+  d <- d[!is.na(d$liberation_event), , drop = FALSE]
+  d$liberation_event <- factor(d$liberation_event, levels = c("censored", "extubated", "died"))
+  d$followup <- d$liberation_time - start
+  d$cluster_id <- if (n_distinct(d$hospital_id) > 1) d$hospital_id else d$hospitalization_id
+
+  terms <- varying_terms(d, c("SAT_prop_final_primary", "SBT_prop_final_2min", ADJUSTMENT))
+  if (!length(terms) || !any(d$liberation_event == "extubated")) {
+    return(list(tidy = unavailable(d, "subdistribution hazard ratio", "No liberation events or predictors"),
+                curve = data.frame(day = NA_real_, extubated = NA_real_, died = NA_real_), n = nrow(d)))
+  }
+  weighted <- finegray(reformulate(c(terms, "cluster_id"), "Surv(followup, liberation_event)"),
+                       data = d, etype = "extubated")
+  model <- coxph(reformulate(terms, "Surv(fgstart, fgstop, fgstatus)"),
+                 data = weighted, weights = fgwt, cluster = cluster_id, ties = "breslow")
+
+  incidence <- survfit(Surv(followup, liberation_event) ~ 1, data = d, se.fit = FALSE)
+  curve <- daily_probabilities(incidence, seq_len(floor(28 - start)), c("extubated", "died"))
+  curve$day <- curve$day + start
+  list(tidy = broom::tidy(model, conf.int = TRUE, exponentiate = TRUE), curve = curve, n = nrow(d))
+}
+
+# Probability of each state on each whole day. Never exports an individual transition time.
 daily_probabilities <- function(fit, days, states) {
-  s <- summary(fit, times=days)
-  out <- data.frame(day=s$time)
-  for (state in states) out[[state]] <- s$pstate[, match(state, fit$states)]
+  at <- summary(fit, times = days)
+  out <- data.frame(day = at$time)
+  for (state in states) out[[state]] <- at$pstate[, match(state, fit$states)]
   out
 }
 
+# Aalen-Johansen probabilities of being on IMV, off IMV or dead, with returns to IMV.
 state_probabilities <- function(states) {
-  states$state <- factor(states$state, levels=c("imv","off","dead"))
-  states$event <- factor(states$event, levels=c("censored","imv","off","dead"))
-  fit <- survfit(Surv(start, stop, event) ~ 1, data=states, id=hospitalization_id, istate=state,
-                 se.fit=FALSE)
-  daily_probabilities(fit, 1:28, c("imv","off","dead"))
+  states$state <- factor(states$state, levels = c("imv", "off", "dead"))
+  states$event <- factor(states$event, levels = c("censored", "imv", "off", "dead"))
+  fit <- survfit(Surv(start, stop, event) ~ 1, data = states, id = hospitalization_id, istate = state,
+                 se.fit = FALSE)
+  daily_probabilities(fit, 1:28, c("imv", "off", "dead"))
 }
 
-liberation_model <- function(x) {
-  d <- exposure_data(x, "48h")
-  d <- filter(d, index_imv_hours > 48, time_fg > 2, !is.na(event_fg))
-  terms <- varying_terms(d, c("SAT_prop_final_primary","SBT_prop_final_2min",
-                              "no_sat","no_sbt","age","sex","CCI"))
-  # Keep cluster identifiers through expansion. The event clock starts at
-  # the 48h landmark. Times on the exported curve are days from intubation.
-  d$followup <- d$time_fg - 2
-  d$group_id <- if (n_distinct(d$hospital_id)>1) d$hospital_id else d$hospitalization_id
-  if (!length(terms) || !any(d$event_fg == "extubated")) {
-    return(list(tidy=unavailable(d, "subdistribution hazard ratio", "No liberation events or predictors"),
-                curve=data.frame(day=NA_real_, extubated=NA_real_, died=NA_real_), n=nrow(d)))
-  }
-  expanded <- finegray(reformulate(c(terms, "group_id"), "Surv(followup, event_fg)"),
-                       data=d, etype="extubated")
-  model <- coxph(reformulate(terms, "Surv(fgstart, fgstop, fgstatus)"),
-                 data=expanded, weights=fgwt, cluster=group_id, ties="breslow")
-  fit <- survfit(Surv(followup, event_fg) ~ 1, data=d, se.fit=FALSE)
-  curve <- daily_probabilities(fit, 1:26, c("extubated","died"))
-  curve$day <- curve$day + 2
-  list(tidy=broom::tidy(model, conf.int=TRUE, exponentiate=TRUE), curve=curve, n=nrow(d))
-}
+# ---- descriptive --------------------------------------------------------------
 
-# File 1 contains a calendar date, not the number of elapsed days from intubation.
-# Step 05 writes local wall times without a zone. Read their dates without shifting.
-death_on_day <- function(death_28d, discharge_dttm, icu_day_date) {
-  as.integer(coalesce(death_28d == 1 & as.Date(discharge_dttm, tz="UTC") == icu_day_date, FALSE))
-}
-
+# Delivery among eligible days, by ventilator day. NA when no day was eligible.
 summarise_delivery_by_day <- function(df) {
   rate <- function(delivered, eligible) {
-    use <- which(eligible == 1)
-    if (!length(use)) return(NA_real_)
-    round(100 * mean(delivered[use]), 1)
+    days <- which(eligible == 1)
+    if (!length(days)) return(NA_real_)
+    round(100 * mean(delivered[days]), 1)
   }
   df %>% group_by(vent_day) %>%
-    summarise(n_days=n(), n_SAT_eligible=sum(SAT_eligible), n_SBT_eligible=sum(SBT_eligible),
-              rate_SAT_primary=rate(SAT_delivered_primary, SAT_eligible),
-              rate_SAT_modified=rate(SAT_delivered_modified, SAT_eligible),
-              rate_SBT_2min=rate(SBT_delivered_2min, SBT_eligible),
-              rate_SBT_5min=rate(SBT_delivered_5min, SBT_eligible), .groups="drop")
+    summarise(n_days = n(), n_SAT_eligible = sum(SAT_eligible), n_SBT_eligible = sum(SBT_eligible),
+              rate_SAT_primary  = rate(SAT_delivered_primary, SAT_eligible),
+              rate_SAT_modified = rate(SAT_delivered_modified, SAT_eligible),
+              rate_SBT_2min     = rate(SBT_delivered_2min, SBT_eligible),
+              rate_SBT_5min     = rate(SBT_delivered_5min, SBT_eligible), .groups = "drop")
 }

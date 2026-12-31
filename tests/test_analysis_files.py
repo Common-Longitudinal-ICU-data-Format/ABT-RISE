@@ -22,8 +22,7 @@ def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=N
            "SAT_primary_delivery_time": INTUBATION if primary else None,
            "SAT_modified_delivery_time": INTUBATION if modified else None,
            "is_eligible": eligible if vent else None, "SAT_primary_delivery": primary, "SAT_modified_delivery": modified,
-           "sat_ground_truth": 0, "sat_covered": True, "sat_reference_status": "negative",
-           "sat_delivery_pass_fail_count": 0, "outcome": outcome,
+           "sat_ground_truth": 0, "sat_delivery_pass_fail_count": 0, "outcome": outcome,
            "sofa_prior": 3, "fio2_prior": 0.4, "peep_prior": 5.0, "nee_prior": None, "nee_unknown_prior": False,
            **{f"sat_{f}_raw": None for f in rules.FIELDS}, **{f"{d}_prior": None for d in PRIOR},
            **{c: None for c in rules.AWAKENING}}
@@ -34,8 +33,7 @@ def sbt_day(hosp="H1", day=1, eligible=True, done=None, at=None, **extra):
     return {"hosp_id_icu_day": f"{hosp}_{day}", "hospitalization_id": hosp, "is_eligible": eligible,
             "eligible_time": at, "SBT_delivery_2min_primary_time": at if done else None,
             "SBT_delivery_5min_secondary_time": at if done else None, "SBT_delivery_2min_primary": done, "SBT_delivery_5min_secondary": done,
-            "sbt_ground_truth": 0, "sbt_covered": True, "sbt_reference_status": "negative",
-            "sbt_delivery_pass_fail_count": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
+            "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
 
 
 def frame(rows):
@@ -143,16 +141,16 @@ def score(runs, discharge=720, category="Home", death=None):
 def test_final_liberation(runs, expected):
     row, _ = score(runs)
     assert row["VFD_28"] == expected
-    assert row["event_fg"] == ("extubated" if expected else "censored")
-    assert row["time_fg"] == pytest.approx(28 - expected)
+    assert row["liberation_event"] == ("extubated" if expected else "censored")
+    assert row["liberation_time"] == pytest.approx(28 - expected)
 
 
 @pytest.mark.parametrize("hours, expected", [(129.6, 0), (672, 0), (672.01, 23), (720, 23)])
 def test_expired_disposition_even_without_linked_time(hours, expected):
     row, states = score([(0, 120)], hours, "Expired")
     assert (row["VFD_28"], row["death_28d"]) == (expected, int(hours <= 672))
-    assert row["event_fg"] == ("died" if hours <= 672 else "extubated")
-    assert row["time_fg"] == pytest.approx(hours/24 if hours <= 672 else 5)
+    assert row["liberation_event"] == ("died" if hours <= 672 else "extubated")
+    assert row["liberation_time"] == pytest.approx(hours/24 if hours <= 672 else 5)
     assert states["event"].to_list() == ["off", "dead" if hours <= 672 else "censored"]
 
 
@@ -168,7 +166,7 @@ def test_discharge_followup_and_linkage():
 
 def test_recurrent_states_and_late_competitor():
     row, states = score([(0, 120), (240, 650)], 700, "Expired")
-    assert (row["event_fg"], row["time_fg"]) == ("censored", 28)
+    assert (row["liberation_event"], row["liberation_time"]) == ("censored", 28)
     assert states["event"].to_list() == ["off", "imv", "off", "censored"]
     assert states["start"].to_list() == pytest.approx([0, 5, 10, 650/24])
 
@@ -208,11 +206,13 @@ def test_first_hours_window():
     assert (out["vaso_24h"], out["sedation_24h"]) == (1, 1)
 
 def test_confirmation_must_precede_landmark():
-    sbt = frame([sbt_day(at=at(48) - timedelta(minutes=3), done=1), sbt_day(day=2, at=at(680), done=1)])
+    """The switch is 3 minutes before the landmark: held 2 minutes by then, but not yet 5."""
+    landmark = P("analysis_files.landmark_hours")
+    sbt = frame([sbt_day(at=at(landmark) - timedelta(minutes=3), done=1), sbt_day(day=2, at=at(680), done=1)])
     row = rules.window_exposures(sbt, cohort("H1"), "SBT", P).row(0, named=True)
     assert row["SBT_eligible_28d"] == 1
-    assert row["SBT_prop_final_2min_48h"] == 1
-    assert row["SBT_prop_final_5min_48h"] == 0
+    assert row["SBT_prop_final_2min_landmark"] == 1
+    assert row["SBT_prop_final_5min_landmark"] == 0
     assert row["SBT_prop_final_5min_28d"] == 1
 
 
