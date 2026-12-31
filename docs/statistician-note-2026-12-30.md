@@ -106,7 +106,7 @@ Points for you that we did not change:
 | Flowsheet gate in A2 | A site is in when a delivery field was charted on an eligible day | A site that charts only "No" was left out |
 | 0/1 covariates | Dropped and listed when nobody in one group has the event | The coefficient is infinite. The model still reported numbers |
 | Convergence | An imputed copy counts only when its fit converged. `status` says fitted, fitted on some copies, or not fitted | Before, only errors were caught |
-| A4 and A5 at one hospital, and the patient-only version of A4 | `glm.nb`, quasi-Poisson where that fails | The plan's model without hospitals. For survivors' VFDs it often reports that it cannot find the dispersion, see question 1 |
+| Patient-only sensitivities of VFD-28 and ICU stay | `glm.nb` again, quasi-Poisson where that fails | The plan's estimator, which the rewrite had replaced. For survivors' VFDs it often reports that it cannot find the dispersion, see question 1 |
 
 Two technical points. In the mixed logistic models each number is divided by its standard deviation during the fit, because `glmer` did not converge well otherwise. The reported coefficients are per original unit. A model that cannot be fitted now leaves empty estimates and the reason in `warnings`, and the script goes on.
 
