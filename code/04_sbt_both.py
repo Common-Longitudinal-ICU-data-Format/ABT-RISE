@@ -8,18 +8,20 @@ app = marimo.App(width="full")
 def _():
     # Step 04: which ventilator days are SBT-eligible, and on which of them an SBT was delivered.
     #   1. Ventilator day: from step 01 (cohort_days.parquet).
-    #   2. Eligible: on IMV, no paralytic, stable breathing and circulation, and on a controlled mode
-    #      or pressure support above sbt.eligibility_ps_above, for sbt.eligibility_hours in a row
-    #      inside the night window. The moment this is reached is eligible_time.
-    #   3. Delivered: a switch from that support to low support after eligible_time, held for
-    #      sbt.delivery_min_primary (primary) or sbt.delivery_min_sensitivity minutes.
+    #   2. Eligible: on IMV, no paralytic, stable breathing and circulation for sbt.eligibility_hours
+    #      in a row inside the night window. The moment this is reached is eligible_time. Before it, a
+    #      controlled mode or pressure support above sbt.eligibility_ps_above must have run for
+    #      sbt.eligibility_full_support_minutes, and the patient must not be on low support already.
+    #   3. Delivered: a switch from that support to low support at or after eligible_time, held for
+    #      2 minutes (SBT initiation, primary), 5 minutes (sensitivity) and 30 minutes.
+    #   4. The same with other settings, for the sensitivity analyses (docs/outcomes.md).
     # Rules are in helper/sbt.py and helper/trials.py, numbers in config/abtrise_params.yaml.
     import json
 
     import polars as pl
 
     from helper import cohort as cohort_rules
-    from helper import consort, reports, trials
+    from helper import consort, reports, trials, versions
     from helper import sbt as rules
     from helper.params import ROOT, load_params, load_site_config
 
@@ -38,11 +40,13 @@ def _():
         reports,
         rules,
         trials,
+        versions,
     )
 
 
 @app.cell
-def _(P, PHI, pl):
+def _(P, PHI, pl, versions):
+    versions.require_current(P, PHI / "cohort.parquet", PHI / "wide_dataset.parquet", PHI / "sat_standard" / "sat_day_level.parquet")
     cohort = pl.read_parquet(PHI / "cohort.parquet")
     icu_days = (
         pl.read_parquet(PHI / "cohort_days.parquet")
@@ -64,7 +68,7 @@ def _(P, PHI, pl):
 
 
 @app.cell
-def _(P, PHI, assessments, icu_days, pl, rules, trials, wide):
+def _(P, PHI, assessments, icu_days, pl, rules, trials, versions, wide):
     # Eligibility (P28, P29, 1.9), delivery (P31, 1.12, 1.13), flowsheet label (P32, 1.14, 1.16, 1.17)
     _delivered = rules.delivery(wide, rules.eligibility(wide, icu_days, P), P)
     # Outcome and prior-day columns (P34-P41) are the same for both trials: taken from step 03
@@ -73,7 +77,8 @@ def _(P, PHI, assessments, icu_days, pl, rules, trials, wide):
     if set(_from_sat["hosp_id_icu_day"]) != set(icu_days["hosp_id_icu_day"]):
         raise ValueError("sat_day_level.parquet and cohort_days.parquet hold different days: run step 03 again")
     sbt_days = (
-        _delivered.join(trials.flowsheet_days(assessments, icu_days, "sbt"), on="hosp_id_icu_day", how="left")
+        _delivered.join(rules.sensitivities(wide, icu_days, P), on="hosp_id_icu_day", how="left")
+        .join(trials.flowsheet_days(assessments, icu_days, "sbt", P), on="hosp_id_icu_day", how="left")
         .join(_from_sat, on="hosp_id_icu_day", how="left")
         .drop("episode_end").sort("hospitalization_id", "icu_day")
     )
@@ -81,7 +86,7 @@ def _(P, PHI, assessments, icu_days, pl, rules, trials, wide):
     # C11: R reads the day-level file from output_phi/analysis
     for _folder in (PHI / "sbt_both_stabilities", PHI / "analysis" / "sbt_both_stabilities"):
         _folder.mkdir(parents=True, exist_ok=True)
-        sbt_days.write_parquet(_folder / "sbt_day_level.parquet")
+        versions.write(sbt_days, _folder / "sbt_day_level.parquet", P)
     print(f"sbt_day_level.parquet: {sbt_days.height:,} rows x {sbt_days.width} columns")
     print(f"SBT-eligible days: {sbt_days['is_eligible'].sum():,}; not known: {sbt_days['is_indeterminate'].sum():,}")
     for _flag in (*rules.DELIVERY, "sbt_ground_truth"):
@@ -102,15 +107,19 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
                f"ventilation, no paralytic, FiO2 up to {P('sbt.fio2_max')}, PEEP up to {P('sbt.peep_max')}, SpO2 at least "
                f"{P('sbt.spo2_min')}%, NEE up to {P('sbt.nee_max')} mcg/kg/min, and a controlled mode or pressure support "
                f"above {P('sbt.eligibility_ps_above')} "
-               + ("for all of the hours." if P("sbt.mode_whole_time") else "at any time of the night before the hours are reached."),
+               + ("for all of the hours." if P("sbt.mode_whole_time") else
+                  f"for {P('sbt.eligibility_full_support_minutes')} min in a row of the night before the hours are reached."),
                f"Low support: pressure support up to {P('sbt.delivery_ps_max')} with PEEP up to {P('sbt.delivery_peep_max')}, "
-               f"CPAP up to {P('sbt.delivery_cpap_max')}, or T-piece."],
+               f"CPAP up to {P('sbt.delivery_cpap_max')}, or T-piece. In the pressure support/CPAP mode without a charted "
+               "pressure support the patient is taken to be on "
+               + ("CPAP." if P("sbt.blank_ps_is_cpap") else "a support that is not known.")],
     )
     print(f"CONSORT: {consort.save(_doc, SHARE)}")
 
     _vent = sbt_days.filter("is_vent_day")
     _table, _raw = reports.table1(_vent, cohort, {
-        "Overall": pl.lit(True), "SBT Eligible": pl.col("is_eligible"), "SBT Ineligible": ~pl.col("is_eligible")})
+        "Overall": pl.lit(True), "SBT Eligible": pl.col("is_eligible"),
+        "SBT Ineligible": ~pl.col("is_eligible") & ~pl.col("is_indeterminate"), "SBT Eligibility unknown": pl.col("is_indeterminate")})
     _table.write_csv(_out / "table1.csv")
     with open(_out / "table1.json", "w", encoding="utf-8") as _f:
         json.dump({"site": SITE, "groups": _raw}, _f, indent=2)

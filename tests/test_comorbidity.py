@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
 from helper.comorbidity import calculate_cci  # noqa: E402
+from helper.elements import standardize  # noqa: E402
 from helper.params import load_params  # noqa: E402
 
 
@@ -36,3 +37,10 @@ def test_calculate_cci_fails_when_diagnoses_exist_but_format_is_unsupported():
 
     with pytest.raises(ValueError, match="No diagnosis rows match CCI format"):
         calculate_cci(diagnoses, P)
+
+
+@pytest.mark.parametrize("label", ["ICD-10-CM", "icd10", " ICD10CM "])
+def test_every_spelling_of_icd_10_is_read(label):
+    """Rules document of 2026-12-23, V7."""
+    rows = pl.DataFrame({"hospitalization_id": ["H1"], "diagnosis_code": ["E11.22"], "diagnosis_code_format": [label]})
+    assert calculate_cci(standardize(rows, "hospital_diagnosis", P, []), P)["cci_score"].to_list() == [1]

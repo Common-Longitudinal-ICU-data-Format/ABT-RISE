@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
 from helper import wide as rules  # noqa: E402
 from helper.params import all_medications, load_params  # noqa: E402
+from helper.sat import no_paralytic  # noqa: E402
 
 P = load_params()
 UNCONVERTED = [n + rules.UNCONVERTED for n in P("medications.nee_weights")]
@@ -197,13 +198,33 @@ def test_a_dose_that_could_not_be_converted_is_not_known_only_up_to_the_limit():
     assert out["nee_unconverted"].to_list() == [True, True, False, False]
 
 
+@pytest.mark.parametrize("later, expected", [
+    ([], [False, None, None]),                                                       # lapsed at 13:00: not known
+    ([(t(15), "rocuronium", "stop", 0.0)], [False, None, True, True]),               # until a stop is charted
+    ([(t(15), "rocuronium", "start", 5.0)], [False, None, False, False]),            # or a dose
+    ([(t(15), "vecuronium", "stop", 0.0)], [False, None, None, None]),               # another drug says nothing about it
+])
+def test_a_paralytic_without_a_charted_stop_is_not_known_after_twelve_hours(later, expected):
+    """DEV-27."""
+    out = running((t(1), "rocuronium", "start", 5.0), *later, (t(20), "propofol", "start", 10.0))
+    assert out.select(no_paralytic(P)).to_series().to_list() == expected
+
+
 def test_entry_gaps_show_how_many_running_doses_would_lapse():
     """Two propofol gaps, of 4 h and 14 h. The stop at 19:00 and the last entry have no gap."""
     doses = rules.doses(med_table((t(1), "propofol", "start", 10.), (t(5), "propofol", "start", 10.),
                                   (t(19), "propofol", "stop", 0.), (t(20), "propofol", "start", 5.)), P)
     gaps = rules.entry_gaps(doses, P).filter(pl.col("medication_group") == "sedatives").row(0, named=True)
-    assert (gaps["n_gaps"], gaps["median_hours"]) == (2, 9.0)
+    assert (gaps["n_gaps"], gaps["median_hours"], gaps["n_without_next"]) == (2, 9.0, 1)
     assert (gaps["share_over_6h"], gaps["share_over_12h"], gaps["share_over_24h"]) == (0.5, 0.5, 0.0)
+
+
+def test_entry_gaps_include_doses_without_a_usable_unit():
+    """A running dose that could not be converted also lapses, half a second after 6 hours too."""
+    doses = rules.doses(med_table((t(1), "norepinephrine", "start", NOT_CONVERTED),
+                                  (t(7).replace(microsecond=500_000), "norepinephrine", "stop", 0.)), P)
+    gaps = rules.entry_gaps(doses, P).filter(pl.col("medication_group") == "nee_weights").row(0, named=True)
+    assert (gaps["n_gaps"], gaps["share_over_6h"]) == (1, 1.0)
 
 
 def test_nothing_is_added_after_the_last_charted_row():

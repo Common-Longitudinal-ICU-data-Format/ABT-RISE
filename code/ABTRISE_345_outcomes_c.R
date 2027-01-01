@@ -21,11 +21,11 @@
 # ANALYSIS 3: Time to extubation (primary construct validity)
 #   3.2  Discrete-time logistic regression (PRIMARY)
 #   3.3  Cause-specific Cox -- secondary
-#   3.4  Fine-Gray subdistribution hazard -- secondary
-# ANALYSIS 4: VFD-28 two-part model (replaces ZINB per Hajage NEJM Evidence 2025)
-#   4.1  Part 1: mixed-effects logistic (alive at 28 days)
+#   3.4  Fine-Gray subdistribution hazard -- co-primary (the file names still say secondary)
+# ANALYSIS 4: VFD-28 two-part model (the plan replaces ZINB by it)
+#   4.1  Part 1: mixed-effects logistic (alive at 28 days: no death and no discharge to hospice)
 #   4.2  Part 2: mixed-effects negative binomial (VFDs among survivors)
-# ANALYSIS 5: ICU LOS and in-hospital mortality
+# ANALYSIS 5: index ICU admission LOS, and in-hospital death or hospice discharge
 #   5.1  ICU LOS: zero-truncated negative binomial
 #   5.2  Mortality: mixed-effects logistic
 #
@@ -34,7 +34,8 @@
 #   Episode models (3.4, 4, 5): the same measures at time zero + age, sex, CCI + ICU type
 #
 # SENSITIVITIES:
-#   .S       modified SAT; 5-minute SBT
+#   .S       other definitions of the trials: S1 and S2 of the plan, S3 to S8 of the rules document (docs/outcomes.md)
+#   .D       deaths only: a discharge to hospice is not a death (Analyses 4 and 5)
 #   5.C      complete rows instead of imputed covariates
 #   5.M      episode means instead of time-zero values
 #   6        age under 65
@@ -60,11 +61,7 @@ clear_records()
 DAY_EXPOSURES     <- c("SAT_delivered_primary", "SBT_delivered_2min")
 EPISODE_EXPOSURES <- c("SAT_prop_final_primary", "SBT_prop_final_2min")
 
-# The two alternative definitions, each with the other trial at its primary definition.
-DAY_ALTERNATIVES     <- list(S1_modified_SAT = c("SAT_delivered_modified", "SBT_delivered_2min"),
-                             S2_5min_SBT     = c("SAT_delivered_primary", "SBT_delivered_5min"))
-EPISODE_ALTERNATIVES <- list(S1_modified_SAT = c("SAT_prop_final_modified", "SBT_prop_final_2min"),
-                             S2_5min_SBT     = c("SAT_prop_final_primary", "SBT_prop_final_5min"))
+# DAY_ALTERNATIVES, EPISODE_ALTERNATIVES and UNKNOWN_DAYS, the other definitions, are in code/helper/plan.R.
 
 # --- The models of the plan ---------------------------------------------------
 # `days` and `patients` are one data set or the list of imputed copies.
@@ -79,25 +76,25 @@ fit_cox <- function(name, days)
 fit_fine_gray <- function(name, patients, covariates = covariates_episode)
   fit_model(name, "finegray", "event_fg", EPISODE_EXPOSURES, covariates, patients, response = "Surv(time_fg, event_fg)")
 
-fit_alive <- function(name, patients, exposures = EPISODE_EXPOSURES, covariates = covariates_episode, ...)
-  fit_model(name, "logistic", "alive_28d", exposures, covariates, patients, ...)
+fit_alive <- function(name, patients, exposures = EPISODE_EXPOSURES, covariates = covariates_episode, outcome = "alive_28d", ...)
+  fit_model(name, "logistic", outcome, exposures, covariates, patients, ...)
 
 # Not zero-truncated: a survivor can have no ventilator-free day.
 fit_vfd <- function(name, patients, exposures = EPISODE_EXPOSURES, covariates = covariates_episode, ...)
   fit_model(name, "nb", "VFD_28", exposures, covariates, survivors(patients), ...)
 
-# Zero-truncated: every patient has at least one ICU day.
+# Zero-truncated: with_a5_outcomes() leaves out the patients without a full ICU day.
 fit_los <- function(name, patients, exposures = EPISODE_EXPOSURES, covariates = covariates_episode, ...)
   fit_model(name, "ztnb", "ICU_LOS", exposures, covariates, patients, per_fit = dispersion, ...)
 
 fit_mortality <- function(name, patients, exposures = EPISODE_EXPOSURES, covariates = covariates_episode,
-                          outcome = "death_in_hosp", ...)
+                          outcome = "died_or_hospice", ...)
   fit_model(name, "logistic", outcome, exposures, covariates, patients, ...)
 
 # --- Small tools --------------------------------------------------------------
 
 each_copy <- function(data, change) if (is.data.frame(data)) change(data) else lapply(data, change)
-survivors <- function(patients) each_copy(patients, function(d) filter(d, survivor_28d == 1))
+survivors <- function(patients) each_copy(patients, function(d) filter(d, alive_28d == 1))
 under_65  <- function(data) each_copy(data, function(d) filter(d, age_u65 == 1))
 
 # Pearson chi-square per degree of freedom; the mean over the imputed copies.
@@ -193,8 +190,16 @@ df_dt <- df_pp %>%
 
 imputed <- impute_covariates(df_patients, df_dt)
 
+# The daily models use the days on which the eligibility for both trials is known (code/helper/plan.R). Their number is reported.
+model_days <- each_copy(imputed$days, known_days)
+unknown_days <- df_dt %>%
+  group_by(hospital_id = as.character(hospital_id)) %>%
+  summarise(n_days = n(), n_SAT_unknown = sum(SAT_elig_unknown == 1), n_SBT_unknown = sum(SBT_elig_unknown == 1),
+            n_days_left_out = sum(SAT_elig_unknown == 1 | SBT_elig_unknown == 1), .groups = "drop") %>%
+  mutate(pct_left_out = round(100 * n_days_left_out / n_days, 1))
+
 # Analysis 5: patients whose LOS (at least one day) and vital status at discharge are known.
-with_a5_outcomes <- function(patients) each_copy(patients, function(d) filter(d, !is.na(ICU_LOS), !is.na(death_in_hosp)))
+with_a5_outcomes <- function(patients) each_copy(patients, function(d) filter(d, !is.na(ICU_LOS), !is.na(died_or_hospice)))
 a5_patients <- with_a5_outcomes(imputed$patients)
 
 cat("============================================================\n")
@@ -203,13 +208,14 @@ cat("============================================================\n\n")
 
 cat("Discrete-time dataset:", nrow(df_dt), "person-day rows,", n_distinct(df_dt$hospitalization_id), "hospitalizations,",
     sum(df_dt$extub_live, na.rm = TRUE), "extubation events\n")
+cat("Days left out of the daily models, SAT or SBT eligibility not known:", sum(unknown_days$n_days_left_out), "\n")
 cat("Fine-Gray events:\n")
 print(table(df_patients$event_fg, useNA = "always"))
 
 # --- 3.2 to 3.4 The three models ----------------------------------------------
 
-a3_dt  <- fit_discrete_time("A3_primary_discrete_time", imputed$days)
-a3_cox <- fit_cox("A3_secondary_cox", imputed$days)
+a3_dt  <- fit_discrete_time("A3_primary_discrete_time", model_days)
+a3_cox <- fit_cox("A3_secondary_cox", model_days)
 a3_fg  <- fit_fine_gray("A3_secondary_finegray", imputed$patients)
 
 a3_variance <- tibble(
@@ -234,14 +240,15 @@ export_png(
 
 a3_alternatives <- bind_rows(lapply(names(DAY_ALTERNATIVES), function(label) {
   exposures <- DAY_ALTERNATIVES[[label]]
-  fit_discrete_time(paste0("A3_", label), imputed$days, exposures) %>%
+  days <- each_copy(imputed$days, function(d) known_days(d, unknown_marks(label)))
+  fit_discrete_time(paste0("A3_", label), days, exposures) %>%
     exposure_rows(sensitivity = paste0("3", label), sat_exposure = exposures[1], sbt_exposure = exposures[2], analysis = "A3") %>%
     select(-est_label)
 }))
 
 # --- 3.7 Without the hospital term (Section 7) -----------------------------------
 
-a3_dt_patient_only <- fit_discrete_time("A3_dt_patient_only_glm", imputed$days, hospital = FALSE)
+a3_dt_patient_only <- fit_discrete_time("A3_dt_patient_only_glm", model_days, hospital = FALSE)
 
 # --- 3.6 Exports --------------------------------------------------------------
 
@@ -252,6 +259,7 @@ export_csv(coefficients_of(a3_fg),  "A3_tte_outcomes/models", "A3_fg_secondary_c
 export_csv(cif_data,                "A3_tte_outcomes/models", "A3_fg_cumulative_incidence.csv")
 export_csv(cif_data,                "A3_tte_outcomes/figures", "A3_fig_cif_curves.csv")
 export_csv(a3_alternatives,         "A3_tte_outcomes/models", "A3_sensitivity_coefs.csv")
+export_csv(unknown_days,            "A3_tte_outcomes/models", "A3_days_left_out.csv")
 export_csv(coefficients_of(a3_dt_patient_only, adjustment = "patient_only_no_hospital_RE"),
            "A3_tte_outcomes/models", "A3_dt_patient_only_coefs.csv")
 
@@ -261,8 +269,9 @@ cat("============================================================\n")
 cat("ANALYSIS 4: Ventilator-Free Days at 28 Days (VFD-28)\n")
 cat("============================================================\n\n")
 
-# A single zero-inflated model mixes death and liberation in one coefficient (Hajage 2025).
+# A single zero-inflated model mixes death and liberation in one coefficient.
 # Part 1 asks who is alive at 28 days. Part 2 asks how many VFDs the survivors have.
+# A discharge to hospice within 28 days counts as a death (rule 10). Section 4.D counts deaths only.
 
 a4_alive <- fit_alive("A4_part1_alive28d", imputed$patients)
 a4_vfd   <- fit_vfd("A4_part2_VFD_survivors", imputed$patients)
@@ -282,7 +291,7 @@ vfd_desc <- df_a4 %>%
     q3_vfd     = quantile(VFD_28, 0.75),
     pct_vfd0   = round(mean(VFD_28 == 0) * 100, 1),
     pct_vfd28  = round(mean(VFD_28 == 28) * 100, 1),
-    pct_death  = round(mean(alive_28d == 0) * 100, 1),       # within 28 days, as in the models
+    pct_died_or_hospice = round(mean(alive_28d == 0) * 100, 1),       # within 28 days, as in the models
     .groups    = "drop"
   ) %>%
   mutate(model = "A4_descriptive_VFD28")
@@ -299,7 +308,7 @@ A4_SUBTITLE <- "Part 1: OR for survival to 28d  |  Part 2: IRR for VFDs among su
 
 export_png(
   two_panels(a4_alive, a4_vfd, A4_PANELS, "Analysis 4: VFD-28 Two-Part Model Results", A4_SUBTITLE,
-             paste0("Two-part model replaces ZINB (Hajage NEJM Evidence 2025).\n",
+             paste0("Two-part model instead of ZINB. A discharge to hospice within 28 days counts as a death.\n",
                     "Part 2 compares survivors only, so it cannot be read without Part 1.")),
   "A4_VFD_outcomes/figures", "fig_A4_twopart.png", width = 10, height = 5)
 
@@ -312,6 +321,14 @@ a4_alternatives <- bind_rows(lapply(names(EPISODE_ALTERNATIVES), function(label)
     mutate(sensitivity = paste0("4", label), analysis = "A4") %>%
     select(-est_label)
 }))
+
+# --- 4.D Sensitivity: deaths only -------------------------------------------------
+
+a4_deaths_only <- list(
+  Part1_alive28d      = fit_alive("A4_part1_deaths_only", imputed$patients, outcome = "alive_28d_deaths_only"),
+  Part2_VFD_survivors = fit_model("A4_part2_deaths_only", "nb", "VFD_28_deaths_only", EPISODE_EXPOSURES, covariates_episode,
+                                  each_copy(imputed$patients, function(d) filter(d, alive_28d_deaths_only == 1)))
+)
 
 # --- 4.6 Without the hospital term (Section 7) ------------------------------------
 
@@ -327,6 +344,7 @@ export_csv(vfd_desc,                  "A4_VFD_outcomes/models", "A4_vfd28_descri
 export_csv(vfd_desc,                  "A4_VFD_outcomes/tables", "vfd28_descriptive.csv")
 export_csv(vfd_percentiles,           "A4_VFD_outcomes/figures", "A4_fig_vfd_distribution.csv")
 export_csv(a4_alternatives,           "A4_VFD_outcomes/models", "A4_sensitivity_coefs.csv")
+export_csv(bind_rows(lapply(a4_deaths_only, coefficients_of), .id = "part"), "A4_VFD_outcomes/models", "A4_deaths_only_coefs.csv")
 export_csv(
   bind_rows(coefficients_of(a4_alive_patient_only, part = "Part1_alive28d", model_type = a4_alive_patient_only$estimator),
             coefficients_of(a4_vfd_patient_only, part = "Part2_VFD_survivors", model_type = a4_vfd_patient_only$estimator)) %>%
@@ -337,7 +355,9 @@ export_csv(
 # Proposed additions. None replaces a model of the plan. See code/helper/outcomes.R.
 #   - Adjusted mean difference in VFD-28 in days, mortality odds, and the same
 #     difference among survivors, on the plan's endpoint
-#   - The same on the endpoint shared with CLIF Compass (expired discharge)
+#   - The same on the endpoint shared with CLIF Compass (expired discharge or hospice)
+#   - The same on both endpoints with deaths only, and with the other definitions of the trials that step 05
+#     counts over the same 28 days (S1 and S2 of the plan). The rest are in section 4.S
 #   - The same in patients still on the index ventilation at the landmark, with
 #     exposure counted up to the landmark only (the plan proposes 24 h; open)
 #   - Fine-Gray model of final sustained liberation after the landmark
@@ -345,16 +365,19 @@ export_csv(
 
 cat("-- 4.7 Sensitivities beyond the analysis plan\n")
 
-a4_sensitivities <- list(
-  plan_endpoint    = analyse_vfd(exposure_data(df_hosp)),
-  compass_endpoint = analyse_vfd(exposure_data(df_hosp, endpoint = "disposition")),
-  landmark         = analyse_vfd(landmark_cohort(df_hosp)),
-  modified_SAT     = analyse_vfd(exposure_data(df_hosp), sat = "SAT_prop_final_modified"),
-  five_minute_SBT  = analyse_vfd(exposure_data(df_hosp), sbt = "SBT_prop_final_5min")
+alternatives_28d <- counted_over_28d(EPISODE_ALTERNATIVES, df_hosp)
+a4_sensitivities <- c(
+  list(plan_endpoint       = analyse_vfd(exposure_data(df_hosp), "plan_endpoint"),
+       plan_deaths_only    = analyse_vfd(exposure_data(df_hosp, endpoint = "linked_deaths_only"), "plan_deaths_only"),
+       compass_endpoint    = analyse_vfd(exposure_data(df_hosp, endpoint = "disposition"), "compass_endpoint"),
+       compass_deaths_only = analyse_vfd(exposure_data(df_hosp, endpoint = "disposition_deaths_only"), "compass_deaths_only"),
+       landmark            = analyse_vfd(landmark_cohort(df_hosp), "landmark")),
+  Map(function(exposures, name) analyse_vfd(exposure_data(df_hosp), name, sat = exposures[1], sbt = exposures[2]),
+      alternatives_28d, names(alternatives_28d))
 )
 export_csv(bind_rows(lapply(a4_sensitivities, bind_rows, .id = "population"), .id = "sensitivity"),
            "A4_VFD_outcomes/models", "A4_sensitivity_mean_difference.csv")
-export_csv(count(df_hosp, vfd_incomplete, death_time_conflict, death_28d_disposition, death_28d_linked),
+export_csv(count(df_hosp, vfd_incomplete, death_time_conflict, death_28d_disposition, death_28d_linked, death_28d_linked_deaths_only),
            "A4_VFD_outcomes/models", "A4_mortality_ascertainment.csv")
 
 liberation <- liberation_model(df_hosp)
@@ -370,7 +393,7 @@ if (file.exists(states_file)) {
 cat("\nAnalysis 4 complete.\n\n")
 
 cat("============================================================\n")
-cat("ANALYSIS 5: ICU LOS and In-Hospital Mortality\n")
+cat("ANALYSIS 5: Index ICU Admission LOS, and In-Hospital Death or Hospice Discharge\n")
 cat("============================================================\n\n")
 
 # Reading the LOS model: patients who live longer can stay longer, so an effect on survival
@@ -381,8 +404,9 @@ cat("============================================================\n\n")
 a5_los       <- fit_los("A5_ICU_LOS_ZTNB", a5_patients)
 a5_mortality <- fit_mortality("A5_mortality_logistic", a5_patients)
 
-# Sensitivity: any recorded death. It includes deaths long after discharge.
-a5_any_death <- fit_mortality("A5_mortality_anydeath", a5_patients, outcome = "death_flag")
+# Two sensitivities: deaths in hospital only, and any recorded death, which includes deaths long after discharge.
+a5_deaths_only <- fit_mortality("A5_mortality_deaths_only", a5_patients, outcome = "death_in_hosp")
+a5_any_death   <- fit_mortality("A5_mortality_anydeath", a5_patients, outcome = "death_flag")
 
 overdispersion <- tibble(
   model            = a5_los$name,
@@ -397,15 +421,15 @@ overdispersion <- tibble(
 
 # --- 5.3 Figure ---------------------------------------------------------------
 
-A5_PANELS <- c("Panel A: ICU LOS\n(ZTNB -- IRR)", "Panel B: In-Hospital Mortality\n(Mixed Logistic -- OR)")
-A5_SUBTITLE <- "IRR for ICU LOS (ZTNB)  |  OR for mortality (mixed logistic)"
+A5_PANELS <- c("Panel A: Index ICU Admission LOS\n(ZTNB -- IRR)", "Panel B: In-Hospital Death or Hospice Discharge\n(Mixed Logistic -- OR)")
+A5_SUBTITLE <- "IRR for ICU LOS (ZTNB)  |  OR for death or hospice discharge (mixed logistic)"
 dispersion_note <- function(model) {
   value <- mean_dispersion(model)
   paste0("Overdispersion of the LOS model: ", round(value, 2), " (", dispersion_flag(value), "). Model-based SEs.")
 }
 
 export_png(
-  two_panels(a5_los, a5_mortality, A5_PANELS, "Analysis 5: ICU LOS and In-Hospital Mortality", A5_SUBTITLE,
+  two_panels(a5_los, a5_mortality, A5_PANELS, "Analysis 5: ICU LOS, and In-Hospital Death or Hospice Discharge", A5_SUBTITLE,
              paste0("Patients who survive longer can stay longer: read Panel A together with Panel B.\n",
                     dispersion_note(a5_los))),
   "A5_mort_outcomes/figures", "fig_A5_los_mortality.png", width = 10, height = 5)
@@ -436,6 +460,7 @@ a5_mortality_patient_only <- fit_mortality("A5_mortality_patient_only_glm", a5_p
 export_csv(coefficients_of(a5_los),       "A5_mort_outcomes/models", "A5_icu_los_coefs.csv")
 export_csv(overdispersion,                "A5_mort_outcomes/models", "A5_icu_los_overdispersion.csv")
 export_csv(coefficients_of(a5_mortality), "A5_mort_outcomes/models", "A5_mortality_coefs.csv")
+export_csv(coefficients_of(a5_deaths_only), "A5_mort_outcomes/models", "A5_mortality_deaths_only_coefs.csv")
 export_csv(coefficients_of(a5_any_death), "A5_mort_outcomes/models", "A5_mortality_anydeath_coefs.csv")
 export_csv(a5_alternatives,               "A5_mort_outcomes/models", "A5_sensitivity_coefs.csv")
 export_csv(los_percentiles,               "A5_mort_outcomes/figures", "A5_fig_los_distribution.csv")
@@ -451,8 +476,8 @@ export_csv(
 cat("\n-- 5.C Complete rows\n")
 
 complete <- list(
-  A3_dt        = fit_discrete_time("A3_discrete_time_complete_case", df_dt),
-  A3_cox       = fit_cox("A3_cox_complete_case", df_dt),
+  A3_dt        = fit_discrete_time("A3_discrete_time_complete_case", known_days(df_dt)),
+  A3_cox       = fit_cox("A3_cox_complete_case", known_days(df_dt)),
   A3_fg        = fit_fine_gray("A3_finegray_complete_case", df_patients),
   A4_alive     = fit_alive("A4_part1_complete_case", df_patients),
   A4_vfd       = fit_vfd("A4_part2_complete_case", df_patients),
@@ -488,7 +513,7 @@ cat("============================================================\n")
 cat("SENSITIVITY ANALYSIS: Age < 65 Subgroup\n")
 cat("============================================================\n\n")
 
-days_u65     <- under_65(imputed$days)
+days_u65     <- under_65(model_days)
 patients_u65 <- under_65(imputed$patients)
 if (nrow(patients_u65[[1]]) < 50) cat("WARNING: fewer than 50 patients under 65. Results may be unstable.\n")
 
@@ -515,7 +540,7 @@ export_png(
              paste0("Age < 65: ", u65_alive$n, " hospitalizations, ", u65_vfd$n, " survivors for Part 2.\n", u65_note)),
   "A4_VFD_outcomes/figures", "SA_age65_A4_twopart.png", width = 10, height = 5)
 export_png(
-  two_panels(u65_los, u65_mortality, A5_PANELS, "Sensitivity Analysis (Age < 65): ICU LOS and In-Hospital Mortality", A5_SUBTITLE,
+  two_panels(u65_los, u65_mortality, A5_PANELS, "Sensitivity Analysis (Age < 65): ICU LOS, and In-Hospital Death or Hospice Discharge", A5_SUBTITLE,
              paste0("Age < 65: ", u65_los$n, " hospitalizations. ", dispersion_note(u65_los), "\n", u65_note)),
   "A5_mort_outcomes/figures", "SA_age65_A5_los_mortality.png", width = 10, height = 5)
 

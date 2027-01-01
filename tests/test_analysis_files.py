@@ -15,15 +15,23 @@ INTUBATION = datetime(2020, 1, 1, 12)
 PRIOR = ["propofol", "lorazepam", "midazolam", "ketamine", "dexmedetomidine", "fentanyl", "morphine", "hydromorphone", "bzd", "opioid", "nmb"]
 
 
+def other_definitions(trial):
+    """The sensitivity columns of a day file: eligible in none of them."""
+    flags = [d.day_flag for d in rules.SENSITIVITY if d.trial == trial]
+    marks = [name for name in rules.OTHER_ELIGIBLE + rules.OTHER_UNKNOWN if name.startswith(trial)]
+    return {**dict.fromkeys(flags), **dict.fromkeys(marks, False)}
+
+
 def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=None, outcome=0, **extra):
     row = {"hospitalization_id": hosp, "hosp_id_icu_day": f"{hosp}_{day}", "is_vent_day": vent,
            "vent_day": day if vent else None, "icu_day": day, "icu_day_date": date(2020, 1, day),
            "eligible_time": INTUBATION + timedelta(days=day-1) if eligible and vent else None,
            "SAT_primary_delivery_time": INTUBATION if primary else None,
            "SAT_modified_delivery_time": INTUBATION if modified else None,
-           "is_eligible": eligible if vent else None, "SAT_primary_delivery": primary, "SAT_modified_delivery": modified,
+           "is_eligible": eligible if vent else None, "is_indeterminate": False, "SAT_primary_delivery": primary, "SAT_modified_delivery": modified,
            "sat_ground_truth": 0, "sat_delivery_pass_fail_count": 0, "sat_delivery_count": 0, "sat_screen_done": 0,
-           "outcome": outcome, "extubation_day": outcome == 2,
+           "outcome": outcome, "extubation_day": outcome == 2, "died_today": outcome == 3,
+           "nee_prior_mean": None, "nee_prior_max": None, **other_definitions("SAT"),
            "sofa_prior": 3, "fio2_prior": 0.4, "peep_prior": 5.0, "nee_prior": None, "nee_unknown_prior": False, "vaso_prior": False,
            **{f"sat_{f}_raw": None for f in rules.FIELDS}, **{f"{d}_prior": None for d in PRIOR},
            **{c: None for c in rules.AWAKENING}}
@@ -31,7 +39,8 @@ def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=N
 
 
 def sbt_day(hosp="H1", day=1, eligible=True, done=None, at=None, **extra):
-    return {"hosp_id_icu_day": f"{hosp}_{day}", "hospitalization_id": hosp, "is_eligible": eligible,
+    return {"hosp_id_icu_day": f"{hosp}_{day}", "hospitalization_id": hosp, "is_eligible": eligible, "is_indeterminate": False,
+            **other_definitions("SBT"),
             "eligible_time": at, "SBT_delivery_2min_primary_time": at if done else None,
             "SBT_delivery_5min_secondary_time": at if done else None, "SBT_delivery_2min_primary": done, "SBT_delivery_5min_secondary": done,
             "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, "sbt_delivery_count": 0, "sbt_screen_done": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
@@ -45,7 +54,7 @@ def cohort(*hosps, **extra):
     base = {"hospital_id": "A", "hospital_type": "academic", "location_type": "medical_icu", "intubation_time": INTUBATION,
             "imv_outcome_time": INTUBATION + timedelta(days=3.4), "index_episode_num": 1, "age_at_admission": 60, "sex_category": "Female", "cci_score": 2,
             "mv_count_in_whole_hospitalization": 1, "mv_count_in_index_icu_stay": 1, "first_icu_los_hours": 72.0,
-            "death_flag": 0, "days_to_death": None, "extubation_flag": 1, "time_to_extubation": 3.4, "death_in_hosp": 0,
+            "death_flag": 0, "days_to_death": None, "extubation_flag": 1, "time_to_extubation": 3.4, "death_in_hosp": 0, "died_or_hospice": 0,
             "discharge_category": "Home", "admission_dttm": INTUBATION, "death_dttm": None,
             "discharge_dttm": INTUBATION + timedelta(days=32), "extubation_method": "device", "intubation_left_censored": 0,
             "extubation_target": "none", "extubation_confidence_tier": "A"}
@@ -61,7 +70,7 @@ def build(sat_rows, sbt_rows, hosps=("H1",), first=None, p=P, **extra):
                                                 ("SOFA_24h", "FiO2_24h", "PEEP_24h", "vaso_24h", "sedation_24h")}})
     episodes = co.select("hospitalization_id", pl.col("intubation_time").alias("episode_start"),
                          (pl.col("intubation_time") + pl.duration(hours=81, minutes=36)).alias("episode_end"))
-    days, _ = rules.outcomes(episodes, co, p)
+    days = rules.outcomes(episodes, co, p)[0].join(rules.deaths_only(episodes, co, p), on="hospitalization_id")
     return f1, rules.file2(f1, co, sat, sbt, first, days, p)
 
 
@@ -83,9 +92,11 @@ def test_extubated_follows_the_day_outcome(outcome, extubated):
 
 def test_day_flags_beyond_the_excel():
     """Extubated at 06:00 and dead at 21:00: 1.18 is 0, the extubation day is 1. Other flags pass through."""
-    f1, f2 = build([sat_day(outcome=3, extubation_day=True, vaso_prior=True, sat_screen_done=1, sat_delivery_count=2)], [sbt_day()])
+    f1, f2 = build([sat_day(outcome=3, extubation_day=True, vaso_prior=True, sat_screen_done=1, sat_delivery_count=2,
+                            nee_prior_mean=0.1, nee_prior_max=0.3)], [sbt_day()])
     row = f1.row(0, named=True)
-    assert (row["extubated"], row["extubation_day"], row["vaso_prior"]) == (0, 1, 1)
+    assert (row["extubated"], row["extubation_day"], row["died_today"], row["vaso_prior"]) == (0, 1, 1, 1)
+    assert (row["NEE_prior_mean"], row["NEE_prior_max"]) == (0.1, 0.3)
     assert (row["sat_screen_done"], row["sat_delivery_count"], row["sbt_delivery_count"]) == (1, 2, 0)
     assert f2["vaso_mean"].item() == 1.0
 
@@ -99,14 +110,29 @@ def test_sedation_prior_counts_every_sedative_and_the_paralytics(given, sedation
     assert f1["nmb_prior_flag"].item() == int(given.get("nmb_prior", False))
 
 
-def test_sedation_prior_follows_the_sedative_list():
-    """DEV-17 has a switch back: dexmedetomidine may run during an SAT, and step 03 then writes no column for it."""
-    allowed = P.replace(medications__sedatives=["propofol", "lorazepam", "midazolam", "ketamine"],
-                        medications__allowed_during_sat=["dexmedetomidine"])
-    day = sat_day(ketamine_prior=True)
-    del day["dexmedetomidine_prior"]
-    f1, _ = build([day], [sbt_day()], p=allowed)
-    assert f1["sedation_prior"].item() == 1
+def test_a_day_with_unknown_sbt_eligibility_is_not_eligible_and_is_marked():
+    """Rule 11."""
+    f1, _ = build([sat_day()], [sbt_day(eligible=False, is_indeterminate=True, SBT_elig_unknown_5h=True)])
+    assert (f1["SBT_elig_unknown_5h"].item(), f1["SBT_elig_unknown_missing_ok"].item()) == (1, 0)
+    assert (f1["SBT_eligible"].item(), f1["SBT_elig_unknown"].item(), f1["SBT_delivered_2min"].item()) == (0, 1, 0)
+
+
+def test_a_day_with_unknown_sat_eligibility_is_marked_in_the_same_way():
+    """DEV-27."""
+    f1, _ = build([sat_day(eligible=False, is_indeterminate=True, SAT_elig_unknown_dex_ok=True)], [sbt_day()])
+    assert (f1["SAT_eligible"].item(), f1["SAT_elig_unknown"].item(), f1["SAT_delivered_primary"].item()) == (0, 1, 0)
+    assert (f1["SAT_elig_unknown_dex_ok"].item(), f1["SAT_elig_unknown_5h"].item(), f1["SBT_elig_unknown"].item()) == (1, 0, 0)
+
+
+def test_each_sensitivity_definition_has_its_own_days():
+    """Two days: eligible in the main definition on the second only, and in the 5-hour definition on both."""
+    sat = [sat_day(day=1, eligible=False, SAT_eligible_5h=True, SAT_delivered_primary_5h=1),
+           sat_day(day=2, primary=0, SAT_eligible_5h=True, SAT_delivered_primary_5h=0, SAT_delivered_or_extubated=1)]
+    f1, f2 = build(sat, [sbt_day(day=1, done=1, SBT_delivery_30min=0), sbt_day(day=2, done=1, SBT_delivery_30min=1)])
+    assert f1["SAT_eligible_5h"].to_list() == [1, 1] and f1["SAT_delivered_primary_5h"].to_list() == [1, 0]
+    row = f2.row(0, named=True)
+    assert (row["SAT_prop_final_primary"], row["SAT_prop_final_primary_5h"], row["SAT_prop_final_or_extubated"]) == (0, 0.5, 1)
+    assert (row["SBT_prop_final_2min"], row["SBT_prop_final_30min"], row["SAT_prop_final_dex_ok"]) == (1, 0.5, 0)
 
 
 def test_flowsheet_documented():
@@ -145,12 +171,12 @@ def at(hours):
     return INTUBATION + timedelta(hours=hours) if hours is not None else None
 
 
-def score(runs, discharge=720, category="Home", death=None):
+def score(runs, discharge=720, category="Home", death=None, p=P):
     ep = pl.DataFrame([("H1", at(a), at(b)) for a, b in runs], orient="row",
                       schema={"hospitalization_id": pl.String, "episode_start": pl.Datetime, "episode_end": pl.Datetime})
     who = cohort("H1", H1=dict(discharge_dttm=at(discharge), discharge_category=category, death_dttm=at(death)))
-    out, states = rules.outcomes(ep, who, P)
-    return out.row(0, named=True), states
+    out, states = rules.outcomes(ep, who, p)
+    return out.join(rules.deaths_only(ep, who, p), on="hospitalization_id").row(0, named=True), states
 
 
 @pytest.mark.parametrize("runs, expected", [
@@ -176,12 +202,33 @@ def test_expired_disposition_even_without_linked_time(hours, expected):
 
 
 def test_discharge_followup_and_linkage():
-    row, _ = score([(0, 120)], 121, "Hospice", 155)
+    row, _ = score([(0, 120)], 121, "Skilled Nursing Facility (SNF)", 155)
     assert row["vfd_incomplete"] and row["VFD_28"] == 23
     assert row["VFD_28_linked"] == 0 and row["death_28d_linked"] == 1
     assert score([(0, 120)], 119)[0]["VFD_28"] == 0
     assert score([(0, 120)], 121, None)[0]["VFD_28"] is None
     assert score([(0, 120)], 121, "Home", 720)[0]["VFD_28_linked"] == 23
+
+
+def test_a_discharge_to_hospice_within_28_days_counts_as_a_death():
+    """Rule 10. Extubated on day 5, to hospice on day 6, died at the hospice on day 10."""
+    row, states = score([(0, 120)], 144, "Hospice", 240)
+    assert (row["death_28d"], row["VFD_28"], row["death_28d_linked"], row["VFD_28_linked"]) == (1, 0, 1, 0)
+    # The times to an event count deaths only, as Analysis 3 does: a discharge to hospice is a live discharge.
+    assert (row["liberation_event"], states["event"].to_list()[-1], row["vfd_incomplete"]) == ("extubated", "censored", False)
+    assert row["days_to_death_linked"] == 10
+    # Deaths only: by the discharge category he is alive, and the linked death on day 10 still counts.
+    assert (row["death_28d_deaths_only"], row["VFD_28_deaths_only"]) == (0, 23)
+    assert (row["death_28d_linked_deaths_only"], row["VFD_28_linked_deaths_only"]) == (1, 0)
+    never_recorded = score([(0, 120)], 144, "Hospice")[0]
+    assert (never_recorded["death_28d_linked"], never_recorded["death_28d_linked_deaths_only"]) == (1, 0)
+    assert never_recorded["days_to_death_linked"] is None
+
+
+@pytest.mark.parametrize("day, category, death", [(40, "Hospice", None), (40, "Expired", None), (30, "Home", 400)])
+def test_a_death_or_a_hospice_after_day_28_leaves_the_patient_alive_at_28_days(day, category, death):
+    row = score([(0, 120)], 24 * day, category, 24 * death if death else None)[0]
+    assert (row["death_28d_linked"], row["VFD_28_linked"]) == (0, 23)
 
 
 @pytest.mark.parametrize("category, death, died, conflict", [
@@ -254,7 +301,7 @@ def test_cohort_columns_renamed():
 # -- first 24 hours -------------------------------------------------------------------------
 def test_first_hours_window():
     """2.19: from intubation up to, but not including, 24 h later."""
-    drugs = P("medications.sedatives") + P("medications.opioids") + ["max_paralytics"]
+    drugs = [*P("medications.sedatives"), *P("medications.opioids"), "max_paralytics"]
 
     def row(hours, fio2, nee=None, paralytic=None, unknown=False):
         return {"hospitalization_id": "H1", "recorded_dttm": INTUBATION + timedelta(hours=hours), "fio2_set": fio2,
@@ -313,3 +360,9 @@ def test_window_contract_cannot_silently_drift():
         validate(P.replace(analysis_files__vfd_days=60))
     with pytest.raises(ValueError, match="48-hour minimum"):
         validate(P.replace(analysis_files__minimum_free_hours=24))
+
+
+def test_only_a_sedative_may_keep_running_in_the_sensitivity():
+    from helper.params import validate
+    with pytest.raises(ValueError, match="may_keep_running"):
+        validate(P.replace(sensitivity__may_keep_running=["fentanyl"]))

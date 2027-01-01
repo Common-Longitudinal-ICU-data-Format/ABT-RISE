@@ -12,7 +12,7 @@ TABLE1 = [
     ("Race", "race_category", "levels"), ("Ethnicity, Hispanic/Latino", "hispanic", "yes"),
     ("Preferred language, English", "english", "yes"), ("Weight, kg", "weight_kg", "median"),
     ("Height, cm", "height_cm", "median"), ("BMI, kg/m²", "bmi", "median"), ("CCI", "cci_score", "median"),
-    ("Hospital LOS, days", "hospital_los", "median"), ("ICU LOS, days", "icu_los", "median"),
+    ("Index ICU admission LOS, days", "icu_los", "median"),
     ("IMV duration, hours", "imv_duration_hours", "median"), ("In-hospital mortality", "death_in_hosp", "yes"),
     ("SOFA prior day", "sofa_prior", "day median"), ("GCS prior day", "gcs_prior", "day median"),
     ("RASS prior day", "rass_prior", "day median"), ("BZD exposure prior day", "bzd_prior", "day yes"),
@@ -51,7 +51,7 @@ def table1(days: pl.DataFrame, cohort: pl.DataFrame, groups: dict[str, pl.Expr])
         (pl.col("sex_category").str.to_lowercase() == "female").alias("female"),
         pl.col("ethnicity_category").str.to_lowercase().str.starts_with("hispanic").alias("hispanic"),
         (pl.col("language_category").str.to_lowercase() == "english").alias("english"),
-        (pl.col("hospital_los_hours") / 24).alias("hospital_los"), (pl.col("first_icu_los_hours") / 24).alias("icu_los"))
+        (pl.col("first_icu_los_hours") / 24).alias("icu_los"))
     data, raw = days.join(people, on=ID, how="left"), {}
     for name, rows in groups.items():
         sub = data.filter(rows)

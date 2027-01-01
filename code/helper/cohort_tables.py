@@ -80,8 +80,10 @@ def read_flowsheets(df: pl.DataFrame, p: Params, site: str) -> pl.DataFrame:
 def charting_matrix(raw: pl.DataFrame, p: Params, site: str) -> pl.DataFrame:
     """3.4: what each flowsheet field holds at the site (counts only).
 
-    text_value is counted, never listed: free text could identify a patient.
+    A value is listed when enough hospitalizations have it. The rows of the rarer ones are added up, because
+    a value typed for one patient could identify that patient. text_value is counted, never listed.
     """
+    enough = p("assessments.list_value_from_hospitalizations")
     value = pl.coalesce(
         pl.when(pl.col("categorical_value").str.strip_chars() != "").then(pl.col("categorical_value").str.strip_chars()),
         pl.col("numerical_value").cast(pl.Utf8))
@@ -92,13 +94,18 @@ def charting_matrix(raw: pl.DataFrame, p: Params, site: str) -> pl.DataFrame:
         sub = charted.filter(pl.col("assessment_category") == field)
         text_only = rows.filter((pl.col("assessment_category") == field) & pl.col("_value").is_null()
                                 & (pl.col("text_value").str.strip_chars() != ""))
-        values = sub["_value"].value_counts(sort=True)
+        values = sub.group_by("_value").agg(pl.len().alias("n"), pl.col(ID).n_unique().alias("patients"))
+        common = values.filter(pl.col("patients") >= enough).sort("n", "_value", descending=[True, False])
+        rare = values.filter(pl.col("patients") < enough)
+        listed = [f"{value} ({n})" for value, n, _ in common.iter_rows()]
+        if rare.height:
+            listed.append(f"[values in fewer than {enough} hospitalizations] ({rare['n'].sum()})")
         out.append({
             "site": site, "assessment_category": field, "n_nonblank_rows": sub.height,
             "n_days": sub.select(ID, local_date(pl.col("recorded_dttm"))).n_unique() if sub.height else 0,
             "n_hospitalizations": sub[ID].n_unique(),
             "n_text_only_rows": text_only.height,
-            "raw_values": "; ".join(f"{v} ({n})" for v, n in values.iter_rows()),
+            "raw_values": "; ".join(listed),
         })
     return pl.DataFrame(out)
 

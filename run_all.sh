@@ -105,9 +105,9 @@ else
   echo
   echo "  Run the R analysis from RStudio instead:"
   echo
-  echo "    1. Open RStudio."
-  echo "    2. Open this file:  code/ABTRISE_run_all.R"
-  echo "    3. Click Source (or press Cmd/Ctrl + Shift + Enter)."
+  echo "    1. Start a new R session in RStudio."
+  echo "    2. Run:  setwd(\"$PROJECT_ROOT\")"
+  echo "    3. Run:  source(\"code/ABTRISE_run_all.R\")"
   echo
   echo "  That single source() will run all four analysis scripts in order:"
   echo "    - code/ABTRISE_01_setup_c.R          (auto-sourced by the next three)"
@@ -118,8 +118,8 @@ else
   echo "  First-time R setup (paste into the RStudio console):"
   echo "    install.packages(c(\"here\",\"jsonlite\",\"arrow\",\"dplyr\",\"tidyr\",\"stringr\","
   echo "                       \"ggplot2\",\"patchwork\",\"readr\",\"lme4\",\"glmmTMB\","
-  echo "                       \"survival\",\"tidycmprsk\",\"epiR\",\"blandr\",\"splines\","
-  echo "                       \"broom\",\"broom.mixed\",\"purrr\",\"scales\",\"forcats\"))"
+  echo "                       \"survival\",\"tidycmprsk\",\"epiR\",\"blandr\",\"mice\",\"sandwich\","
+  echo "                       \"broom\",\"broom.mixed\",\"purrr\",\"scales\",\"forcats\",\"flextable\"))"
   echo
   FAILED=$((FAILED + 1))
 fi

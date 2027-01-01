@@ -264,11 +264,11 @@ if ($RAvailable) {
 
     Write-Log ""
 
-    Write-Log "    1. Open RStudio."
+    Write-Log "    1. Start a new R session in RStudio."
 
-    Write-Log "    2. Open this file:  code/ABTRISE_run_all.R"
+    Write-Log "    2. Run:  setwd(`"$($ProjectRoot -replace '\\', '/')`")"
 
-    Write-Log "    3. Click Source (or press Ctrl + Shift + Enter)."
+    Write-Log "    3. Run:  source(`"code/ABTRISE_run_all.R`")"
 
     Write-Log ""
 
@@ -290,9 +290,9 @@ if ($RAvailable) {
 
     Write-Log "                       `"ggplot2`",`"patchwork`",`"readr`",`"lme4`",`"glmmTMB`","
 
-    Write-Log "                       `"survival`",`"tidycmprsk`",`"epiR`",`"blandr`",`"splines`","
+    Write-Log "                       `"survival`",`"tidycmprsk`",`"epiR`",`"blandr`",`"mice`",`"sandwich`","
 
-    Write-Log "                       `"broom`",`"broom.mixed`",`"purrr`",`"scales`",`"forcats`"))"
+    Write-Log "                       `"broom`",`"broom.mixed`",`"purrr`",`"scales`",`"forcats`",`"flextable`"))"
 
     Write-Log ""
 

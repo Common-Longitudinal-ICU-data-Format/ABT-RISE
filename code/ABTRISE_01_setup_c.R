@@ -143,7 +143,7 @@ for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2026-12-31"
+SPEC_VERSION <- "2026-12-31-rules-2"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -202,27 +202,35 @@ theme_abtrise <- function(base_size = 11) {
 
 cat("-- Section 1: Loading data files\n")
 
+# Step 05 writes into each file the version of the definitions it was made with.
+read_analysis_file <- function(name) {
+  file <- read_parquet(file.path(data_dir, name), as_data_frame = FALSE)
+  if (!identical(file$metadata$definitions_version, SPEC_VERSION))
+    stop(name, " was not made with definitions version ", SPEC_VERSION, ": run steps 01 to 05 again")
+  collect(file)
+}
+
 #PP: one row per patient, per day
-df_pp_raw   <- read_parquet(file.path(data_dir, "file1_person_period.parquet"))
+df_pp_raw   <- read_analysis_file("file1_person_period.parquet")
 #hosp: one row per patient (current hospitalization)
-df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.parquet"))
+df_hosp_raw <- read_analysis_file("file2_hospitalization_level.parquet")
 
 # Step 05 ships two 28-day endpoints (docs/outcomes.md):
 #   linked       death within 28 days of intubation (sources combined, D-49).
 #                This is the outcome of the analysis plan v8 (A4).
 #   disposition  expired discharge within 28 days: the endpoint shared with CLIF Compass.
+# In both, a discharge to hospice within 28 days counts as a death on that date (rule 10, DEV-23). The versions
+# _deaths_only do not count it: they are the sensitivity, and the deaths of Analysis 3.
 # The plan's models use the linked endpoint. Its count model (A4 Part 2) needs whole
 # days, so VFD_28 is the number of complete ventilator-free days.
-if (!all(c("death_28d_linked", "days_to_death_linked", "VFD_28_linked") %in% names(df_hosp_raw)))
-  stop("File 2 has no linked 28-day endpoint: run step 05 again")
 df_hosp_raw <- df_hosp_raw %>%
-  mutate(death_28d_disposition = death_28d,
-         VFD_28_disposition    = VFD_28,
-         death_28d             = death_28d_linked,
-         VFD_28                = floor(VFD_28_linked))
-
-if (!all(c("extubation_day", "vaso_prior", "sat_screen_done", "sat_delivery_count") %in% names(df_pp_raw)))
-  stop("File 1 was made by an older version: run steps 03 to 05 again")
+  rename(death_28d_disposition             = death_28d,
+         VFD_28_disposition                = VFD_28,
+         death_28d_disposition_deaths_only = death_28d_deaths_only,
+         VFD_28_disposition_deaths_only    = VFD_28_deaths_only) %>%
+  mutate(death_28d          = death_28d_linked,
+         VFD_28             = floor(VFD_28_linked),
+         VFD_28_deaths_only = floor(VFD_28_linked_deaths_only))
 
 cat("File 1 (person-period):   ", nrow(df_pp_raw), "rows,",
     n_distinct(df_pp_raw$hospitalization_id), "hospitalizations\n")
@@ -257,7 +265,7 @@ ids_zero_vent <- ids_hosp[!ids_hosp %in% ids_pp]
 
 cat("Hospitalizations in File 1 not in File 2:", n_pp_not_hosp, "\n")
 cat("Hospitalizations in File 2 not in File 1:", n_hosp_not_pp,
-    "(zero algorithm vent days -- excluded)\n")
+    "(no ventilator day: never at risk in Analysis 3 -- excluded)\n")
 
 if (n_pp_not_hosp > 0) {
   warning("UNEXPECTED: ", n_pp_not_hosp,
@@ -316,7 +324,7 @@ waterfall <- log_step(waterfall, "1_raw_load",
                       "Raw hospitalizations loaded; zero-vent-day patients identified")
 waterfall <- log_step(waterfall, "2_zero_vent_exclusion",
                       "File2", nrow(df_hosp_raw), as.integer(n_hosp_not_pp),
-                      "Excluded hospitalizations with zero algorithm vent days")
+                      "Never at risk in Analysis 3: no ventilator day. Left out of every analysis")
 
 # --- 2.3 Impossible values check and exclusion --------------------------------
 # Flags and removes rows where key variables contain TRUE data coding errors --
@@ -489,9 +497,9 @@ cat("Median vent_day:  ", median(df_pp$vent_day,          na.rm = TRUE),
 cat("-- 2.5 Hospitalization-level file preparation\n")
 df_hosp <- df_hosp_raw %>%
   mutate(
-    # Analysis plan v8: alive at 28 d = no death within 28 days of intubation
-    survivor_28d    = as.integer(death_28d == 0),
-    alive_28d       = as.integer(death_28d == 0),
+    # Alive at 28 days = no death and no discharge to hospice within 28 days of intubation (plan v8, rule 10)
+    alive_28d             = as.integer(death_28d == 0),
+    alive_28d_deaths_only = as.integer(death_28d_linked_deaths_only == 0),
     extubation_flag = as.integer(extubation_flag),
     death_flag      = as.integer(death_flag),
     hospital_type   = as.factor(hospital_type),
@@ -511,7 +519,8 @@ death_window <- tribble(
   ~measure,                                              ~n,
   "Hospitalizations",                                    nrow(df_hosp),
   "Death recorded at any time",                          sum(df_hosp$death_flag == 1, na.rm = TRUE),
-  "Death within 28 days of intubation",                  sum(df_hosp$death_28d == 1, na.rm = TRUE),
+  "Death within 28 days of intubation",                  sum(df_hosp$death_28d_linked_deaths_only == 1, na.rm = TRUE),
+  "Death or discharge to hospice within 28 days",        sum(df_hosp$death_28d == 1, na.rm = TRUE),
   "Death after day 28",                                  sum(after_day_28),
   "Death recorded, time not usable",                     sum(df_hosp$death_flag == 1 & is.na(df_hosp$days_to_death_linked), na.rm = TRUE),
   "VFD-28 above 0 with a death after day 28",            sum(after_day_28 & df_hosp$VFD_28 > 0, na.rm = TRUE),
@@ -569,7 +578,7 @@ cat("\n")
 cat("File 2 after prep:", nrow(df_hosp), "hospitalizations\n")
 cat("Extubations:      ", sum(df_hosp$extubation_flag, na.rm = TRUE), "\n")
 cat("Deaths:           ", sum(df_hosp$death_flag,      na.rm = TRUE), "\n")
-cat("Survivors at 28d: ", sum(df_hosp$survivor_28d,    na.rm = TRUE), "\n\n")
+cat("Survivors at 28d: ", sum(df_hosp$alive_28d,       na.rm = TRUE), "\n\n")
 
 
 # =============================================================================
@@ -929,7 +938,7 @@ cc_a5 <- cc_preview(
   df_hosp, "File2", "A5_LOS_mortality",
   c("SAT_prop_final_primary", "SBT_prop_final_2min",
     "age", "sex", "CCI", "icu_type", TIME_ZERO,
-    "ICU_LOS", "death_in_hosp")
+    "ICU_LOS", "died_or_hospice")
 )
 
 # A6 SAT (File 1 -- eligible SAT days):
@@ -1009,8 +1018,13 @@ delivery_rates <- df_pp %>%
     n_SBT_eligible         = sum(SBT_eligible,           na.rm = TRUE),
     n_SBT_2min             = sum(SBT_delivered_2min,     na.rm = TRUE),
     n_SBT_5min             = sum(SBT_delivered_5min,     na.rm = TRUE),
+    n_SBT_30min            = sum(SBT_delivered_30min,    na.rm = TRUE),
     rate_SBT_2min          = round(n_SBT_2min / n_SBT_eligible * 100, 1),
     rate_SBT_5min          = round(n_SBT_5min / n_SBT_eligible * 100, 1),
+    rate_SBT_30min         = round(n_SBT_30min / n_SBT_eligible * 100, 1),
+    # Eligibility is not known: counted as not eligible, and not in the daily models of A3.
+    n_SAT_elig_unknown     = sum(SAT_elig_unknown),
+    n_SBT_elig_unknown     = sum(SBT_elig_unknown),
     SBT_2min_to_5min_ratio = round(rate_SBT_2min / rate_SBT_5min, 2),
     .groups = "drop"
   )
@@ -1065,11 +1079,16 @@ export_csv(icu_coding, "diagnostics", "icu_type_coding.csv")
 # site_has_flowsheet_sat / _sbt = TRUE if a delivery field is charted on at least one eligible day,
 # also when every entry says "no": such a site documents the trial. A site without any entry has a label
 # of 0 on every day, which would give a spurious specificity, so Analysis 2 skips it.
+# documented_days: the ventilator days of the hospital-years that chart the trial (code/helper/flowsheet.R).
 
 cat("-- 2.8 Flowsheet gate detection\n")
 
+documented_days <- lapply(c(SAT = "SAT", SBT = "SBT"), function(trial) in_documented_years(df_pp, trial))
+export_csv(bind_rows(lapply(names(documented_days), function(trial) documented_years_summary(df_pp, trial))),
+           "diagnostics", "flowsheet_documented_years.csv")
+
 site_has_flowsheet <- function(trial) {
-  any(is_charted(filter(df_pp, .data[[paste0(trial, "_eligible")]] == 1), trial, DELIVERY_FIELDS))
+  any(is_charted(filter(documented_days[[trial]], .data[[paste0(trial, "_eligible")]] == 1), trial, DELIVERY_FIELDS))
 }
 site_has_flowsheet_sat <- site_has_flowsheet("SAT")
 site_has_flowsheet_sbt <- site_has_flowsheet("SBT")
@@ -1474,14 +1493,14 @@ build_t1_rows <- function(d_all, d_sat, d_sbt, d_either,
             med_iqr(d_all$n_vent_days), med_iqr(d_sat$n_vent_days), med_iqr(d_sbt$n_vent_days),
             med_iqr(d_either$n_vent_days), indent = TRUE),
 
-  build_row("MV episodes (index ICU stay), median (IQR)",
+  build_row("Ventilation episodes (index ICU stay), median (IQR)",
             med_iqr(d_all$mv_count_in_index_icu_stay),
             med_iqr(d_sat$mv_count_in_index_icu_stay),
             med_iqr(d_sbt$mv_count_in_index_icu_stay),
             med_iqr(d_either$mv_count_in_index_icu_stay),
             indent = TRUE),
 
-  build_row("MV episodes (whole hospitalization), median (IQR)",
+  build_row("Ventilation episodes (whole hospitalization), median (IQR)",
             med_iqr(d_all$mv_count_in_whole_hospitalization),
             med_iqr(d_sat$mv_count_in_whole_hospitalization),
             med_iqr(d_sbt$mv_count_in_whole_hospitalization),
@@ -1555,17 +1574,24 @@ build_t1_rows <- function(d_all, d_sat, d_sbt, d_either,
             med_iqr(d_either$SAT_prop_final_primary),
             indent = TRUE),
 
-  build_row("SBT delivery (2-min primary, proportion of eligible days), median (IQR)",
+  build_row("SBT initiation (2 min, primary, proportion of eligible days), median (IQR)",
             med_iqr(d_all$SBT_prop_final_2min),
             med_iqr(d_sat$SBT_prop_final_2min),
             med_iqr(d_sbt$SBT_prop_final_2min),
             med_iqr(d_either$SBT_prop_final_2min),
             indent = TRUE),
 
+  build_row("SBT of at least 30 min (proportion of eligible days), median (IQR)",
+            med_iqr(d_all$SBT_prop_final_30min),
+            med_iqr(d_sat$SBT_prop_final_30min),
+            med_iqr(d_sbt$SBT_prop_final_30min),
+            med_iqr(d_either$SBT_prop_final_30min),
+            indent = TRUE),
+
   # --- OUTCOMES ---
   build_row("OUTCOMES", "", "", "", "", bold_label = TRUE),
 
-  build_row("ICU LOS (days), median (IQR)",
+  build_row("Index ICU admission LOS (days), median (IQR)",
             med_iqr(d_all$ICU_LOS), med_iqr(d_sat$ICU_LOS), med_iqr(d_sbt$ICU_LOS),
             med_iqr(d_either$ICU_LOS), indent = TRUE),
 
@@ -1578,6 +1604,13 @@ build_t1_rows <- function(d_all, d_sat, d_sbt, d_either,
             n_pct(d_sat$extubated_28d, n_sat_elig),
             n_pct(d_sbt$extubated_28d, n_sbt_elig),
             n_pct(d_either$extubated_28d, n_either),
+            indent = TRUE),
+
+  build_row("In-hospital death or hospice discharge, n (%)",
+            n_pct(d_all$died_or_hospice, n_overall),
+            n_pct(d_sat$died_or_hospice, n_sat_elig),
+            n_pct(d_sbt$died_or_hospice, n_sbt_elig),
+            n_pct(d_either$died_or_hospice, n_either),
             indent = TRUE),
 
   build_row("In-hospital death, n (%)",
@@ -1824,7 +1857,7 @@ export_png(fig_delivery, "diagnostics", "fig_delivery_rates.png")
 
 # --- 2.12 Awakening after the first primary SAT interruption of a day (descriptive) --
 
-if (any(!is.na(df_pp$awakening_4h))) {
+if (any(!is.na(df_pp$awakening_group))) {
   export_csv(awakening_summary(df_pp), "diagnostics", "SAT_awakening_summary.csv")
   export_csv(interruption_times(df_pp), "diagnostics", "SAT_interruption_times.csv")
 } else {

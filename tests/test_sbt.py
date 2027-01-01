@@ -23,6 +23,8 @@ OK = {"device_category": "imv", "peep_set": 5.0, "fio2_set": 0.4, "spo2": 96.0, 
 AC = {**OK, "mode_category": "assist control-volume control"}
 PS_MODE = {**OK, "mode_category": "pressure support/cpap"}
 PS5, PS8, PS9 = ({**PS_MODE, "pressure_support_set": x} for x in (5.0, 8.0, 9.0))
+OTHER = {**OK, "mode_category": "other"}                # on the ventilator, on neither full nor low support
+BLANK_NOT_KNOWN = P.replace(sbt__blank_ps_is_cpap=False)   # a blank pressure support stays blank, as in the Excel
 NASAL = {"device_category": "nasal cannula"}
 
 
@@ -32,14 +34,20 @@ def t(text):
     return datetime(2020, 1, int(day), *map(int, clock.split(":")))
 
 
-def result(*rows, episode_end=None, vent_day=True, p=P):
-    """The finished day for one patient. Rows are (time, what runs from then on)."""
+def tables(*rows, episode_end=None, vent_day=True):
+    """The wide table and the day table of one patient. Rows are (time, what runs from then on)."""
     wide = pl.DataFrame([{"hospitalization_id": "H1", "recorded_dttm": t(when), **state} for when, state in rows],
                         schema={"hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, **COLUMNS})
     days = pl.DataFrame(
         {"hospitalization_id": ["H1"], "hosp_id_icu_day": ["H1_day_2"], "icu_day_date": [date(2020, 1, 2)], "is_vent_day": [vent_day],
          "night_start": [t("1 22:00")], "night_end": [t("2 05:00")], "episode_end": [t(episode_end) if episode_end else None]},
         schema_overrides={"episode_end": WHEN})
+    return wide, days
+
+
+def result(*rows, p=P, **day):
+    """The finished day for one patient."""
+    wide, days = tables(*rows, **day)
     return rules.delivery(wide, rules.eligibility(wide, days, p), p).row(0, named=True)
 
 
@@ -55,13 +63,13 @@ def flags(out):
 @pytest.mark.parametrize("mode", P("sbt.controlled_modes"))
 def test_every_controlled_mode_is_eligible(mode):
     out = result(*night({**OK, "mode_category": mode}))
-    assert out["is_eligible"] and out["eligible_time"] == t("2 03:00") and out["eligibility_failure_reason"] is None
+    assert out["is_eligible"] and out["eligible_time"] == t("2 04:00") and out["eligibility_failure_reason"] is None
 
 
 @pytest.mark.parametrize("state, reason", [
     (PS9, None),
     (PS8, "no_controlled_mode"),                                   # needs more than 8
-    (PS_MODE, "no_controlled_mode"),                               # pressure support not charted
+    (PS_MODE, "no_controlled_mode"),                               # pressure support not charted: CPAP
     ({**OK, "mode_category": "other"}, "no_controlled_mode"),
     (OK, "no_controlled_mode"),                                    # mode not charted
     ({**AC, "fio2_set": 0.5, "peep_set": 8.0, "spo2": 88.0, "nee": 0.2}, None),
@@ -72,10 +80,12 @@ def test_every_controlled_mode_is_eligible(mode):
     ({**AC, "nee": None}, None),                                   # no vasopressor charted passes
     ({**AC, "nee_unconverted": True}, "unknown"),                  # a dose that is not known cannot show stability
     ({**AC, "nee": 0.21, "nee_unconverted": True}, "hemo_unstable"),   # the known doses alone are over the limit
-    ({**AC, "fio2_set": None, "peep_set": None, "spo2": None}, None),   # a respiratory value not charted passes
+    ({**AC, "fio2_set": None}, "unknown"), ({**AC, "peep_set": None}, "unknown"), ({**AC, "spo2": None}, "unknown"),   # rule 11
+    ({**AC, "fio2_set": None, "spo2": 80.0}, "resp_unstable"),     # a value that fails settles it
     ({**AC, "nee_unconverted": True, "peep_set": 8.1}, "resp_unstable"),   # a value that fails settles it
     ({**AC, "rocuronium": 5.0}, "paralytic"),
     ({**AC, "rocuronium": 5.0, "peep_set": 12.0}, "paralytic"),    # first reason in the listed order
+    ({**AC, "rocuronium": 0.0}, None),                             # a charted stop
 ])
 def test_limits(state, reason):
     out = result(*night(state))
@@ -83,8 +93,25 @@ def test_limits(state, reason):
     assert out["is_indeterminate"] == (reason == "unknown")
 
 
-@pytest.mark.parametrize("start, eligible", [("2 00:00", True), ("2 00:01", False)])
-def test_exactly_five_hours_is_enough(start, eligible):
+def test_a_paralytic_whose_entries_ended_makes_the_day_unknown():
+    """DEV-27. Also in the sensitivity in which a setting that was never charted passes."""
+    lapsed = [("1 20:00", {**AC, "rocuronium": 5.0}), ("1 21:00", AC), ("2 05:30", AC)]
+    for p in (P, P.replace(sbt__missing_values_pass=True)):
+        out = result(*lapsed, p=p)
+        assert (out["is_eligible"], out["is_indeterminate"], out["eligibility_failure_reason"]) == (False, True, "unknown")
+    unstable = [(when, {**state, "peep_set": 12.0}) for when, state in lapsed]
+    assert result(*unstable)["eligibility_failure_reason"] == "resp_unstable"
+
+
+def test_a_value_never_charted_passes_only_in_the_sensitivity():
+    """Rule 11, and the rule of the analysis plan v8."""
+    blank = {**AC, "fio2_set": None, "peep_set": None, "spo2": None}
+    assert not result(*night(blank))["is_eligible"]
+    assert result(*night(blank), p=P.replace(sbt__missing_values_pass=True))["is_eligible"]
+
+
+@pytest.mark.parametrize("start, eligible", [("1 23:00", True), ("1 23:01", False)])
+def test_exactly_six_hours_is_enough(start, eligible):
     assert result(("1 21:00", {**AC, "peep_set": 12.0}), (start, AC), ("2 08:00", AC))["is_eligible"] is eligible
 
 
@@ -100,14 +127,16 @@ def test_changing_between_controlled_and_high_pressure_support_is_not_a_break():
 
 
 @pytest.mark.parametrize("rows, eligible", [
-    ([("1 21:00", AC), ("1 22:10", PS5)], True),                   # 10 minutes of the night are enough
-    ([("1 21:00", AC), ("1 22:00", PS5)], False),                  # only before the night
-    ([("1 21:00", PS5), ("2 02:50", AC), ("2 03:00", PS5)], True), # just before the 5-hour mark (03:00)
-    ([("1 21:00", PS5), ("2 03:00", AC)], False),                  # only from the mark on
-    ([("1 21:00", {**AC, "peep_set": 12.0}), ("1 23:00", PS5)], True),  # before the 5 hours started
+    ([("1 21:00", AC), ("1 23:00", OTHER)], True),                 # exactly 60 minutes of the night
+    ([("1 21:00", AC), ("1 22:59", OTHER)], False),                # the hour before the night does not count
+    ([("1 21:00", OTHER), ("2 03:00", AC), ("2 04:00", OTHER)], True),   # right up to the 6-hour mark (04:00)
+    ([("1 21:00", OTHER), ("2 03:01", AC)], False),                # the time after the mark does not count
+    ([("1 21:00", OTHER), ("1 23:00", AC), ("1 23:40", OTHER), ("2 01:00", PS9), ("2 01:40", OTHER)], False),   # 40 + 40 minutes
+    ([("1 21:00", OTHER), ("1 23:00", AC), ("1 23:40", PS9), ("2 00:20", OTHER)], True),    # one stretch of 80 minutes
+    ([("1 21:00", {**AC, "peep_set": 12.0}), ("1 23:00", OTHER)], True),   # before the 6 hours started
 ])
-def test_the_mode_is_needed_only_some_time_before_the_mark(rows, eligible):
-    """DEV-13."""
+def test_full_support_is_needed_for_an_hour_before_the_mark(rows, eligible):
+    """DEV-13 and the study team, 2026-12-23. In the mode "other" the patient is on neither full nor low support."""
     rows = [*rows, ("2 06:00", rows[-1][1])]
     out = result(*rows)
     assert (out["is_eligible"], out["no_controlled_mode"]) == (eligible, not eligible)
@@ -115,22 +144,32 @@ def test_the_mode_is_needed_only_some_time_before_the_mark(rows, eligible):
     assert not result(*rows, p=P.replace(sbt__mode_whole_time=True))["is_eligible"]
 
 
-@pytest.mark.parametrize("support, reason", [("2 02:50", "unknown"), ("2 03:15", "no_controlled_mode")])
+@pytest.mark.parametrize("rows, reason", [
+    ([("1 21:00", AC), ("1 23:30", PS5)], "already_low_support"),  # the example of the rules document
+    ([("1 21:00", AC), ("2 03:59", PS5)], "already_low_support"),
+    ([("1 21:00", AC), ("2 04:00", PS5)], None),                   # the switch at the mark is a delivery
+    ([("1 21:00", AC), ("2 02:00", PS5), ("2 03:30", AC)], None),  # back on full support before the mark
+])
+def test_a_patient_already_on_low_support_at_the_mark_is_not_eligible(rows, reason):
+    """Rule 3: the trial had started before."""
+    rows = [*rows, ("2 09:00", rows[-1][1])]
+    out = result(*rows)
+    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (reason is None, reason)
+    assert out["already_low_support"] == (reason is not None) and not out["no_6h_window"]
+    assert result(*rows, p=P.replace(sbt__exclude_already_low_support=False))["is_eligible"]
+
+
+@pytest.mark.parametrize("support, reason", [("2 03:00", "unknown"), ("2 03:15", "no_controlled_mode")])
 def test_an_unknown_dose_does_not_move_the_mark(support, reason):
-    """Full support only from 03:15 fails the day whatever the dose was: the hours would be reached at 03:00."""
+    """Full support only from 03:15 fails the day whatever the dose was: the hours would be reached at 04:00."""
     unknown = {"nee_unconverted": True}
     out = result(("1 21:00", {**PS5, **unknown}), (support, {**AC, **unknown}), ("2 06:00", {**AC, **unknown}))
     assert (out["is_indeterminate"], out["eligibility_failure_reason"]) == (reason == "unknown", reason)
 
 
-def test_a_trial_that_starts_before_the_mark_is_not_a_delivery():
-    out = result(("1 21:00", AC), ("2 01:00", PS5), ("2 09:00", PS5))
-    assert out["is_eligible"] and out["SBT_delivery_2min_primary_failure"] == "no_switch"
-
-
 def test_each_condition_long_enough_but_not_together():
-    """PEEP is fine from 23:30, NEE until 04:15: more than 5 h each, but only 4 h 45 min together."""
-    out = result(("1 21:00", {**AC, "peep_set": 10.0}), ("1 23:30", AC), ("2 04:15", {**AC, "nee": 0.5}), ("2 06:00", AC))
+    """PEEP is fine from 22:30, NEE until 04:15: more than 5.5 h each, but only 5 h 45 min together."""
+    out = result(("1 21:00", {**AC, "peep_set": 10.0}), ("1 22:30", AC), ("2 04:15", {**AC, "nee": 0.5}), ("2 06:00", AC))
     assert out["eligibility_failure_reason"] == "too_short"
     assert not out["resp_unstable"] and not out["hemo_unstable"] and out["no_6h_window"]
 
@@ -138,7 +177,7 @@ def test_each_condition_long_enough_but_not_together():
 def test_days_that_are_not_ventilator_days():
     out = result(*night(AC), vent_day=False)
     assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "not_vent_day")
-    assert flags(out) == (None, None) and out["resp_unstable"] is None
+    assert flags(out) == (None, None) and out["resp_unstable"] is None and out["no_6h_window"] is None
 
 
 # -- delivery ------------------------------------------------------------------
@@ -146,7 +185,8 @@ def test_days_that_are_not_ventilator_days():
     (PS5, 1, None), (PS8, 1, None),
     ({**PS5, "peep_set": 8.0}, 1, None), ({**PS5, "peep_set": 8.1}, 0, "no_switch"), ({**PS5, "peep_set": None}, 0, "no_switch"),
     ({**PS_MODE, "pressure_support_set": 0.0}, 1, None),           # CPAP 5
-    (PS_MODE, 0, "no_switch"),                                     # CPAP with no charted pressure support fails
+    (PS_MODE, 1, None),                                            # no pressure support charted: CPAP (rule 4)
+    ({**PS_MODE, "peep_set": 8.1}, 0, "no_switch"), ({**PS_MODE, "peep_set": None}, 0, "no_switch"),
     ({**AC, "pressure_support_set": 5.0}, 0, "no_switch"),         # still a controlled mode
     ({**OK, "mode_name": "t-piece"}, 1, None),
     ({"device_category": "t-piece"}, 1, None),
@@ -163,6 +203,13 @@ def test_two_and_five_minutes(back, expected):
     out = result(*night(AC), ("2 09:00", PS5), (back, AC))
     assert flags(out) == expected
     assert out["SBT_delivery_5min_secondary_failure"] == (None if expected[1] else "not_held")
+
+
+@pytest.mark.parametrize("back, delivered", [("2 09:29", 0), ("2 09:30", 1)])
+def test_thirty_minutes_is_reported_beside_the_two_minutes(back, delivered):
+    """Rule 5: a trial of 3 minutes is an SBT initiation, and no SBT of the usual length."""
+    out = result(*night(AC), ("2 09:00", PS5), (back, AC))
+    assert (out["SBT_delivery_2min_primary"], out["SBT_delivery_30min"]) == (1, delivered)
 
 
 T_PIECE = {"device_category": "t-piece"}
@@ -186,7 +233,7 @@ def test_a_trial_that_moves_from_pressure_support_to_a_t_piece_goes_on():
 @pytest.mark.parametrize("full_from, delivered", [("2 08:00", 0), ("2 07:30", 1)])
 def test_blank_rows_add_no_time_to_the_full_support(full_from, delivered):
     """40 or 70 minutes of a controlled mode, then 30 minutes of blank support, then the switch."""
-    out = result(*night(AC), ("2 07:00", {**OK, "mode_category": "other"}), (full_from, AC), ("2 08:40", PS_MODE), ("2 09:10", PS5), ("2 10:00", PS5))
+    out = result(*night(AC), ("2 07:00", OTHER), (full_from, AC), ("2 08:40", PS_MODE), ("2 09:10", PS5), ("2 10:00", PS5), p=BLANK_NOT_KNOWN)
     assert (out["SBT_delivery_2min_primary_time"] == t("2 09:10")) == bool(delivered)
 
 
@@ -195,31 +242,51 @@ def test_later_switch_counts_when_the_first_was_too_short():
     assert out["SBT_delivery_2min_primary_time"] == t("2 08:00") and out["SBT_delivery_5min_secondary_time"] == t("2 10:00")
 
 
-@pytest.mark.parametrize("before, delivered", [(PS9, 1), (PS_MODE, 1), ({**PS5, "peep_set": 10.0}, 0), ({**OK, "mode_category": "other"}, 0)])
+@pytest.mark.parametrize("before, delivered", [(PS9, 1), (PS_MODE, 1), ({**PS5, "peep_set": 10.0}, 0), (OTHER, 0)])
 def test_the_row_before_must_be_full_support(before, delivered):
-    """C7: low pressure support with a high PEEP is not full support. A blank pressure support is skipped (DEV-10)."""
+    """C7: low pressure support with a high PEEP is not full support. A blank pressure support is CPAP and starts the trial (rule 4)."""
     out = result(*night(AC), ("2 08:30", before), ("2 09:00", PS5), ("2 10:00", PS5))
     assert out["SBT_delivery_2min_primary"] == delivered
     assert out["SBT_delivery_2min_primary_failure"] == (None if delivered else "not_from_high")
 
 
-@pytest.mark.parametrize("before, delivered", [(AC, 1), (PS9, 1), ({**PS5, "peep_set": 10.0}, 0), ({**OK, "mode_category": "other"}, 0)])
+@pytest.mark.parametrize("before, delivered", [(AC, 1), (PS9, 1), ({**PS5, "peep_set": 10.0}, 0), (OTHER, 0)])
 def test_blank_pressure_support_rows_are_skipped(before, delivered):
-    """DEV-10: what counts is the last support charted before the blank rows."""
-    out = result(*night(AC), ("2 08:00", before), ("2 08:20", PS_MODE), ("2 08:40", PS_MODE), ("2 09:00", PS5), ("2 10:00", PS5))
+    """DEV-10, without rule 4: what counts is the last support charted before the blank rows."""
+    out = result(*night(AC), ("2 08:00", before), ("2 08:20", PS_MODE), ("2 08:40", PS_MODE), ("2 09:00", PS5), ("2 10:00", PS5), p=BLANK_NOT_KNOWN)
     assert out["SBT_delivery_2min_primary"] == delivered
     assert out["SBT_delivery_2min_primary_time"] == (t("2 09:00") if delivered else None)
 
 
+def test_blank_pressure_support_at_a_high_peep_is_skipped_too():
+    """Rule 4 needs a PEEP within the CPAP limit. Above it the support is not known, and DEV-10 applies."""
+    out = result(*night(AC), ("2 08:20", {**PS_MODE, "peep_set": 10.0}), ("2 09:00", PS5), ("2 10:00", PS5))
+    assert out["SBT_delivery_2min_primary_time"] == t("2 09:00")
+
+
 def test_blank_pressure_support_fails_with_the_excel_rule():
-    p = P.replace(sbt__skip_blank_ps_before_switch=False)
+    p = BLANK_NOT_KNOWN.replace(sbt__skip_blank_ps_before_switch=False)
     out = result(*night(AC), ("2 08:30", PS_MODE), ("2 09:00", PS5), ("2 10:00", PS5), p=p)
     assert out["SBT_delivery_2min_primary_failure"] == "not_from_high"
 
 
+@pytest.mark.parametrize("after, delivered", [
+    (PS5, 1), (AC, 1),                                             # charted low next, or never charted before the next mode
+    (PS9, 0), ({**PS_MODE, "pressure_support_set": 12.0}, 0),      # the patient was on high support all along
+])
+def test_blank_pressure_support_is_cpap_unless_a_high_one_is_charted_next(after, delivered):
+    """Rule 4."""
+    rows = [*night(AC), ("2 09:00", PS_MODE), ("2 11:00", after), ("2 12:00", after)]
+    out = result(*rows)
+    assert out["SBT_delivery_2min_primary"] == delivered
+    assert out["SBT_delivery_2min_primary_time"] == (t("2 09:00") if delivered else None)
+    excel = result(*rows, p=BLANK_NOT_KNOWN)
+    assert excel["SBT_delivery_2min_primary_time"] == (t("2 11:00") if after is PS5 else None)
+
+
 def test_switch_at_the_moment_of_eligibility_counts():
-    out = result(("1 21:00", AC), ("2 03:00", PS5), ("2 05:00", PS5))
-    assert out["is_eligible"] and out["SBT_delivery_2min_primary_time"] == t("2 03:00")
+    out = result(("1 21:00", AC), ("2 04:00", PS5), ("2 05:00", PS5))
+    assert out["is_eligible"] and out["SBT_delivery_2min_primary_time"] == t("2 04:00")
 
 
 def test_switch_before_midnight_may_finish_after_midnight():
@@ -242,10 +309,35 @@ def test_t_piece_that_ends_the_episode_still_counts():
     assert flags(out) == (1, 1)
 
 
+def test_a_day_is_unknown_when_only_the_missing_value_decides_that_the_trial_began_too_early():
+    """SpO2 is first charted at 23:00. Known: the hours are complete at 05:00, after the switch at 04:15. If SpO2 was good
+    before 23:00 they were complete at 04:00, and the switch is a delivery (DEV-19, DEV-25)."""
+    rows = [("1 21:00", {**AC, "spo2": None}), ("1 23:00", AC), ("2 04:15", PS5), ("2 09:00", AC)]
+    out = result(*rows)
+    assert (out["is_eligible"], out["is_indeterminate"], out["eligibility_failure_reason"]) == (False, True, "unknown")
+    assert (out["eligible_time"], out["SBT_delivery_2min_primary"]) == (None, None)
+    known = result(*[(when, {**state, "spo2": 80.0} if state["spo2"] is None else state) for when, state in rows])
+    assert (known["is_indeterminate"], known["eligibility_failure_reason"]) == (False, "already_low_support")
+
+
 # -- switches in the YAML, CONSORT --------------------------------------------------
 def test_hours_come_from_the_yaml():
     rows = [("1 21:00", AC), ("2 03:30", {**AC, "peep_set": 12.0}), ("2 06:00", PS5)]
-    assert result(*rows)["is_eligible"] and not result(*rows, p=P.replace(sbt__eligibility_hours=6))["is_eligible"]
+    assert result(*rows, p=P.replace(sbt__eligibility_hours=5))["is_eligible"] and not result(*rows)["is_eligible"]
+
+
+def test_the_sensitivity_definitions():
+    """5.5 hours in the night, without a charted SpO2, then a switch at 09:00."""
+    def columns(state):
+        wide, days = tables(("1 21:00", state), ("2 03:30", {**state, "peep_set": 12.0}), ("2 06:00", state), ("2 09:00", {**PS5, "spo2": state["spo2"]}),
+                            ("2 10:00", PS5))
+        return rules.sensitivities(wide, days, P).row(0, named=True)
+    known, blank = columns(AC), columns({**AC, "spo2": None})
+    assert (blank["SBT_elig_unknown_5h"], blank["SBT_elig_unknown_missing_ok"]) == (True, False)
+    assert not known["SBT_elig_unknown_5h"]
+    assert (known["SBT_eligible_5h"], known["SBT_delivered_2min_5h"]) == (True, 1)
+    assert (known["SBT_eligible_missing_ok"], known["SBT_delivered_2min_missing_ok"]) == (False, None)   # still 6 hours
+    assert (blank["SBT_eligible_5h"], blank["SBT_delivered_2min_5h"]) == (False, None)                   # one change at a time
 
 
 def test_consort_adds_up():
@@ -256,7 +348,7 @@ def test_consort_adds_up():
     nodes = rules.consort_nodes(days, cohort_rules.day_box, P)
     doc = consort.diagram("sbt_days", "t", "S", [cohort_rules.day_box("vent_days", "v", days.filter("is_vent_day")), *nodes], {}, "v")
     by_id = {n["id"]: [x["n"] for x in n["lines"]] for n in doc["nodes"]}
-    assert by_id["not_eligible"] == [2, 0, 0, 0, 1, 1, 0]
+    assert by_id["not_eligible"] == [2, 0, 0, 0, 1, 1, 0, 0]
     assert by_id["eligible"][0] == 2 and by_id["SBT_delivery_2min_primary"] == [1, 1, 0, 0]
 
 

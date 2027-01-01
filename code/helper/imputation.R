@@ -41,7 +41,7 @@ fill_gaps <- function(data, targets, predictors, copies, seed) {
 
 PATIENT_TARGETS <- c("age", "sex", "CCI", "SOFA_bl", "FiO2_bl", "PEEP_bl", "vaso_bl", "sedation_bl", "icu_type")
 PATIENT_PREDICTORS <- c("SAT_prop_final_primary", "SBT_prop_final_2min", "alive_28d", "VFD_28", "event_fg",
-                        "hazard_extubated", "hazard_died", "ICU_LOS", "death_in_hosp", "SOFA_mean", "FiO2_mean", "PEEP_mean", "hospital_id")
+                        "hazard_extubated", "hazard_died", "ICU_LOS", "died_or_hospice", "SOFA_mean", "FiO2_mean", "PEEP_mean", "hospital_id")
 
 # A survival time predicts through the event and the cumulative hazard at that time (Nelson-Aalen), one for each kind
 # of event, as White and Royston (2009) and Bonneville (2022) recommend over the time itself.

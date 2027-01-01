@@ -65,6 +65,14 @@ def test_in_hospital_death(category, death, died):
     assert rules.death_columns(row, P)["death_in_hosp"].to_list() == [died]
 
 
+@pytest.mark.parametrize("category, death, counts", [("Hospice", None, 1), ("Expired", None, 1), ("Home", None, 0), ("Home", t(20), 0)])
+def test_died_or_discharged_to_hospice(category, death, counts):
+    """Rule 10, the outcome of Analysis 5. A death long after a live discharge does not count."""
+    row = frame([{"hospitalization_id": "H1", "intubation_time": t(3, 2), "discharge_dttm": t(3, 18),
+                  "discharge_category": category, "death_dttm": death}], "intubation_time", "discharge_dttm", "death_dttm")
+    assert rules.death_columns(row, P)["died_or_hospice"].to_list() == [counts]
+
+
 def day_table(resp, icu_start, icu_end, p=P, **stay):
     members, _, index = follow(resp, [(icu_start, icu_end)], p, **stay)
     vent = rules.first_episode(index, resp, members, p).drop("admission_dttm", strict=False)
@@ -88,17 +96,37 @@ def test_five_ventilated_hours_after_intubation(start, first):
     assert status(days)[1] == first
 
 
-@pytest.mark.parametrize("stop, last", [(t(4, 3), "vent_day"), (t(4, 2), "extubated_in_night")])
-def test_five_ventilated_hours_before_extubation(stop, last):
+@pytest.mark.parametrize("stop, last", [(t(4, 5), "vent_day"), (t(4, 4), "extubated_in_night"), (t(4, 2), "extubated_in_night")])
+def test_a_vent_day_is_still_ventilated_at_the_end_of_the_night(stop, last):
+    """Rule 6: an extubation at 04:00 belongs to the day before."""
     resp = resp_table(hourly(t(1, 8), stop, "imv"), hourly(stop, t(5, 12), "nasal cannula"))
     _, days = day_table(resp, t(1, 8), t(5, 12))
     assert status(days) == ["not_ventilated", "vent_day", "vent_day", last, "not_ventilated"]
 
 
+@pytest.mark.parametrize("stop, last", [(t(4, 3), "vent_day"), (t(4, 2), "extubated_in_night")])
+def test_five_ventilated_hours_are_enough_without_rule_6(stop, last):
+    resp = resp_table(hourly(t(1, 8), stop, "imv"), hourly(stop, t(5, 12), "nasal cannula"))
+    _, days = day_table(resp, t(1, 8), t(5, 12), P.replace(night_window__outcome_until_night_end=False))
+    assert status(days)[3] == last
+
+
+def test_ventilator_settings_charted_after_the_death_make_no_ventilator_day():
+    """Died on day 4 at 04:00, charted on the ventilator until 06:00: the last ventilator day is day 3, which holds the death."""
+    _, days = day_table(resp_table(hourly(t(1, 8), t(4, 6), "imv")), t(1, 8), t(4, 6), discharge=t(4, 4), category="Expired")
+    assert days.filter(pl.col("day_status") == "vent_day")["icu_day_date"].max() == t(3).date()
+
+
+def test_a_tube_charted_out_after_the_death_is_no_extubation():
+    resp = resp_table(hourly(t(1, 8), t(4, 6), "imv"), hourly(t(4, 6), t(4, 8), "nasal cannula"))
+    vent, _ = day_table(resp, t(1, 8), t(4, 8), discharge=t(4, 4), category="Expired")
+    assert vent.select("extubation_time", "device_after_extubation", "extubation_target").row(0) == (None, None, "none")
+
+
 def test_nights_outside_the_icu_count():
     # Ventilated in the ward from day 1, in the ICU only from day 3 to day 4.
     resp = resp_table(hourly(t(1, 8), t(6, 12), "imv"), hourly(t(6, 12), t(7), "nasal cannula"))
-    _, days = day_table(resp, t(3, 8), t(4, 12))
+    _, days = day_table(resp, t(3, 8), t(4, 12), P.replace(cohort__extubation_in_icu=False))
     assert days.sort("icu_day")["icu_day"].to_list() == [-1, 0, 1, 2, 3, 4]
     assert status(days) == ["not_ventilated"] + ["vent_day"] * 5
 
@@ -141,10 +169,42 @@ def imv(*periods):
 
 @pytest.mark.parametrize("icu_out, kept", [(t(2, 14), 1), (t(2, 13), 0)])
 def test_six_continuous_icu_hours_between_intubation_and_outcome(icu_out, kept):
-    members, nodes, _ = follow(imv((t(2, 2), t(3, 12))), [(t(2, 8), icu_out)])
+    members, nodes, _ = follow(imv((t(2, 2), t(3, 12))), [(t(2, 8), icu_out)], P.replace(cohort__extubation_in_icu=False))
     assert members.height == kept
     lines = {x["id"]: x["n"] for n in nodes for x in n["lines"]}
     assert lines["short_icu_imv"] == 1 - kept
+
+
+@pytest.mark.parametrize("after, icu_out, kept", [
+    ("nasal cannula", t(3, 13), 1), ("nasal cannula", t(3, 10), 0),   # extubated at 12:00, in the ICU or after it
+    ("trach collar", t(3, 10), 1), (None, t(3, 10), 1),               # tracheostomy, or ventilated until the discharge
+])
+def test_an_extubation_must_be_in_the_icu(after, icu_out, kept):
+    """R13: the PI in the meeting of 2026-12-23."""
+    resp = resp_table(hourly(t(2, 2), t(3, 12), "imv"), hourly(t(3, 12), t(3, 15), after) if after else [])
+    members, nodes, _ = follow(resp, [(t(2), icu_out)], discharge=t(3, 18))
+    assert members.height == kept
+    lines = {x["id"]: x["n"] for n in nodes for x in n["lines"]}
+    assert (lines["extubated_outside_icu"], lines["short_icu_imv"]) == (1 - kept, 0)
+
+
+@pytest.mark.parametrize("device, flag, read_as", [
+    ("other", 0, None), ("trach collar", 0, None), ("trach collar", 1, "trach collar"), ("nasal cannula", 0, "nasal cannula")])
+def test_a_device_that_says_nothing_is_skipped(device, flag, read_as):
+    """V2. Another patient has a charted tracheostomy, so the site uses the flag."""
+    resp = resp_table(hourly(t(2), t(2, 1), device, trach=flag), hourly(t(2), t(2, 1), "imv", trach=1, patient="H2"))
+    resp = resp.with_columns(device_name=pl.lit("name at the site"))
+    out = rules.known_devices(resp, P).filter(pl.col("hospitalization_id") == "H1")
+    assert out["device_category"].to_list() == [read_as]
+    assert out["device_name"].to_list() == ["name at the site" if read_as else None]
+
+
+def test_a_trach_collar_counts_from_the_first_flag_and_at_a_site_without_the_flag():
+    before_and_after = resp_table(hourly(t(2), t(2, 1), "trach collar"), hourly(t(2, 1), t(2, 2), "imv", trach=1),
+                                  hourly(t(2, 2), t(2, 3), "trach collar")).with_columns(device_name=pl.lit(None, pl.Utf8))
+    assert rules.known_devices(before_and_after, P)["device_category"].to_list() == [None, "imv", "trach collar"]
+    no_flag = before_and_after.with_columns(tracheostomy=pl.lit(None, pl.Boolean))
+    assert rules.known_devices(no_flag, P)["device_category"].to_list() == ["trach collar", "imv", "trach collar"]
 
 
 def test_two_short_icu_stays_do_not_add_up():
@@ -167,12 +227,15 @@ def test_a_second_ventilation_does_not_replace_a_short_first_one():
 @pytest.mark.parametrize("after, stay, outcome, when", [
     ("nasal cannula", {}, "extubated", t(3, 12)),
     ("trach collar", {}, "tracheostomy", t(3, 12)),
-    (None, dict(discharge=t(3, 18), died=t(3, 17), category="Expired"), "died on ventilator", t(3, 17)),
-    (None, dict(discharge=t(3, 18), died=t(3), category="Expired"), "died on ventilator", t(3, 11)),
+    (None, dict(discharge=t(3, 18), died=t(3, 17), category="Expired"), "died on ventilator", t(3, 18)),   # one time of death everywhere
+    (None, dict(discharge=t(3, 18), died=t(3), category="Expired"), "died on ventilator", t(3, 18)),       # recorded as a date
     (None, dict(discharge=t(3, 18)), "discharged on ventilator", t(3, 18)),
+    (None, dict(discharge=t(3, 18), died=t(12), category="Expired"), "died on ventilator", t(3, 18)),   # recorded nine days late
     (None, dict(discharge=t(9)), "end not charted", t(3, 11)),
     (None, dict(discharge=t(3, 18), died=t(4, 8)), "died on ventilator", t(4, 8)),                 # 14 h after a live discharge
     (None, dict(discharge=t(3, 18), died=t(2, 5)), "discharged on ventilator", t(3, 18)),          # 37 h before it: cannot be right
+    (None, dict(discharge=t(3, 4), category="Expired"), "died on ventilator", t(3, 4)),            # still charted after the death
+    ("nasal cannula", dict(discharge=t(3, 10), category="Expired"), "died on ventilator", t(3, 10)),   # tube out after it
 ])
 def test_outcome_of_the_ventilation(after, stay, outcome, when):
     parts = [hourly(t(2, 2), t(3, 12), "imv")] + ([hourly(t(3, 12), t(3, 15), after)] if after else [])
@@ -235,6 +298,17 @@ def test_medication_units_lists_every_incoming_unit():
     assert rows["vasopressin"]["target_unit"] == "u/min"
     assert rows["propofol"]["incoming_units"] == "(missing)" and rows["propofol"]["n_rows_not_converted"] == 1
     assert rows["milrinone"]["incoming_units"] == "not charted at site"
+
+
+def test_a_flowsheet_value_of_a_few_patients_is_not_listed():
+    from helper.cohort_tables import charting_matrix
+    values = ["Yes"] * 10 + ["called the family"]
+    rows = pl.DataFrame({"hospitalization_id": [f"H{i}" for i in range(11)], "recorded_dttm": [t(3)] * 11,
+                         "assessment_category": ["sat_delivery_performed"] * 11, "categorical_value": values,
+                         "numerical_value": [None] * 11, "text_value": [None] * 11},
+                        schema_overrides={"numerical_value": pl.Float64, "text_value": pl.Utf8})
+    out = charting_matrix(rows, P, "site").row(by_predicate=pl.col("assessment_category") == "sat_delivery_performed", named=True)
+    assert out["raw_values"] == "Yes (10); [values in fewer than 10 hospitalizations] (1)"
 
 
 @pytest.mark.parametrize("intubated, status_of_day", [((22, 30), "vent_day"), ((0, 30), "intubated_in_night")])

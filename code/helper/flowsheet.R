@@ -25,6 +25,57 @@ add_flowsheet_columns <- function(days, trial) {
   days
 }
 
+# ---- the hospital-years that chart the trial ----------------------------------------
+# Decision of the team, 2026-11-11 and 2026-12-02 (D-61): a hospital-year counts when at least 10% of its hospitalizations
+# have any field of the trial charted on a ventilator day. In the other years an empty chart says nothing about the care.
+# The year is that of the intubation. SAT and SBT are judged apart.
+MIN_PCT_DOCUMENTED <- 10
+
+# Days without a hospital cannot be placed in a hospital-year, and are left out. At a site that names no hospital at all,
+# the site is the hospital.
+with_hospital <- function(days) if (all(is.na(days$hospital_id))) days else filter(days, !is.na(hospital_id))
+
+hospital_years <- function(days, trial) {
+  with_hospital(days) %>%
+    group_by(hospital_id, year = format(as.Date(vent_start_date), "%Y"), hospitalization_id) %>%
+    summarise(documented = any(.data[[paste0("flowsheet_", trial, "_documented")]] == "yes"), .groups = "drop") %>%
+    group_by(hospital_id, year) %>%
+    summarise(n_hospitalizations = n(), pct_documented = 100 * mean(documented), .groups = "drop") %>%
+    mutate(used = pct_documented >= MIN_PCT_DOCUMENTED)
+}
+
+in_documented_years <- function(days, trial) {
+  days %>%
+    mutate(year = format(as.Date(vent_start_date), "%Y")) %>%
+    semi_join(filter(hospital_years(days, trial), used), by = c("hospital_id", "year")) %>%
+    select(-year)
+}
+
+# For the shared folder: per hospital, how many years and hospitalizations stay.
+documented_years_summary <- function(days, trial) {
+  hospital_years(days, trial) %>%
+    group_by(hospital_id = as.character(hospital_id)) %>%
+    summarise(n_years = n(), n_years_used = sum(used), n_hospitalizations_used = sum(n_hospitalizations[used]),
+              n_hospitalizations = sum(n_hospitalizations), .groups = "drop") %>%
+    mutate(trial = trial, min_pct_documented = MIN_PCT_DOCUMENTED, .before = 1) %>%
+    mutate(n_hospitalizations_no_hospital = n_distinct(days$hospitalization_id) - n_distinct(with_hospital(days)$hospitalization_id))
+}
+
+# ---- completion: eligible days on which any field of the trial was charted ------------
+# The label flowsheet_<trial> is 0 on a day without any entry, so it cannot show whether the day was charted.
+flowsheet_completion <- function(days, trial, by = character(0)) {
+  days %>%
+    filter(.data[[paste0(trial, "_eligible")]] == 1) %>%
+    mutate(entered = .data[[paste0("flowsheet_", trial, "_documented")]] == "yes",
+           positive = .data[[paste0("flowsheet_", trial)]] == 1) %>%
+    group_by(across(all_of(by))) %>%
+    summarise(trial = trial, n_eligible_days = n(), n_hospitalizations = n_distinct(hospitalization_id),
+              n_flowsheet_entered = sum(entered), n_flowsheet_missing = sum(!entered),
+              pct_completed = round(100 * mean(entered), 1),
+              n_flowsheet_pos = sum(positive), n_flowsheet_neg = sum(entered & !positive),
+              pct_pos_among_entered = round(100 * mean(positive[entered]), 1), .groups = "drop")
+}
+
 # ---- coverage: share of eligible days with something charted -----------------------
 flowsheet_coverage <- function(days, trial) {
   count <- function(d, hospital) {
