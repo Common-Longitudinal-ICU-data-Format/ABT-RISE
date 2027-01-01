@@ -2,6 +2,8 @@
 
 Scope: step 01 (cohort), step 02 (wide table), step 03 (SAT), step 04 (SBT) and step 05 (File 1 and File 2 for R).
 
+[decisions-for-review.md](decisions-for-review.md) sets each clinical decision beside its evidence and the recorded team meeting that agreed it, and lists what still needs the team's review.
+
 The Excel files are the reference, and the team document "SAT/SBT definitions: final rules" (2026-12-23) comes after them: `ABTRISE_engineer_handoff_v8.xlsx` (IDs such as P8, 1.18, C1)
 and `SBTSAP_Analysis_Plan_v8.xlsx`. The code follows them unless a deviation is listed in section 1.
 Line numbers for every row are in `variable_crosswalk.csv`. All counts are from the synthetic

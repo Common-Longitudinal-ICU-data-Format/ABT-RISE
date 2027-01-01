@@ -2,6 +2,8 @@
 
 For the data scientist who wrote the original code and who reviews, maintains and reruns it.
 
+**To review the changes of 2027-01-01:** start with [decisions-for-review.md](decisions-for-review.md), section 3, then read part C here.
+
 - **Part A** is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
 - **Part C** holds the PI decisions of 2027-01-01 (log, D-69 to D-77), in pull request 9. They change the main SBT rule and the outcome of Analysis 3, so the definitions version is `2027-01-01-rules-4`.

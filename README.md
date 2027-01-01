@@ -30,6 +30,7 @@ Validate a rule-based algorithm that finds spontaneous awakening trials (SAT) an
 | Document | Read it for |
 |---|---|
 | [Outcome definitions](docs/outcomes.md) | How survival, ventilator-free days and the sensitivity definitions are calculated |
+| [Decisions for review](docs/decisions-for-review.md) | **Start here to review.** Each clinical decision with its evidence and the team meeting that agreed it, what the PI decided alone, and what each reviewer should check |
 | [Decision log](docs/DECISION_LOG.md) | Every decision of the study, and every departure from the analysis plan, with its reason |
 | [Variable crosswalk](docs/variable_crosswalk.csv) | Each variable of the analysis plan, its column and the line of code that makes it |
 | [Changes in Python](docs/changes-python.md), [changes in R](docs/changes-r.md) | What changed in December 2026, and why |

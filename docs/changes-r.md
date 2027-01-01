@@ -2,6 +2,8 @@
 
 For the study statistician, who wrote analysis plan v8 and the original R scripts.
 
+**To review the changes of 2027-01-01:** start with [decisions-for-review.md](decisions-for-review.md), section 4, then read sections 1.0, 2.2 and 2.9 here.
+
 - **"Before"** means commit `0882f68`.
 - **"Now"** means commit `4959b92`, the study version on `main`. It holds pull request 6 (commit `2e8538f`) and pull request 7, the follow-up to the team document "SAT/SBT definitions: final rules" of 2026-12-23, called "rules document" here. **(new)** marks a change of the follow-up. Two changes came after that commit: the correction of `pearson_r` (section 2.5) and the sensitivity S9 (section 5.1).
 - **(2027-01-01)** marks a change from the PI decisions of 2027-01-01 (log, D-69 to D-77). They came after that commit, and before anyone had seen a result of Analysis 3. Section 2.9 lists them, and the definitions version is now `2027-01-01-rules-4`.
