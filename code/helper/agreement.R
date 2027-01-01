@@ -3,6 +3,15 @@
 # Every metric follows from the four cells of a 2x2 table: TP, TN, FP and FN, with the flowsheet as the reference.
 # The functions take a matrix with these four columns and one row per table, and work on all rows at once.
 # tests/test_outcomes.R checks them against a calculation that reads every day again.
+#
+# Why, with sources (PMID):
+#   - The days of one hospitalization are not independent, so whole hospitalizations are drawn again in the
+#     bootstrap (Genders 2012, PMID 23093680). The interval takes its correction from the jackknife
+#     (Carpenter 2000, PMID 10797513).
+#   - Kappa depends on how often a trial is charted, so it is read beside sensitivity and specificity
+#     (McHugh 2012, PMID 23092060).
+#   - A flowsheet that is charted on some days only biases sensitivity and specificity: verification bias
+#     (Begg 1983, PMID 6871349). Hence only hospital-years that chart it are used (code/helper/flowsheet.R).
 
 # One row per day, with a 1 in its cell. ref and idx are 0 or 1.
 day_cells <- function(ref, idx) {

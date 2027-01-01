@@ -1,6 +1,13 @@
 """File 1 (one row per ventilator day) and File 2 (one row per hospitalization) for the R scripts.
 
 Crosswalk: 1.1-1.26 and 2.1-2.22. Polars in, polars out. Column names follow the Excel; R reads them by name, so the order is not fixed.
+
+Why, in clinical terms:
+  - Ventilator-free days count from the last liberation, need 48 hours off the ventilator, and are 0 after a
+    death by day 28 (Yehya 2019, PMID 31034248; Schoenfeld 2002, PMID 12163791).
+  - A discharge to hospice within 28 days counts as a death on that date (Prescott 2025, PMID 40202753).
+  - Trials are also counted up to a landmark, so that no trial after the start of follow-up can count
+    (immortal time: Hernan 2016, PMID 27237061).
 """
 from typing import NamedTuple
 
@@ -9,7 +16,8 @@ import polars as pl
 from helper.cohort import death_before_discharge, linked_death
 from helper.localtime import instant
 from helper.params import Params
-from helper.trials import DAY, ID
+from helper.sbt import DELIVERY as sbt_minutes
+from helper.trials import DAY, ID, minutes
 
 
 class Definition(NamedTuple):
@@ -46,12 +54,13 @@ SENSITIVITY = [
     Definition("SBT", "2min_5h", "SBT_delivered_2min_5h", "SBT_eligible_5h"),
     Definition("SBT", "2min_missing_ok", "SBT_delivered_2min_missing_ok", "SBT_eligible_missing_ok"),
     Definition("SBT", "2min_paralytic_24h", "SBT_delivered_2min_paralytic_24h", "SBT_eligible_paralytic_24h"),
-    Definition("SBT", "2min_peep5", "SBT_delivered_2min_peep5", "SBT_eligible_peep5"),
+    Definition("SBT", "2min_trial_peep5", "SBT_delivered_2min_trial_peep5", "SBT_eligible"),   # the eligible days of the main rule (D-72)
+    Definition("SBT", "2min_night_peep5", "SBT_delivered_2min_night_peep5", "SBT_eligible_night_peep5"),
 ]
 DEFINITIONS = PLAN + SENSITIVITY
 OTHER_ELIGIBLE = sorted({d.eligible for d in SENSITIVITY} - {d.eligible for d in PLAN})
 OTHER_UNKNOWN = ["SAT_elig_unknown_dex_ok", "SAT_elig_unknown_5h", "SAT_elig_unknown_paralytic_24h", "SAT_elig_unknown_sedative",
-                 "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h", "SBT_elig_unknown_peep5"]
+                 "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h", "SBT_elig_unknown_night_peep5"]
 AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb"]
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]
 PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "peep_prior", "NEE_prior": "nee_prior",
@@ -76,7 +85,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
     The sensitivities with other eligible days have their own mark.
     The awakening columns stay null on days without a primary SAT (1.23-1.25).
     """
-    trial = {"sat": sat, "sbt": sbt}
+    trial = ("sat", "sbt")
     from_sbt = [d.day_flag for d in DEFINITIONS if d.trial == "SBT"] + [c for c in OTHER_ELIGIBLE + OTHER_UNKNOWN if c.startswith("SBT")]
     days = (
         sat.filter("is_vent_day")
@@ -102,7 +111,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
         *(pl.when(pl.any_horizontal(pl.col([f"{t}_{f}_raw" for f in FIELDS]).is_not_null()))
           .then(pl.lit("yes")).otherwise(pl.lit("missing")).alias(f"flowsheet_{t.upper()}_documented") for t in trial),
         (pl.col("outcome") == 2).fill_null(False).cast(pl.Int8).alias("extubated"),
-        # 1.18 gives a death on the same day priority. These two do not: the 12-hour rule in R decides.
+        # 1.18 gives a death on the same day priority. These two do not: Analysis 3 looks at the 48 hours after the extubation.
         pl.col("extubation_day", "died_today").fill_null(False).cast(pl.Int8),
         *(pl.col(source).alias(name) for name, source in PRIOR.items()),
         # A vasopressor ran at a dose that is not known: NEE_prior does not show it.
@@ -173,8 +182,8 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
     """The 28-day outcomes: by the discharge category alone, and with the linked time of death (*_linked).
 
     For survival and VFD a discharge to hospice counts as a death on the discharge date (rule 10), unless
-    death.hospice_counts_as_death is false. The times to an event count deaths only, as Analysis 3 does:
-    days_to_death_linked, liberation_event and the states, which end at a live discharge.
+    death.hospice_counts_as_death is false. The times to an event count deaths only: days_to_death_linked,
+    liberation_event and the states, which end at a live discharge. Analysis 3 has its own rule (helper/first_extubation.py).
     Use all confirmed IMV episodes including tracheostomies. Only observed transitions enter the states.
     """
     start, left = pl.col("intubation_time"), pl.col("discharge_dttm")
@@ -251,16 +260,13 @@ DEATHS_ONLY = ["death_28d", "VFD_28", "death_28d_linked", "VFD_28_linked"]
 
 
 def deaths_only(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """The 28-day outcomes when a discharge to hospice is a live discharge: a sensitivity, and the deaths of Analysis 3."""
+    """The 28-day outcomes when a discharge to hospice is a live discharge: a sensitivity."""
     summary, _ = outcomes(episodes, cohort, p.replace(death__hospice_counts_as_death=False))
     return summary.select(ID, pl.col(DEATHS_ONLY).name.suffix("_deaths_only"))
 
 
 def window_exposures(days: pl.DataFrame, cohort: pl.DataFrame, trial: str, p: Params) -> pl.DataFrame:
     """Freeze each exposure at confirmation, including the duration required for the signal."""
-    from helper.sbt import DELIVERY as sbt_minutes
-    from helper.trials import minutes
-
     start = pl.col("intubation_time")
     source = "intubation_time_instant" if "intubation_time_instant" in cohort.columns else "intubation_time"
     zone = cohort.schema[source].time_zone
@@ -288,7 +294,10 @@ def window_exposures(days: pl.DataFrame, cohort: pl.DataFrame, trial: str, p: Pa
 
 def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.DataFrame,
           first: pl.DataFrame, outcome: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """2.1-2.22: every hospitalization of the cohort, also those without a ventilator day (R drops them)."""
+    """2.1-2.22: every hospitalization of the cohort, also those without a ventilator day (R drops them).
+
+    `outcome` holds the 28-day outcomes and the A3_ columns of Analysis 3.
+    """
     trial_windows = window_exposures(sat, cohort, "SAT", p).join(
         window_exposures(sbt, cohort, "SBT", p), on=ID, how="full", coalesce=True)
     windows = [name for name in trial_windows.columns if name != ID]
@@ -321,6 +330,8 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
             "death_time_conflict", "death_28d_linked", "days_to_death_linked", "VFD_28_linked", "discharge_dttm", "index_imv_hours",
             *(pl.lit(v).alias(k) for k, v in flowsheet.items()),
             pl.col("^.*_deaths_only$"), "death_in_hosp", "died_or_hospice", "discharge_category",
+            # Analysis 3: how the first ventilation ended, by the main rule and by each check (helper/first_extubation.py)
+            "imv_outcome", pl.col("^A3_.*$"),
             pl.col("intubation_time").alias("intubation_dttm"), "extubation_method",
             hours_since_intubation.alias("hours_to_first_SBT_elig"),
             "SOFA_24h", "FiO2_24h", "PEEP_24h", "vaso_24h", "sedation_24h",

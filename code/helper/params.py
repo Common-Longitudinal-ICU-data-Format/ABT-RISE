@@ -74,7 +74,11 @@ def validate(p: Params) -> None:
         problems.append("sensitivity.paralytic_off_hours: the columns are named *_paralytic_24h, so it must be 24, "
                         "and medications.carry_hours must not be longer")
     if p("sensitivity.peep_max") != 5:
-        problems.append("sensitivity.peep_max: the columns are named *_peep5, so it must be 5")
+        problems.append("sensitivity.peep_max: the columns are named *_trial_peep5 and *_night_peep5, so it must be 5")
+    if (p("first_extubation.cancel_hours"), p("first_extubation.cancel_hours_long")) != (48, 168) \
+            or p("first_extubation.reintubation_hours") != [48, 168] or p("first_extubation.follow_up_days") != 28:
+        problems.append("first_extubation: the columns are named *_48h and *_7d and R follows 28 days, "
+                        "so the windows must be 48 and 168 hours and the follow-up 28 days")
     unknown = set(p("cleaning.clifpy_outlier_tables")) - set(p("clif_tables"))
     if unknown:
         problems.append(f"cleaning.clifpy_outlier_tables: {sorted(unknown)} not in clif_tables")

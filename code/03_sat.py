@@ -58,7 +58,8 @@ def _(P, PHI, pl, versions):
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
                  "gcs_total", "fio2_set", "peep_set", "nee_unconverted", "expiry_row"]
-        + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics"))
+        + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")
+    ).sort("hospitalization_id", "recorded_dttm")   # the rules need this order
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])

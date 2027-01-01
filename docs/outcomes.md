@@ -18,11 +18,42 @@ A discharge to hospice counts as follows (rule 10 of the team document of 2026-1
 
 | Analysis | Discharge to hospice | Deaths only |
 |---|---|---|
-| A3, live extubation | Not a death: the patient leaves the ICU alive, and the date of the death is often not known | This is the primary |
+| A3, first extubation | Counts with the deaths (D-73): on the ventilator it is a competing event on the discharge date, and within 48 hours after the first extubation that extubation does not count. No count of deaths changes | Check `hospice_never`: censored on the ventilator, ignored after the extubation (`A3_outcome_checks_coefs.csv`) |
 | A4, alive at 28 days and VFD-28 | A death on the discharge date, when within 28 days of intubation | Sensitivity: `*_deaths_only` columns, `A4_deaths_only_coefs.csv` |
 | A5, mortality | An event at any time (`died_or_hospice`) | Sensitivity: `death_in_hosp`, `A5_mortality_deaths_only_coefs.csv` |
 
-Any recorded death (`death_flag`) stays the third version of A5. `liberation_event` and the ventilation states count deaths only, as Analysis 3 does.
+Any recorded death (`death_flag`) stays the third version of A5. `liberation_event` and the ventilation states count deaths only.
+
+## Analysis 3: the end of the first ventilation
+
+PI decisions of 2027-01-01 (D-73 to D-77). The outcome is the first extubation in the study hospital within 28 days that is not followed by death or by a discharge to hospice within 48 hours. Anything that makes it impossible is a competing event. Step 05 decides the ending of each hospitalization (`code/helper/first_extubation.py`) and writes it to File 2 as `A3_ending`, `A3_event` and `A3_time`, in days from the intubation.
+
+| Ending (`A3_ending`) | Event | Time |
+|---|---|---|
+| `extubated` | The event | The extubation |
+| `extubation, then death`; `extubation, then hospice` | Competing: the extubation does not count | The extubation |
+| `died on ventilator` | Competing | The death |
+| `hospice on ventilator` | Competing | The discharge |
+| `tracheostomy` | Competing | The tracheostomy |
+| `tracheostomy not charted`: left the hospital on the ventilator, not for an acute hospital or hospice | Competing | The discharge |
+| `transferred on ventilator`: left for another acute hospital | Competing | The discharge |
+| `end not charted`: the last ventilator record is more than 24 hours before the death or the discharge (D-45) | Censored | That record |
+| `on ventilator at day 28`: whatever happened later | Censored | Day 28 |
+
+The ending is empty when the discharge category does not close the stay and no extubation within 28 days is seen. A patient who leaves the hospital alive and has no recorded death is alive: `a3_death_records_<site>.csv` counts these patients and shows whether the site sees deaths after a discharge. The 48 hours look beyond day 28 for an extubation on day 27 or 28.
+
+The daily models take the same rule: an extubation that does not count is no event and ends the rows (`extub_live`, `ended_today`). Every other ending only ends the rows.
+
+Four checks change one thing each, and the three models are fitted again on the same rows (`A3_outcome_checks_coefs.csv`, D-74):
+
+| Check | What changes |
+|---|---|
+| `every_extubation` | Every extubation counts, whatever follows it (rules document of 2026-12-23) |
+| `7d` | Death or hospice within 7 days of the extubation |
+| `hospice_never` | A discharge to hospice never counts: censored on the ventilator, ignored after the extubation (the rule before D-73) |
+| `transfers_censored` | Leaving for another acute hospital on the ventilator ends the follow-up |
+
+A reintubation is not part of the outcome. `a3_reintubation_<site>.csv` describes it for every first extubation, and the model of final liberation in section 4.7 needs 48 hours off the ventilator.
 
 ## Statistical interpretation
 
@@ -36,7 +67,7 @@ The analysis plan v8 (SBTSAP_Analysis_Plan_v8.xlsx, 2026-12-08) decides the mode
 
 ### Sensitivity definitions of the trials
 
-S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57), S9 from a PI decision of 2026-12-31 (D-63), and S10 from the team meeting of 2026-11-18 (D-67). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one thing changed.
+S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57), S9 from a PI decision of 2026-12-31 (D-63), and S10 and S11 from the team meeting of 2026-11-18 and a PI decision of 2027-01-01 (D-67, D-72). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one thing changed.
 
 | Label | What changes | File 1 | Used in |
 |---|---|---|---|
@@ -47,15 +78,16 @@ S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D
 | S5 | 5 hours of eligibility instead of 6, both trials. A trial can then start from 03:00 on, not 04:00 | `SAT_delivered_primary_5h`, `SBT_delivered_2min_5h` | A2 to A5 |
 | S6 | S1 on days with a sedative running in the night | `SAT_delivered_modified_sedative` | A2 to A5 |
 | S7 | A setting that was never charted passes, as in the Excel | `SBT_delivered_2min_missing_ok` | A2 to A5 |
-| S8 | SAT: an extubation within 30 minutes after the stop counts as delivered | `SAT_delivered_or_extubated` | A4 and A5 only |
+| S8 | SAT: an extubation within 30 minutes after the stop counts as delivered | `SAT_delivered_or_extubated` | A rate only, in `delivery_rates_by_hospital.csv` (D-76) |
 | S9 | A paralytic without a charted stop counts as off 24 hours after its last entry, both trials. Without this limit, eligibility stays unknown until the next entry | `SAT_delivered_primary_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | A2 to A5 |
-| S10 | A PEEP limit of 5 in place of 8, for the night, the trial and CPAP | `SBT_delivered_2min_peep5` | A2 to A5 |
+| S10 | A trial needs a PEEP of at most 5, also on CPAP, or a T-piece. The eligible days are those of the main rule, and a day whose only trial ran at a PEEP of 6 to 8 stays in, without a trial | `SBT_delivered_2min_trial_peep5` | A2 to A5 |
+| S11 | The night needs a PEEP of at most 5 in place of 8. The trial is that of the main rule | `SBT_delivered_2min_night_peep5` | A2 to A5 |
 
-In Analysis 3 the discrete-time model runs S1 to S7, S9 and S10. The Cox and Fine–Gray models use the primary definitions only.
+In Analysis 3 the discrete-time model runs S1 to S7 and S9 to S11. The Cox and Fine–Gray models use the primary definitions only.
 
-S8 has no daily model: the extubation would be part of the exposure and the outcome at once.
+S8 has no model: the extubation would be part of the exposure and of the outcome at once, and it drives the ventilator-free days and the stay.
 
-An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7, S9 and S10 have other eligible days, so they leave out their own unknown days (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_peep5`).
+An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, the ventilator was in the mode category Other, whose support and PEEP cannot be read (D-71), or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7, S9 and S10 have other eligible days, so they leave out their own unknown days (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_peep5`).
 
 ### Which flowsheet days count
 
@@ -75,7 +107,7 @@ For the descriptive multistate sensitivity, the [Aalen–Johansen approach](http
 
 The limits of the A6 risk-adjusted rates hold for the given reference rate: they carry the uncertainty of the hospital effect, not of the rate itself.
 
-Points that the plan lists as open. The statistician advises, and the PI decides: the clock for the day-level models (ordinal ventilator day or elapsed days), the 12-hour rule for a live extubation (which uses `extubation_day`, not the plan's `extubated`, D-55), the reference patient and risk-standardized rates in A6, and how finer ICU types map to the plan's five (D-54).
+Points that the plan lists as open. The statistician advises, and the PI decides: the clock for the day-level models (ordinal ventilator day or elapsed days), the reference patient and risk-standardized rates in A6, and how finer ICU types map to the plan's five (D-54).
 
 ## Synthetic checks
 

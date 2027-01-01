@@ -116,12 +116,13 @@ The unit is the hospitalization. The rules apply in this order. `consort_cohort_
 | SAT-eligible | For 6 hours in a row in that night: ventilated, on a continuous sedative or opioid, and no paralytic. When the entries of a paralytic end without a charted stop, eligibility is "unknown". |
 | SAT delivered, primary | After the 6 hours are complete, all sedatives and opioids are stopped and stay off for at least 30 minutes on the ventilator. Ketamine and dexmedetomidine must be off too. |
 | SAT delivered, modified | The same, but opioids may keep running. |
-| SBT-eligible | For 6 hours in a row in that night: ventilated, no paralytic, FiO2 at most 0.5, PEEP at most 8, SpO2 at least 88% and vasopressor dose at most 0.2 mcg/kg/min of norepinephrine equivalents. Also at least 60 unbroken minutes of full support before the 6 hours are complete, and not already on low support at that moment. |
+| SBT-eligible | For 6 hours in a row in that night: ventilated, no paralytic, FiO2 at most 0.5, PEEP at most 8 (APRV never passes), SpO2 at least 88% and vasopressor dose at most 0.2 mcg/kg/min of norepinephrine equivalents. Also at least 60 unbroken minutes of full support before the 6 hours are complete, and not already on low support at that moment. |
 | SBT initiation, primary | After the 6 hours are complete, a switch to low support that lasts at least 2 minutes, right after at least 60 unbroken minutes of full support. Results for 5 and 30 minutes are reported beside it. |
-| Full support | A controlled mode, or pressure support above 8. |
-| Low support | Pressure support at most 8 with PEEP at most 8, CPAP at most 8, or a T-piece. The pressure support/CPAP mode with no pressure support charted counts as CPAP, unless pressure support above 8 is charted next in the same stretch. |
-| Not known | FiO2, PEEP or SpO2 never charted, a vasopressor at an unknown dose, or a paralytic whose entries ended without a charted stop: SBT eligibility is "unknown". An unknown day is a third group: it is left out of the eligible days, and is not reported as ineligible. |
+| Full support | A controlled mode, volume support, APRV, pressure support above 8, or the pressure support mode with a PEEP above 8. |
+| Low support | Pressure support at most 8 with PEEP at most 8, CPAP at most 8, or a T-piece, also when CLIF 2.1 records it as the mode Blow by on a ventilator. The pressure support/CPAP mode with no pressure support charted counts as CPAP, unless pressure support above 8 is charted next in the same stretch. |
+| Not known | FiO2, PEEP or SpO2 never charted, the mode Other (its support and PEEP cannot be read), a vasopressor at an unknown dose, or a paralytic whose entries ended without a charted stop: SBT eligibility is "unknown". An unknown day is a third group: it is left out of the eligible days, and is not reported as ineligible. |
 | Awakening | Within 4 hours after the first primary SAT of a day: awake on the ventilator (RASS 0 or higher), extubated before waking up was charted, or not awake. |
+| First extubation, the outcome of Analysis 3 | The first extubation in the study hospital within 28 days, unless death or a discharge to hospice follows within 48 hours. Death, a discharge to hospice on the ventilator, a tracheostomy and leaving the hospital on the ventilator are competing events. |
 | Survival and ventilator-free days at 28 days | Counted from intubation. A discharge to hospice within 28 days counts as a death. |
 
 Every threshold and list is in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). **Do not change this file at a site.** All sites must use the same values, and each run records them.
@@ -145,8 +146,9 @@ In `output_to_share/`, `<site>` is your `site_name`:
 | `dose_conversion_counts_<site>.csv`, `medication_units_<site>.csv`, `dose_entry_gaps_<site>.csv` | Medication checks |
 | `diagnosis_code_formats_<site>.csv`, `analysis_files_columns_<site>.csv` | Diagnosis formats, and how complete each analysis column is |
 | `before_eligibility_<site>.csv` | What happened before a patient was first eligible for an SAT or SBT |
+| `a3_endings_<site>.csv`, `a3_death_records_<site>.csv`, `a3_trials_followed_<site>.csv`, `a3_reintubation_<site>.csv` | How the first ventilation ended, the limits of the death records, what followed a trial, and reintubation after the first extubation (Analysis 3) |
 | `export_metadata_<site>.json` | Code version, settings and run time |
-| `sat_standard/`, `sbt_both_stabilities/` | Table 1, rates per hospital and agreement with the flowsheet |
+| `sat_standard/`, `sbt_both_stabilities/` | Table 1, rates per hospital and agreement with the flowsheet. For the SBT also `sbt_rule_counts_<site>.csv`: the days that each rule for the modes and the PEEP moves |
 | `diagnostics/` | R: Table 1, missing data, exclusions, model records, and `<site>_flowsheet_documented_years.csv` |
 | `A2_criterion/`, `A3_tte_outcomes/`, `A4_VFD_outcomes/`, `A5_mort_outcomes/`, `A6_benchmark_outcomes/` | R: `models/`, `tables/` and `figures/` of each analysis. `tables/` can be empty. |
 
@@ -280,7 +282,7 @@ The script runs seven steps and stops at the first one that fails:
 
 A complete run ends with `Passed: 7 / 7`. The console output is also saved as `run_log_<date>_<time>.log` in the project folder.
 
-**Run time.** The R step fills gaps in covariates 20 times and fits most models 20 times. macOS and Linux use up to 8 cores, Windows uses one. A large site should plan for hours, and longer on Windows.
+**Run time.** The R step fills gaps in covariates 20 times and fits most models 20 times. macOS and Linux use up to 8 cores, Windows uses one. A machine with more cores and enough memory can use them: set `ABTRISE_CORES` before the run, for example `ABTRISE_CORES=16 ./run_all.sh`. Each core holds its own copy of the data. A large site should plan for hours, and longer on Windows.
 
 **One step again.** Run the step that failed, then every step after it:
 

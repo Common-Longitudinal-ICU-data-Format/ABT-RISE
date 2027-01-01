@@ -4,6 +4,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 
 - **Part A** is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
+- **Part C** holds the PI decisions of 2027-01-01 (log, D-69 to D-77), in pull request 9. They change the main SBT rule and the outcome of Analysis 3, so the definitions version is `2027-01-01-rules-4`.
 
 How to review one change: read its row in the table, open the function named under "Where", then run the test.
 
@@ -18,14 +19,14 @@ Words used here:
 
 - **Eligible time**: the moment at which the conditions have held for enough hours in a row during the night.
 - **Followed ventilation**: the first ventilation in the ICU, from intubation to its outcome. Only its days are ventilator days.
-- **Low support**: the settings that count as an SBT. **Full support**: a controlled mode, or pressure support above 8.
+- **Low support**: the settings that count as an SBT. **Full support**: a controlled mode, volume support, APRV, pressure support above 8, or the pressure support mode with a PEEP above 8 (C1).
 - **Lapse**: a dose had no newer entry for 12 hours, so it no longer counts as running.
 - **Excel**: analysis plan v8. **Log**: [DECISION_LOG.md](DECISION_LOG.md), where the DEV and D numbers are explained. **PI**: principal investigator.
 - **Rules document**: "SAT/SBT definitions: final rules" of the study team, 2026-12-23.
 
 The changes in R are in [changes-r.md](changes-r.md).
 
-Contents: [summary](#1-summary) · [pipeline map](#2-map-of-the-pipeline) · [what to rerun](#3-what-to-rerun) · [columns](#4-new-and-changed-columns) · [example patient](#5-one-made-up-patient) · [part A](#6-part-a-merged-in-pull-request-6) · [part B](#7-part-b-this-follow-up) · [open points](#8-open-points) · [references](#9-references)
+Contents: [summary](#1-summary) · [pipeline map](#2-map-of-the-pipeline) · [what to rerun](#3-what-to-rerun) · [columns](#4-new-and-changed-columns) · [example patient](#5-one-made-up-patient) · [part A](#6-part-a-merged-in-pull-request-6) · [part B](#7-part-b-this-follow-up) · [part C](#8-part-c-pi-decisions-of-2027-01-01) · [open points](#9-open-points) · [references](#10-references)
 
 ## 1. Summary
 
@@ -93,6 +94,19 @@ R, V and S are the numbers of the work list for this follow-up. P1 to P3 are dec
 | P7 | Sensitivity: a PEEP limit of 5 in place of 8 for the SBT | definition (added) | D-67 |
 | P8 | Counts of what happened before a patient was first eligible | output (added) | D-68 |
 
+### Part C: PI decisions of 2027-01-01
+
+| Id | Change | Kind | Log |
+|---|---|---|---|
+| C1 | Full support also holds volume support, APRV, and the pressure support mode with a PEEP above 8 | definition | D-69 |
+| C2 | The mode category Blow by on a ventilator is a T-piece | definition | D-70 |
+| C3 | APRV never passes the PEEP limit. In the mode category Other the eligibility is not known | definition | D-71 |
+| C4 | Two PEEP sensitivities in place of one: the trial alone, and the night alone | definition (changed) | D-72 |
+| C5 | Step 05 decides how the first ventilation ended, for Analysis 3 | definition | D-73, D-74, D-77 |
+| C6 | Counts of what each new rule does, and a reintubation table | output (added) | D-75 |
+| C7 | S8 has a rate and no model | R only | D-76 |
+| C8 | Each rule says why, with the PubMed ID of its source. The search for stretches no longer sorts the table on every call | comments, robustness | none |
+
 ## 2. Map of the pipeline
 
 Every step is a marimo file with little logic. The rules are in `code/helper/`, the numbers and lists in `config/abtrise_params.yaml`. "Private" is `output_phi/` (patient rows, never shared). "Shared" is `output_to_share/` (counts only).
@@ -104,15 +118,15 @@ Every step is a marimo file with little logic. The rules are in `code/helper/`, 
 | 02b `02b_sofa.py` | `cohort`, `cohort_days`, `clif_cohort/` | `sofa_days`, `sofa_first_hours` | nothing | `sofa.py` |
 | 03 `03_sat.py` | `cohort`, `cohort_days`, `wide_dataset`, `assessments_cohort`, `sofa_days` | `sat_standard/sat_day_level`: one row per calendar day | SAT flow diagram, Table 1, rates, agreement | `sat.py`, `trials.py` |
 | 04 `04_sbt_both.py` | As step 03, without `sofa_days`, plus the day file of step 03 | `sbt_both_stabilities/sbt_day_level` | The same for SBT | `sbt.py`, `trials.py`, `trial_contract.py` |
-| 05 `05_analysis_dataset.py` | `cohort`, both day files, `wide_dataset`, `resp_waterfall_cohort`, `sofa_first_hours` | `analysis/file1_person_period`, `analysis/file2_hospitalization_level`, `analysis/imv_states` | `analysis_files_columns_<site>.csv`, `before_eligibility_<site>.csv` | `analysis_files.py`, `reports.py` |
+| 05 `05_analysis_dataset.py` | `cohort`, both day files, `wide_dataset`, `resp_waterfall_cohort`, `sofa_first_hours` | `analysis/file1_person_period`, `analysis/file2_hospitalization_level`, `analysis/imv_states` | `analysis_files_columns_<site>.csv`, `before_eligibility_<site>.csv`, and the four `a3_*_<site>.csv` of C6 | `analysis_files.py`, `first_extubation.py`, `reports.py` |
 
 Private files are parquet. Steps 03 and 04 also put a copy of their day file under `output_phi/analysis/` for R.
 
-New modules since `0882f68`: `comorbidity.py`, `localtime.py`, `sofa.py` and `trial_contract.py`. The last one is shared with the CLIF Compass project: both repositories hold the same file. Change it in both, or in neither.
+New modules since `0882f68`: `comorbidity.py`, `first_extubation.py` (part C), `localtime.py`, `sofa.py` and `trial_contract.py`. The last one is shared with the CLIF Compass project: both repositories hold the same file. Change it in both, or in neither.
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2026-12-31-rules-3`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-4`: never pool results of two versions.
 
 - Step 01 now reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
 - Part B changes step 01 again: cohort (R13), ventilator days (R6), devices (V2), limits (V6) and Charlson (V7).
@@ -165,7 +179,9 @@ Part B:
 | `SBT_eligible_missing_ok`, `SBT_delivered_2min_missing_ok` | 0/1 | The Excel rule: a value never charted passes | new, R11 |
 | `SAT_eligible_paralytic_24h`, `SAT_delivered_primary_paralytic_24h`, `SBT_eligible_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | 0/1 | A paralytic without a charted stop counts as off 24 hours after its last entry | new, P3 |
 | `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_paralytic_24h` | 0/1 | The days that are still unknown with that limit | new, P3 |
-| `SBT_eligible_peep5`, `SBT_delivered_2min_peep5`, `SBT_elig_unknown_peep5` | 0/1 | The SBT with a PEEP limit of 5 in place of 8 | new, P7 |
+| `SBT_delivered_2min_trial_peep5` | 0/1 | The SBT when the trial needs a PEEP of at most 5, on the eligible days of the main rule (`SBT_eligible`) | new, C4. Replaces the `*_peep5` columns of P7 |
+| `SBT_eligible_night_peep5`, `SBT_delivered_2min_night_peep5`, `SBT_elig_unknown_night_peep5` | 0/1 | The SBT when the night needs a PEEP of at most 5 | new, C4 |
+| `SBT_eligible`, `SBT_elig_unknown`, every `SBT_delivered_*` | as now | Other values: C1, C2 and C3 change the main rule | values, C1 to C3 |
 | `SAT_eligible_sedative`, `SAT_delivered_modified_sedative` | 0/1 | Only eligible days with a sedative in the night (`opioid_only` is false) | new, S |
 | `SAT_delivered_or_extubated` | 0/1 | Primary SAT, or extubated within 30 minutes after all drugs stopped | new, S |
 | `NEE_prior_mean`, `NEE_prior_max` | number | Mean and maximum NEE of the day before | new, V5 |
@@ -214,7 +230,11 @@ Part B:
 | `SAT_prop_final_dex_ok`, `SAT_prop_final_primary_5h`, `SAT_prop_final_modified_sedative`, `SAT_prop_final_or_extubated` | 0 to 1 | Proportion for each SAT sensitivity, over its own eligible days | new, R1, R9, S |
 | `SBT_prop_final_30min`, `SBT_prop_final_2min_5h`, `SBT_prop_final_2min_missing_ok` | 0 to 1 | The same for the SBT | new, R5, R9, R11 |
 | `SAT_prop_final_primary_paralytic_24h`, `SBT_prop_final_2min_paralytic_24h` | 0 to 1 | The same with the 24-hour limit for a paralytic | new, P3 |
-| `SBT_prop_final_2min_peep5` | 0 to 1 | The same with the PEEP limit of 5 | new, P7 |
+| `SBT_prop_final_2min_trial_peep5`, `SBT_prop_final_2min_night_peep5` | 0 to 1 | The same for the two PEEP sensitivities | new, C4. Replace `SBT_prop_final_2min_peep5` |
+| `imv_outcome` | text | How the first ventilation ended, as step 01 found it: extubated, tracheostomy, died on ventilator, discharged on ventilator, end not charted | new, C5 |
+| `A3_ending` | text | The ending that Analysis 3 uses (C5) | new, C5 |
+| `A3_event`, `A3_time`, `A3_extubation_cancelled` | text, days, true/false | extubated, competing or censored; its time from the intubation; and whether the first extubation does not count | new, C5 |
+| `A3_event_<check>`, `A3_time_<check>`, `A3_extubation_cancelled_<check>` | the same | The same for each check: `every_extubation`, `7d`, `hospice_never`, `transfers_censored` | new, C5 |
 
 The new definitions have no proportion before each day, no landmark column and no 28-day column. `days_to_death_linked` stays the time of the death itself. It is empty for a patient sent to hospice without a recorded death, also when `death_28d_linked` is 1.
 
@@ -418,7 +438,7 @@ The search for a trial and the outcome window have different ends. The search en
 
 - **Before:** only `extubated`, which is 0 when the patient died on the same date.
 - **Now:** `extubation_day` is 1 in that case too. `extubated` keeps the definition of the Excel (row 1.18).
-- **Why:** R counts an extubation as live by a 12-hour rule, not by the calendar day (D-55, point 1).
+- **Why:** R decides by the hours after the extubation whether it counts, not by the calendar day (D-55, point 1). Since part C the window is 48 hours and step 05 decides (C5).
 - **Where:** `trials.py`: `day_outcome`. `analysis_files.py`: `file1`.
 - **Switch:** use `extubated`.
 - **Columns:** `extubation_day`.
@@ -559,7 +579,7 @@ Part A names the tests of commit `2e8538f`. Part B renamed or replaced some of t
   - The death is the linked one of A12. Before, it was the recorded time.
 - **Why:** rules document. An extubation soon after midnight often had no ventilator day to belong to (DEV-03). King 2026 also gives an extubation in the early morning to the day before.
 - **Where:** `trials.py`: `day_outcome`. `cohort.py`: `icu_days`, and `linked_death` (moved out of `outcomes`).
-- **In R:** `plan.R` uses this `died_today`. It also counts a terminal extubation (death within 12 hours) as a death on the day of the extubation.
+- **In R:** `plan.R` uses this `died_today`. Since part C an extubation that does not count ends the rows on its day like a death (`ended_today`, C5).
 - **Switch:** `night_window.outcome_until_night_end: false`. The linked death stays.
 - **Columns:** number of rows of File 1, `vent_day`, `extubated`, `extubation_day`, new `died_today`, `n_vent_days`, all proportions and means.
 - **Test:** `test_sat.py`: `test_a_day_runs_until_the_end_of_the_next_night`, `test_the_day_of_death_is_the_linked_death_of_file_2`, `test_five_ventilated_hours_are_enough_without_rule_6`. `test_cohort.py`: `test_a_vent_day_is_still_ventilated_at_the_end_of_the_night`.
@@ -582,7 +602,7 @@ Done in part A: see A11. Nothing to review except the hospice rule (R10).
 ### R10. Hospice counts as a death
 
 - **Before:** a discharge to hospice was a live discharge.
-- **Now:** within 28 days of intubation it counts as a death on the discharge date. The mortality of Analysis 5 is `died_or_hospice`: death in hospital, or discharge to hospice at any time. Analysis 3 stays with deaths only.
+- **Now:** within 28 days of intubation it counts as a death on the discharge date. The mortality of Analysis 5 is `died_or_hospice`: death in hospital, or discharge to hospice at any time. Analysis 3 stayed with deaths only until part C (C5).
 - **Why:** rules document.
 - **Where:** `analysis_files.py`: `outcomes`, `deaths_only` (new). `cohort.py`: the function that sets the death flags.
 - **Switch:** `death.hospice_counts_as_death: false`. It does not change `died_or_hospice`.
@@ -758,6 +778,8 @@ Labels only, no value changes. In Python (`reports.py`: `TABLE1`, `table1`) the 
 
 ### P7. A PEEP limit of 5, as a sensitivity
 
+Replaced by C4 in part C, which splits it in two.
+
 - **Before:** a PEEP limit of 8 only.
 - **Now:** the main rule is the same. The new sensitivity `peep5` has a limit of 5 for the 6 hours of the night, for the trial and for CPAP.
 - **Why:** team meeting of 2026-11-18 (D-67). Sites differ in the PEEP they use by default, so the rate of eligible days can change much at some of them.
@@ -790,7 +812,111 @@ Two errors of commit `2e8538f` with a recorded death time are corrected in part 
 - `trials.day_outcome`: a wrong death record on the date of extubation set `extubated` to 0 (R6).
 - `cohort.follow_ventilation`: with an expired discharge and a much later death record, a patient who died on the ventilator got the outcome "end not charted". The first ventilation now ends at the same linked death that File 2 uses: the discharge time of an expired patient, whatever was recorded (D-52). So the last ventilator day also holds the death. Nothing charted after it counts: ventilator settings make no ventilator day, and a tube charted out is no extubation (`first_episode`). Cases in `test_cohort.py` cover it.
 
-## 8. Open points
+## 8. Part C: PI decisions of 2027-01-01
+
+The PI made these decisions on 2027-01-01, before anyone had seen a result of Analysis 3. The log has the reasons and the rules they replace (D-69 to D-77). C1 to C3 change the main SBT rule and C5 the outcome of Analysis 3, so every file must be made again.
+
+### C1. Full support: volume support, APRV, and a PEEP above that of a trial
+
+- **Before:** full support was a controlled mode (AC-VC, pressure control, PRVC, SIMV) or pressure support above 8. Pressure support 5 with a PEEP of 10 was neither full nor low support.
+- **Now:** the modes volume support and APRV are full support too, and so is the pressure support mode with a PEEP above that of a trial (8, or the CPAP limit), whatever the pressure support. A step from a PEEP of 10 to 5 on pressure support 5 is therefore a trial. AVAPS is not full support. A T-piece and the mode category Other never are.
+- **Why:** D-69. None of these are the settings of a trial.
+- **Where:** `sbt.py`: `full_support`, `trial_peep_max`.
+- **Switch:** `sbt.controlled_modes`.
+- **Columns:** every SBT column.
+- **Note:** CLIF 2.1 has no category for APRV. CLIF Compass also counts AVAPS.
+- **Test:** `test_sbt.py`: `test_the_row_before_must_be_full_support`, `test_every_controlled_mode_is_eligible`, `test_limits`.
+
+### C2. The mode category Blow by is a T-piece
+
+- **Before:** a T-piece was read from the device category and from the site's mode name (A8). The mode category Blow by was not read, so a ventilator row in it was neither full nor low support.
+- **Now:** on a ventilator device it is a T-piece in every rule: it is a trial, a patient on it when the hours are reached is already on low support, and it is never full support, whatever pressure support is carried forward on the row. Blow by as a device is oxygen off the ventilator and is not read.
+- **Why:** D-70. CLIF 2.1 records a T-piece on a ventilator this way.
+- **Where:** `sbt.py`: `on_t_piece_mode`, `low_support`, `full_support`.
+- **Switch:** `sbt.t_piece_modes: []`.
+- **Columns:** every SBT column, at a site that charts T-pieces this way.
+- **Test:** `test_sbt.py`: `test_what_counts_as_low_support`, `test_blow_by_on_the_ventilator_is_a_t_piece_in_the_night_too`, `test_blow_by_is_not_read_without_its_setting`.
+
+### C3. APRV never passes the PEEP limit, and the mode Other is not known
+
+- **Before:** the PEEP column was read in every mode. In APRV it can hold the low pressure, often 0, so a patient on heavy support passed the limit. The mode category Other was neither full nor low support, and its PEEP counted as charted.
+- **Now:**
+  - A row in a mode without a PEEP (`sbt.modes_without_peep`: APRV) never passes the PEEP limit, also in the sensitivity in which a value never charted passes.
+  - In a mode that does not say what the ventilator does (`sbt.unreadable_modes`: Other) the support and the PEEP are not known, whatever is charted. FiO2 and SpO2 are still read, and a value that fails settles the day. A day that fails only for such rows is not eligible and not ineligible: `is_indeterminate`, reason `unknown`. This also holds when the hour of full support is there only if Other was full support.
+  - A row in Other is never low support and never the full support before a switch.
+- **Why:** D-71.
+- **Where:** `sbt.py`: `respiratory_stable`, `support_unknown`, `in_mode`, `eligibility`, `started_from_full_support`.
+- **Switch:** the two lists in the YAML. Empty lists give the rule before.
+- **Columns:** `SBT_eligible`, `SBT_elig_unknown` and what follows from them. New in the day file: `mode_without_peep` and `unreadable_mode`, true when such a mode ran in the night.
+- **Note:** a CLIF 2.1 site charts APRV as Other. Its days with APRV in the night become unknown and leave the daily models. `sbt_rule_counts_<site>.csv` counts them (C6).
+- **Test:** `test_sbt.py`: `test_a_day_that_fails_only_for_the_mode_other_is_not_known`, `test_the_mode_other_stays_unknown_when_a_value_never_charted_passes`, `test_the_mode_other_is_unknown_when_full_support_is_needed_all_night`, `test_aprv_is_full_support_and_never_passes_the_peep_limit`.
+
+### C4. Two PEEP sensitivities in place of one
+
+- **Before:** `peep5` (P7) had a limit of 5 for the night, the trial and CPAP at once.
+- **Now:**
+  - `trial_peep5` (S10): a trial needs a PEEP of at most 5, also on CPAP, or a T-piece. The eligible days are those of the main rule. A day whose only trial ran at a PEEP of 6 to 8 stays eligible, without a trial. A step from a PEEP of 8 to 5 on low pressure support is a trial here, because of C1.
+  - `night_peep5` (S11): the night needs a PEEP of at most 5. The trial is that of the main rule.
+- **Why:** D-72. A sensitivity should change one thing.
+- **Where:** `sbt.py`: `sensitivities`, `stricter_trial`. `analysis_files.py`: `SENSITIVITY`.
+- **Switch:** `sensitivity.peep_max` must stay 5, because the column names end in `_peep5`.
+- **Columns:** the `*_trial_peep5` and `*_night_peep5` columns of File 1 and File 2. The `*_peep5` columns of P7 are gone.
+- **Test:** `test_sbt.py`: `test_a_peep_limit_of_5_for_the_night_or_for_the_trial`, `test_a_step_from_peep_8_to_5_on_low_pressure_support_is_a_trial_with_the_limit_of_5`, `test_a_night_on_low_support_at_peep_8_adds_no_day_to_the_limit_of_5`.
+
+### C5. How the first ventilation ended, for Analysis 3
+
+- **Before:** R built the events of Analysis 3 from the death: an extubation was live unless the patient died within 12 hours after it. A discharge to hospice did not count, and a patient with a tracheostomy or one who left on the ventilator was censored.
+- **Now:** step 05 decides the ending of each hospitalization, and File 2 carries it.
+  - The outcome is the first extubation within 28 days that is not followed by the linked death, or by a discharge to hospice, within 48 hours.
+  - Competing events: death on the ventilator, a discharge to hospice on the ventilator, an extubation that does not count, a tracheostomy, leaving the hospital on the ventilator for anything but an acute hospital or hospice (a tracheostomy that was not charted), and leaving for another acute hospital.
+  - Censored: the end of the ventilation was not charted (at the last ventilator record, D-45), and anything after day 28.
+  - Empty: the discharge category does not close the stay, and no extubation within 28 days is seen.
+  - Every time is exact, in days from the intubation. An extubation that does not count has the time of the extubation. The 48 hours look beyond day 28.
+  - Four checks change one thing each (`checks`): `every_extubation`, `7d`, `hospice_never`, `transfers_censored`.
+- **Why:** D-73, D-74, D-77.
+- **Where:** `first_extubation.py`: `ending`, `event`, `time`, `endings`, `checks`, `file2_columns`. `05_analysis_dataset.py`. `analysis_files.py`: `file2`. A check is the same settings with one value changed (`checks`), as every sensitivity is.
+- **Switch:** section `first_extubation` of the YAML: `cancel_hours`, `hospice_counts`, `transfer_competes`, `follow_up_days`. The windows must stay 48 and 168 hours and the follow-up 28 days, because of the column names and the R scripts.
+- **Columns:** new `imv_outcome`, `A3_ending`, `A3_event`, `A3_time`, `A3_extubation_cancelled`, and the last three for each check. No 28-day outcome and no count of deaths changes.
+- **Note:** a death recorded long before a live discharge is not used (A12), so it cannot cancel an extubation. A patient sent home without a recorded death is alive.
+- **In R:** `plan.R`: `episode_events` gives the columns the names of the models. The third level of `event_fg` is `competing`.
+- **Test:** `test_first_extubation.py`: `test_how_the_first_ventilation_ended`, `test_each_check_changes_one_thing`, `test_an_extubation_on_day_27_looks_beyond_day_28`, `test_without_a_discharge_category_that_closes_the_stay_only_an_extubation_is_known`.
+
+### C6. Counts of what each rule does, and a reintubation table
+
+All are counts for the shared folder. No model reads them. Small counts are shown as they are: review them before sharing.
+
+| File | Step | What it holds |
+|---|---|---|
+| `sbt_both_stabilities/sbt_rule_counts_<site>.csv` | 04 | Days and hospitalizations: not eligible for the PEEP limit alone; APRV in the night; unknown with the mode Other in the night; a trial at a PEEP of 6 to 8 only; already on low support at a PEEP of 6 to 8; a trial found only by Blow by |
+| `a3_endings_<site>.csv` | 05 | Hospitalizations by ending, for the main rule and for 7 days, with and without an SBT on any day |
+| `a3_death_records_<site>.csv` | 05 | First extubations that count, followed by a live discharge within 7 days and no recorded death; and recorded deaths after a live discharge (0 means the site sees no death outside the hospital) |
+| `a3_trials_followed_<site>.csv` | 05 | Trials of the rules, trials found only by Blow by, and flowsheet trials: how many were followed within 48 hours by death or hospice, or by a first extubation that does not count |
+| `a3_reintubation_<site>.csv` | 05 | Every first extubation in three groups by the 24 hours before it: an SBT was counted; no new SBT, but already on trial settings when the hours of the night were reached; neither. Reintubated within 48 hours, died or sent to hospice within 48 hours without a reintubation, neither, and reintubated within 7 days |
+
+- **Why:** D-75.
+- **Where:** `sbt.py`: `rule_flags`, `rule_counts`. `first_extubation.py`: `ending_counts`, `discharged_alive`, `trials_followed`, `before_extubation`, `reintubation_table`.
+- **How the counts of step 04 are made:** each compares the main rule with the same rule after one change. The day file has one true / false column for each, `rule_<name>`.
+- **Note:** the three 48-hour columns of the reintubation table add up to the extubations. A reintubation is any new ventilation episode of the stay that starts after the first extubation, also one after a tracheostomy. A patient who left the hospital before a window ended counts as not reintubated, and is counted.
+- **Test:** `test_sbt.py`: `test_the_counts_of_what_each_rule_does`. `test_first_extubation.py`: `test_the_reintubation_table_adds_up`, `test_trials_followed_by_death_or_by_an_extubation_that_does_not_count`, `test_the_endings_are_counted_by_rule_and_by_sbt`, `test_patients_sent_home_without_a_death_record_are_counted`.
+
+### C7. S8 has a rate and no model
+
+Python still writes `SAT_delivered_or_extubated` and its proportion. R no longer fits a model with it and reports its rate (D-76, [changes-r.md](changes-r.md), section 5.1).
+
+### C8. Reasons with their sources in the code, and a faster search for stretches
+
+- **Reasons.** Every rule now says why it is there, in clinical words, with the PubMed ID of its source:
+  - each number and list of `config/abtrise_params.yaml` has a line `# Why:` above it;
+  - the first lines of `sat.py`, `sbt.py`, `cohort.py`, `trials.py`, `analysis_files.py`, `first_extubation.py`, `sofa.py` and `comorbidity.py` give the reasons of that file's rules;
+  - the R helpers (`plan.R`, `models.R`, `imputation.R`, `outcomes.R`, `agreement.R`) and the headers of scripts 02, 345 and 06 do the same for the statistical choices.
+- **Where no study sets a number, the comment says "judgment".** These are: 6 hours in a row, the hours of the night, 2 and 5 minutes of a trial, 30 minutes off sedation, 60 minutes of full support, the 12-hour carry of a dose, RASS of 0 or higher, the PEEP of 8, the limits of a ventilation episode, and the 48 hours to a discharge to hospice.
+- **How the sources were checked.** Each PubMed ID was checked against its PubMed record, or comes from the DOI of a source that these documents already cited. A number is quoted only when it was found in the abstract or the full text.
+- **Faster.** `trials.spells`, which finds the stretches in which a condition holds, no longer sorts the wide table on every call. Steps 03 and 04 sort it once after reading, and call `spells` about a hundred times. In a review on made-up tables of 0.8 and 4 million rows, the rules of step 04 took about half the time, with identical results. `sbt.rule_flags` reuses the strict trial that `sensitivities` already made.
+- **Shorter.** One function says "discharged to" (`cohort.discharged_to`). `sbt.full_support` is empty in a mode that cannot be read, so "not known" has one spelling. R uses the name `extubation_cancelled`, as Python does.
+- **Columns:** none. The analysis files are identical before and after.
+- **Test:** all of `tests/`. `test_first_extubation.py`: `test_the_names_of_the_checks`.
+
+## 9. Open points
 
 The PI decided four earlier points on 2026-12-31: dexmedetomidine must stop (R1), the search for a trial starts when the 6 hours are complete, 04:00 at the earliest (R14), a dose is carried 12 hours (R2), and a paralytic without a charted stop has no time limit in the main rule (P1) and one of 24 hours in a sensitivity (P3).
 
@@ -809,12 +935,13 @@ About the code:
 
 8. **Clock change.** The windows of the trials (landmark and 28 days) use elapsed time (D-51). `FiO2_24h`, `PEEP_24h`, `vaso_24h`, `sedation_24h` and `hours_to_first_SBT_elig` use the local clock. They can be one hour off when the clock changes inside the window.
 
-## 9. References
+## 10. References
 
 Only for rules that are in the code. The references for the outcomes and the models are in [changes-r.md](changes-r.md).
 
 - Alkhateeb T, et al. Comparison of SAT and SBT conduct during the ABC trial and PILOT trial. J Intensive Care Med. 2023. [doi:10.1177/08850666231213337](https://doi.org/10.1177/08850666231213337). For R1 and P2.
 - Boncyk C, et al. Inhaled sedation versus propofol in respiratory failure in the ICU (INSPiRE-ICU1): protocol. BMJ Open. 2024. [doi:10.1136/bmjopen-2024-086946](https://doi.org/10.1136/bmjopen-2024-086946). For R1.
+- Boles JM, et al. Weaning from mechanical ventilation. Eur Respir J. 2007. [doi:10.1183/09031936.00010206](https://doi.org/10.1183/09031936.00010206). For C5.
 - Fernandez MM, et al. Reconnection to mechanical ventilation for 1 h after a successful spontaneous breathing trial. Intensive Care Med. 2017. [doi:10.1007/s00134-017-4911-0](https://doi.org/10.1007/s00134-017-4911-0). For A6, by analogy only.
 - Girard TD, et al. Awakening and Breathing Controlled trial. Lancet. 2008. [doi:10.1016/S0140-6736(08)60105-1](https://doi.org/10.1016/S0140-6736%2808%2960105-1). For A1 and R1.
 - Jakob SM, et al. Dexmedetomidine vs midazolam or propofol for sedation during prolonged mechanical ventilation: two randomized controlled trials. JAMA. 2012. [doi:10.1001/jama.2012.304](https://doi.org/10.1001/jama.2012.304). For R1.

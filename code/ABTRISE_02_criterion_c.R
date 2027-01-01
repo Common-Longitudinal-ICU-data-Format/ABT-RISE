@@ -17,8 +17,12 @@
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
 #   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
-#     2S7 to 2S15 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
+#     2S7 to 2S16 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
 #   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
+#
+# WHY, WITH SOURCES (PMID): code/helper/agreement.R. The flowsheet is the reference because it is what a
+#   nurse charted at the bedside. It is not a gold standard: trials are often done and not charted, and an
+#   earlier EHR phenotype used chart review as its reference (King 2026, PMID 42427835).
 #
 # COORDINATING CENTER: Rush
 # =============================================================================
@@ -350,7 +354,9 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     `2S12_missing_ok_SBT`    = c("SBT", "SBT_delivered_2min_missing_ok", "SBT_eligible_missing_ok"),
     `2S13_paralytic_24h_SAT` = c("SAT", "SAT_delivered_primary_paralytic_24h", "SAT_eligible_paralytic_24h"),
     `2S14_paralytic_24h_SBT` = c("SBT", "SBT_delivered_2min_paralytic_24h", "SBT_eligible_paralytic_24h"),
-    `2S15_peep5_SBT`         = c("SBT", "SBT_delivered_2min_peep5", "SBT_eligible_peep5")
+    # PEEP of 5: for the trial alone, on the eligible days of the main rule, and for the night (D-72).
+    `2S15_trial_peep5_SBT`   = c("SBT", "SBT_delivered_2min_trial_peep5", "SBT_eligible"),
+    `2S16_night_peep5_SBT`   = c("SBT", "SBT_delivered_2min_night_peep5", "SBT_eligible_night_peep5")
   )
   for (label in names(OTHER_DEFINITIONS)) {
     trial <- OTHER_DEFINITIONS[[label]][1]

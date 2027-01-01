@@ -87,7 +87,7 @@ x$time <- rexp(n, .1); x$extub_live <- rbinom(n, 1, .7)
 few <- x[x$hospital_id %in% c("H1", "H2", "H3"), ]
 cox <- quiet(fit_model("cox", "cox", "extub_live", exposures, "age", few, response = "Surv(time, extub_live)"))
 stopifnot(identical(cox$tidy$term, c("SAT", "SBT", "age")), all(is.finite(cox$tidy$std.error)))
-x$event_fg <- factor(sample(c("censored", "extubated", "died"), n, TRUE), levels = c("censored", "extubated", "died"))
+x$event_fg <- factor(sample(c("censored", "extubated", "competing"), n, TRUE), levels = c("censored", "extubated", "competing"))
 fine_gray <- quiet(fit_model("fg", "finegray", "event_fg", exposures, c("age", "sex"), x, response = "Surv(time, event_fg)"))
 by_hand <- tidycmprsk::crr(Surv(time, event_fg) ~ SAT + SBT + age + sex, data = x, failcode = "extubated")
 stopifnot(near(fine_gray$tidy$log_estimate, by_hand$cmprsk$coef), identical(fine_gray$tidy$term, c("SAT", "SBT", "age", "sexMale")))
@@ -137,7 +137,7 @@ stopifnot(near(adjusted$tidy$estimate[adjusted$tidy$term == "SAT"], 1), near(adj
 
 # The same in Fine-Gray, Cox and the mixed model, against the full model with its (nearly) infinite coefficient.
 x$unsedated <- as.integer(seq_len(n) %in% sample(n, 40))
-y <- mutate(x, event_fg = replace(event_fg, unsedated == 1, "died"), extub_live = if_else(unsedated == 1, 0, extub_live),
+y <- mutate(x, event_fg = replace(event_fg, unsedated == 1, "competing"), extub_live = if_else(unsedated == 1, 0, extub_live),
             death_in_hosp = if_else(unsedated == 1, 0, death_in_hosp))
 with_unsedated <- c("age", "unsedated")
 same_as_full <- function(model, b, V) {
@@ -174,7 +174,7 @@ stopifnot(identical(no_deaths_in(sex == "Male")$not_estimable, "sex"), identical
 censored <- data.frame(hospitalization_id = 1:400, hospital_id = "H1", SAT = rep(0:1, each = 200), SBT = rep(0:1, 200),
                        time = rep(rep(c(1, 1.5, 3, 2), 2), c(10, 10, 80, 100, 60, 10, 30, 100)))
 censored <- mutate(censored, age = seq_len(400) %% 7, vaso_bl = as.integer(time == 2),
-                   event_fg = factor(case_when(time == 2 ~ "censored", time == 1 ~ "died", TRUE ~ "extubated"), levels(x$event_fg)))
+                   event_fg = factor(case_when(time == 2 ~ "censored", time == 1 ~ "competing", TRUE ~ "extubated"), levels(x$event_fg)))
 full <- cmprsk::crr(censored$time, censored$event_fg, as.matrix(censored[c("SAT", "SBT", "age", "vaso_bl")]), failcode = "extubated", cencode = "censored", maxiter = 100)
 same_as_full(quiet(fit_model("censored", "finegray", "event_fg", exposures, c("age", "vaso_bl"), censored, response = "Surv(time, event_fg)")),
              full$coef, full$var)
@@ -418,10 +418,10 @@ stopifnot(sum(is.na(fill_gaps(one_value, c("CCI", "vaso_bl"), "SAT", 2, 1)[[1]]$
 # The mean of a patient's other days leaves the day's own value out. A single charted day has no other one.
 stopifnot(identical(mean_of_others(c(2, 4, NA, 9)), c(6.5, 5.5, 5, 3)), identical(mean_of_others(c(7, NA)), c(NA, 7)))
 # The cumulative hazards by hand: 1 of 4 is extubated at time 1, 1 of 3 dies at 2, 1 of 2 is extubated at 3.
-hazards <- add_hazards(data.frame(time_fg = c(1, 2, 3, 28, NA), event_fg = factor(c("extubated", "died", "extubated", "censored", NA),
+hazards <- add_hazards(data.frame(time_fg = c(1, 2, 3, 28, NA), event_fg = factor(c("extubated", "competing", "extubated", "censored", NA),
                                                                                  levels(x$event_fg))))
-stopifnot(near(hazards$hazard_extubated[1:4], c(1/4, 1/4, 3/4, 3/4)), near(hazards$hazard_died[1:4], c(0, 1/3, 1/3, 1/3)),
-          is.na(hazards$hazard_died[5]))
+stopifnot(near(hazards$hazard_extubated[1:4], c(1/4, 1/4, 3/4, 3/4)), near(hazards$hazard_competing[1:4], c(0, 1/3, 1/3, 1/3)),
+          is.na(hazards$hazard_competing[5]))
 
 # Patients and their days. A day takes the covariates of its own patient and copy.
 hosp <- transform(x, SAT_prop_final_primary = SAT, SBT_prop_final_2min = SBT, alive_28d = 1 - death_in_hosp, VFD_28 = 10, time_fg = time,
@@ -435,7 +435,7 @@ day_rows <- transform(hosp[rep(seq_len(n), 2), c("hospitalization_id", "hospital
                       SOFA_prior = rep(hosp$SOFA_bl, 2), FiO2_prior = runif(2 * n, .3, .9), PEEP_prior = 5, sedation_prior = 1,
                       vent_start_date = as.Date("2100-01-01"), icu_day_date = as.Date("2100-01-01") + rep(1:2, each = n),
                       NEE_prior = 0, SAT_eligible = 1, SBT_eligible = 1, SAT_delivered_primary = rbinom(2 * n, 1, .5),
-                      SBT_delivered_2min = 0, extub_live = 0, died_today = 0)
+                      SBT_delivered_2min = 0, extub_live = 0, ended_today = 0)
 day_rows$SOFA_prior[1:50] <- NA
 hosp$SOFA_bl[1:50] <- NA                     # the same measurement: day 1 is the day of the intubation
 day_rows$SOFA_prior[n + 1:50] <- NA

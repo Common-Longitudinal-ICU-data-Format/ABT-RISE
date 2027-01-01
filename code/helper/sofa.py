@@ -1,5 +1,8 @@
 """Worst SOFA of a time window, from clifpy. The same settings for every SOFA of the study (P35, P36).
 
+Why: SOFA grades the failure of six organ systems and is the severity covariate of every model (Vincent 1996,
+PMID 8844239). clifpy estimates PaO2 from SpO2 when no blood gas was drawn, which the original score does not.
+
 Step 01 saves the source rows, step 02b calculates the scores once, steps 03 and 05 read them with read_sofa().
 """
 import math

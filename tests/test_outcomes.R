@@ -109,33 +109,34 @@ daily <- summarise_delivery_by_day(data.frame(vent_day = 1, SAT_eligible = c(0, 
                   SBT_delivered_2min = 0, SBT_delivered_5min = 0))
 stopifnot(daily$rate_SAT_primary == 100, is.na(daily$rate_SBT_2min))
 
-# ---- extubation and death in Analysis 3 -------------------------------------------
+# ---- the events of Analysis 3 (D-73, D-74) -------------------------------------------
+# Step 05 decides how the first ventilation ended (tests/test_first_extubation.py). Here its columns get their names.
 patients <- tibble::tribble(
-  ~who,                              ~time_to_extubation, ~days_to_death_linked, ~event,      ~time,
-  "extubated alive",                 5,                   NA,                    "extubated", 5,
-  "extubated, died a week later",    5,                   12,                    "extubated", 5,
-  "extubated, died 12 h later",      5,                   5.5,                   "died",      5.5,
-  "extubated, died 13 h later",      5,                   5.55,                  "extubated", 5,
-  "died on the ventilator",          NA,                  9.2,                   "died",      9.2,
-  "died after day 28",               NA,                  40,                    "censored",  28,
-  "extubated after day 28",          30,                  NA,                    "censored",  28,
-  "extubated on day 27.8, died 28.1", 27.8,               28.1,                  "censored",  28,
-  "still ventilated at discharge",   NA,                  NA,                    "censored",  7,
-  "outcome not known",               NA,                  NA,                    NA,          NA)
+  ~who,                            ~A3_event,   ~A3_time, ~A3_extubation_cancelled, ~A3_event_7d, ~A3_time_7d, ~A3_extubation_cancelled_7d,
+  "extubated alive",               "extubated", 5,        FALSE,                    "extubated",  5,           FALSE,
+  "extubated, died 20 h later",    "competing", 5,        TRUE,                     "competing",  5,           TRUE,
+  "extubated, died 4 days later",  "extubated", 5,        FALSE,                    "competing",  5,           TRUE,
+  "died on the ventilator",        "competing", 9.2,      FALSE,                    "competing",  9.2,         FALSE,
+  "tracheostomy",                  "competing", 12,       FALSE,                    "competing",  12,          FALSE,
+  "end not charted",               "censored",  7,        FALSE,                    "censored",   7,           FALSE,
+  "on the ventilator at day 28",   "censored",  28,       FALSE,                    "censored",   28,          FALSE,
+  "extubated alive, later",        "extubated", 11,       FALSE,                    "extubated",  11,          FALSE,
+  "extubated alive, on day 2",     "extubated", 2,        FALSE,                    "extubated",  2,           FALSE,
+  "end not known",                 NA,          NA,       NA,                       NA,           NA,          NA)
 patients$hospitalization_id <- seq_len(nrow(patients))
-patients$extubation_flag <- as.integer(!is.na(patients$time_to_extubation))
-patients$n_vent_days <- 7
-patients$death_28d_linked_deaths_only <- as.integer(coalesce(patients$days_to_death_linked <= 28, FALSE))
-patients$death_28d_linked_deaths_only[patients$who == "outcome not known"] <- NA
-patients$death_28d <- 1                                                   # not read: it also counts a discharge to hospice
 coded <- episode_events(patients)
-stopifnot(identical(as.character(coded$event_fg), patients$event), isTRUE(all.equal(coded$time_fg, patients$time)))
+stopifnot(identical(as.character(coded$event_fg), patients$A3_event), identical(levels(coded$event_fg), A3_EVENTS),
+          isTRUE(all.equal(coded$time_fg, patients$A3_time)), identical(which(coded$extubation_cancelled), 2L))
+week <- episode_events(patients, "7d")
+stopifnot(identical(which(week$extubation_cancelled), 2:3), as.character(week$event_fg[3]) == "competing",
+          all(names(A3_CHECKS) %in% c("every_extubation", "7d", "hospice_never", "transfers_censored")))
 
-curve <- daily_incidence(coded[!is.na(coded$event_fg), ])                  # 9 patients: 3 live extubations, 2 deaths
+curve <- daily_incidence(coded[!is.na(coded$event_fg), ])                  # 9 patients: 4 extubations, 3 competing events
 at_28 <- setNames(curve$estimate[curve$time == 28], curve$outcome[curve$time == 28])
-stopifnot(all(curve$time %in% 0:28), at_28[["extubated"]] > 3/9 - 1e-8, at_28[["died"]] >= 2/9 - 1e-8, sum(at_28) < 1)
-nobody_died <- daily_incidence(filter(coded, event_fg != "died"))
-stopifnot(nrow(nobody_died) == 58, all(nobody_died$estimate[nobody_died$outcome == "died"] == 0))
+stopifnot(all(curve$time %in% 0:28), setequal(curve$outcome, c("extubated", "competing")),
+          at_28[["extubated"]] > 4/9 - 1e-8, at_28[["competing"]] >= 3/9 - 1e-8, sum(at_28) < 1)
+nothing_competes <- daily_incidence(filter(coded, event_fg != "competing"))
+stopifnot(nrow(nothing_competes) == 58, all(nothing_competes$estimate[nothing_competes$outcome == "competing"] == 0))
 
 # ---- awakening after an SAT ----------------------------------------------------------
 # Four interruptions: awake after 2 h and 6 h, died after 3 h, extubated first after 3.5 h.
@@ -157,38 +158,40 @@ no_rass <- mutate(sat_days, RASS_charted = c(1, 0, 1, 1, 1))
 stopifnot(awakening_summary(no_rass)$n_interruptions == c(3, 1, 2),
           tapply(interruption_times(no_rass)$n_interruptions, interruption_times(no_rass)$measure, max)[c("RASS >= 0", "sedative or opioid restarted")] == c(3, 4))
 
-# The third patient died 12 h after the extubation: a death on the day of the extubation. The fifth died on the ventilator.
-days <- data.frame(hospitalization_id = c(1, 1, 3, 3, 5, 5), vent_day = c(4, 5, 5, 6, 9, 10), extubation_day = c(0, 1, 1, 0, 0, 0),
-                   died_today = c(0, 0, 0, 0, 0, 1), SAT_elig_unknown = c(0, 0, 0, 1, 0, 0), SBT_elig_unknown = c(0, 0, 1, 0, 0, 0))
+# The second patient died 20 h after the extubation: it is no event, and it ends the rows like a death. The fourth
+# died on the ventilator. The third died 4 days after the extubation, which counts unless the window is 7 days.
+days <- data.frame(hospitalization_id = c(1, 1, 2, 2, 3, 4, 4), vent_day = c(4, 5, 5, 6, 5, 9, 10), extubation_day = c(0, 1, 1, 0, 1, 0, 0),
+                   died_today = c(0, 0, 0, 0, 0, 0, 1), SAT_elig_unknown = c(0, 0, 0, 1, 0, 0, 0), SBT_elig_unknown = c(0, 0, 1, 0, 0, 0, 0))
 days <- day_events(days, coded)
-stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L)), identical(days$died_today, c(0L, 0L, 1L, 0L, 0L, 1L)),
-          nrow(known_days(days)) == 4)
+stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 1L, 0L, 0L)), identical(days$ended_today, c(0L, 0L, 1L, 0L, 0L, 0L, 1L)),
+          identical(days$died_today, c(0, 0, 0, 0, 0, 0, 1)), nrow(known_days(days)) == 5)
+# A check decides again on the same rows.
+in_a_week <- day_events(days, week)
+stopifnot(identical(in_a_week$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L, 0L)), identical(in_a_week$ended_today, c(0L, 0L, 1L, 0L, 1L, 0L, 1L)))
 
 # A definition with other eligible days leaves out its own unknown days. The other trial keeps those of its primary definition.
 only_day <- function(day) as.integer(1:10 == day)
 marks <- data.frame(day = 1:10, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_ok = only_day(3),
                     SAT_elig_unknown_5h = only_day(4), SBT_elig_unknown_5h = only_day(5), SBT_elig_unknown_missing_ok = only_day(6),
                     SAT_elig_unknown_sedative = only_day(7), SAT_elig_unknown_paralytic_24h = only_day(8),
-                    SBT_elig_unknown_paralytic_24h = only_day(9), SBT_elig_unknown_peep5 = only_day(10))
+                    SBT_elig_unknown_paralytic_24h = only_day(9), SBT_elig_unknown_night_peep5 = only_day(10))
 left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:10, known_days(marks, unknown_marks(label))$day))
 stopifnot(identical(left_out[names(UNKNOWN_DAYS)], list(S3_dex_ok_SAT = 2:3, S5_5h_eligible = 4:5, S6_sedative_only_SAT = c(2L, 7L), S7_missing_ok_SBT = c(1L, 6L),
-                                                               S9_paralytic_24h = 8:9, S10_peep5_SBT = c(1L, 10L))),
+                                                               S9_paralytic_24h = 8:9, S11_night_peep5_SBT = c(1L, 10L))),
           all(vapply(left_out[!names(left_out) %in% names(UNKNOWN_DAYS)], identical, TRUE, 1:2)))
 # Section 4.7 takes only the definitions that are counted over 28 days.
 with_28d <- c("SAT_prop_final_primary_28d", "SAT_prop_final_modified_28d", "SBT_prop_final_2min_28d", "SBT_prop_final_5min_28d", "SBT_prop_final_30min")
 stopifnot(identical(names(counted_over_28d(EPISODE_ALTERNATIVES, as.data.frame(as.list(setNames(1:5, with_28d))))), c("S1_modified_SAT", "S2_5min_SBT")))
 
-# Extubated at 06:00 and dead at 21:00 of the same date: more than 12 hours, so a live extubation in both models.
-same_date <- episode_events(data.frame(hospitalization_id = 1, extubation_flag = 1, time_to_extubation = 2.75, days_to_death_linked = 3.375,
-                                       death_28d_linked_deaths_only = 1, n_vent_days = 3))
-stopifnot(same_date$event_fg == "extubated",
-          day_events(data.frame(hospitalization_id = 1, vent_day = 4, extubation_day = 1, died_today = 1), same_date)$extub_live == 1)
+# S8 has a rate and no model (D-76). S10 keeps the eligible days of the main rule, so it has no unknown days of its own (D-72).
+stopifnot(!any(grepl("S8", names(EPISODE_ALTERNATIVES))), identical(names(DAY_ALTERNATIVES), names(EPISODE_ALTERNATIVES)),
+          identical(unknown_marks("S10_trial_peep5_SBT"), PRIMARY_UNKNOWN))
 
 # Nobody has an event: the incidence is 0. Nobody at all: it is not known.
 no_event <- interruption_times(data.frame(RASS_charted = 1, time_to_RASS0_h = c(3, 9), RASS0_event = 0, time_to_reinit_h = NA_real_, reinit_event = NA))
 stopifnot(nrow(no_event) == 2 * length(HOURS_AFTER_SAT), no_event$n_interruptions == rep(c(2, 0), each = length(HOURS_AFTER_SAT)), all(no_event$cumulative_incidence[no_event$measure == "RASS >= 0"] == 0),
           all(is.na(no_event$cumulative_incidence[no_event$measure != "RASS >= 0"])))
-empty <- daily_incidence(data.frame(time_fg = numeric(0), event_fg = factor(character(0), c("censored", "extubated", "died"))))
+empty <- daily_incidence(data.frame(time_fg = numeric(0), event_fg = factor(character(0), A3_EVENTS)))
 stopifnot(all(is.na(empty$estimate)), all(empty$n.risk == 0), setequal(names(empty), names(daily_incidence(coded[!is.na(coded$event_fg), ]))))
 
 # ---- the analysis scripts ---------------------------------------------------------
@@ -198,7 +201,8 @@ for (script in scripts) invisible(parse(script))
 stopifnot(!any(grepl('"cluster(hospital_id)"', readLines(scripts[3], warn = FALSE), fixed = TRUE)))  # crr() reads it as a covariate
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
-          grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE))
+          grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE),
+          grepl("episode_events(df_hosp, check)", a4, fixed = TRUE), grepl("A3_outcome_checks_coefs.csv", a4, fixed = TRUE))   # D-74
 
 # ---- flowsheets of Analysis 2 ------------------------------------------------------------
 # Five eligible days: delivered twice; delivery refused; only a failed screen; only "screen not performed"; empty.

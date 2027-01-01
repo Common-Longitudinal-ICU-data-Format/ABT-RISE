@@ -1,52 +1,58 @@
 # Pieces of the analysis plan v8 that more than one script needs: events, covariates, reference patient.
 # ABTRISE_01_setup_c.R loads them. tests/test_outcomes.R and tests/test_models.R check them.
+#
+# Why, with sources (PMID):
+#   - Events of Analysis 3. An ending that makes the extubation impossible is a competing event, not censoring:
+#     censoring says the event could still come (Andersen 2012, PMID 22253319; Austin 2016, PMID 26858290).
+#     The clinical reasons for each ending are in code/helper/first_extubation.py.
+#   - Cumulative incidence with competing events is the Aalen-Johansen estimate. One minus Kaplan-Meier
+#     overstates it (Putter 2007, PMID 17031868).
+#   - Covariates at time zero. A value measured after the exposure can lie on its path to the outcome, and
+#     adjusting for it is overadjustment (Schisterman 2009, PMID 19525685).
+#   - Standardized mean difference: it compares two groups without depending on their size (Austin 2009, PMID 19757444).
+#   - Reference patient of Analysis 6: hospitals compare fairly only for the same patient (Shahian 2008, PMID 18391106).
 
 # ---- numbers and flags -------------------------------------------------------------
 # These are numbers, also at a small site where only the values 0 and 1 occur. Every other number is a 0/1 flag.
 is_quantity <- function(names) grepl("^(age$|CCI$|SOFA_|FiO2_|PEEP_)", names)
 
-# ---- extubation and death, the events of Analysis 3 ------------------------------
-# Plan: "Outcomes built in R". An extubation is a live extubation unless the patient died before it or within
-# 12 hours after it. Such a terminal extubation counts as a death.
+# ---- extubation and its competing events, the events of Analysis 3 -----------------
+# PI, 2027-01-01 (D-73, D-74). Step 05 decides how the first ventilation ended (code/helper/first_extubation.py)
+# and writes it to File 2. Here its columns get the names that the models use.
 #
-# The death is the linked one (D-49): days_to_death_linked, in days from intubation. A discharge to hospice is not a death
-# here: the patient left the ICU alive, and the date of the death is not known (DEV-23).
+# The outcome is the first extubation in the study hospital within 28 days that is not followed by death or by a
+# discharge to hospice within 48 hours. A competing event makes it impossible: death, a discharge to hospice on the
+# ventilator, an extubation that does not count, a tracheostomy, and leaving the hospital on the ventilator.
+# A patient who leaves the hospital alive and has no recorded death is alive.
+#
+# Each check changes one thing. Its name ends the File 2 columns: A3_event_7d, A3_time_7d.
+A3_CHECKS <- c(every_extubation   = "Every extubation counts, whatever follows it (rules document of 2026-12-23)",
+               `7d`               = "Death or discharge to hospice within 7 days of the extubation",
+               hospice_never      = "A discharge to hospice never counts: censored on the ventilator, ignored after the extubation",
+               transfers_censored = "Leaving for another acute hospital on the ventilator ends the follow-up")
+A3_EVENTS <- c("censored", "extubated", "competing")
 
-TERMINAL_EXTUBATION_DAYS <- 0.5   # interim window of the plan, open for the PI
-FOLLOW_UP_DAYS <- 28
-
-# One row per hospitalization: the first event within 28 days and its time.
-episode_events <- function(hosp) {
-  hosp %>% mutate(
-    terminal_extub = coalesce(days_to_death_linked <= time_to_extubation + TERMINAL_EXTUBATION_DAYS, FALSE),
-    live_extub_28d = extubation_flag == 1 & !terminal_extub &
-      coalesce(time_to_extubation <= FOLLOW_UP_DAYS, FALSE),
-    event_fg = factor(case_when(
-      live_extub_28d   ~ "extubated",
-      is.na(death_28d_linked_deaths_only) ~ NA_character_,          # the outcome is not known
-      death_28d_linked_deaths_only == 1   ~ "died",
-      TRUE             ~ "censored"
-    ), levels = c("censored", "extubated", "died")),
-    time_fg = case_when(
-      is.na(event_fg)         ~ NA_real_,
-      event_fg == "extubated" ~ time_to_extubation,
-      event_fg == "died"      ~ days_to_death_linked,
-      # Followed to day 28: a later extubation or a later death shows it.
-      extubation_flag == 1 | !is.na(days_to_death_linked) ~ FOLLOW_UP_DAYS,
-      TRUE ~ pmin(as.numeric(n_vent_days), FOLLOW_UP_DAYS)
-    )
-  )
+# One row per hospitalization: the first event within 28 days and its time, in days from the intubation.
+# `check` names one of A3_CHECKS; "" is the main rule.
+episode_events <- function(hosp, check = "") {
+  column <- function(stem) hosp[[paste0("A3_", stem, if (nzchar(check)) paste0("_", check))]]
+  mutate(hosp,
+         extubation_cancelled = coalesce(as.logical(column("extubation_cancelled")), FALSE),
+         event_fg = factor(column("event"), levels = A3_EVENTS),
+         time_fg = as.numeric(column("time")))
 }
 
-# One row per ventilator day. File 1 marks the ventilator day (05:00 to 05:00) of the extubation and of the death.
-# File 1 also has `extubated`, which is 0 when the patient died later that day. The 12-hour rule decides here, as in
-# episode_events(), so A3 has one event definition. A terminal extubation is a death, on the day of the extubation.
+# One row per ventilator day. File 1 marks the ventilator day (05:00 to 05:00) of the extubation and of the death:
+# extubation_day and died_today. File 1 also has `extubated`, which is 0 when the patient died later that day.
+# The rule of episode_events() decides here too, so A3 has one event definition: an extubation that does not count
+# is no event, and it ends the rows like a death (ended_today).
 day_events <- function(days, hosp) {
   days %>%
-    left_join(select(hosp, hospitalization_id, terminal_extub), by = "hospitalization_id") %>%
+    select(-any_of("extubation_cancelled")) %>%
+    left_join(select(hosp, hospitalization_id, extubation_cancelled), by = "hospitalization_id") %>%
     mutate(
-      extub_live = as.integer(extubation_day == 1 & !terminal_extub),
-      died_today = as.integer(died_today == 1 | (extubation_day == 1 & terminal_extub))
+      extub_live  = as.integer(extubation_day == 1 & !extubation_cancelled),
+      ended_today = as.integer(died_today == 1 | (extubation_day == 1 & extubation_cancelled))
     )
 }
 
@@ -56,7 +62,7 @@ day_events <- function(days, hosp) {
 PRIMARY_UNKNOWN <- c("SAT_elig_unknown", "SBT_elig_unknown")
 known_days <- function(days, marks = PRIMARY_UNKNOWN) filter(days, if_all(all_of(marks), function(unknown) unknown == 0))
 
-# Cumulative incidence of live extubation and of death on each day (Aalen-Johansen, not adjusted).
+# Cumulative incidence of the extubation and of its competing events on each day (Aalen-Johansen, not adjusted).
 # Whole days only: an individual event time never leaves the site.
 # The plan names tidycmprsk::cuminc. survfit gives the same estimate, and also works without a death.
 # Without any event the incidence is 0, and without any patient it is not known.
@@ -79,7 +85,7 @@ cumulative_incidence <- function(time, event, at) {
   }))
 }
 
-daily_incidence <- function(d) cumulative_incidence(d$time_fg, d$event_fg, 0:FOLLOW_UP_DAYS)
+daily_incidence <- function(d) cumulative_incidence(d$time_fg, d$event_fg, 0:28)
 
 # ---- awakening after an SAT (descriptive) -------------------------------------------
 # File 1 has one interruption per primary SAT day: the first. Events: 1 = reached, 2 = died first,
@@ -201,6 +207,7 @@ compare_groups <- function(data, received, variables) {
 
 # ---- the other definitions of the trials (docs/outcomes.md) -------------------------
 # S5 and S9 change both trials; in the rest the other trial keeps its primary definition.
+# S10 changes the trial alone and keeps the eligible days of the main rule; S11 changes the night (D-72).
 DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT_delivered_2min"),
                          S2_5min_SBT          = c("SAT_delivered_primary", "SBT_delivered_5min"),
                          S3_dex_ok_SAT        = c("SAT_delivered_dex_ok", "SBT_delivered_2min"),
@@ -209,18 +216,19 @@ DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT
                          S6_sedative_only_SAT = c("SAT_delivered_modified_sedative", "SBT_delivered_2min"),
                          S7_missing_ok_SBT    = c("SAT_delivered_primary", "SBT_delivered_2min_missing_ok"),
                          S9_paralytic_24h     = c("SAT_delivered_primary_paralytic_24h", "SBT_delivered_2min_paralytic_24h"),
-                         S10_peep5_SBT        = c("SAT_delivered_primary", "SBT_delivered_2min_peep5"))
-# The same per hospitalization. S8 has no daily model: there the extubation would be both exposure and outcome (D-57).
-EPISODE_ALTERNATIVES <- c(lapply(DAY_ALTERNATIVES, function(exposures) sub("_delivered_", "_prop_final_", exposures)),
-                          list(S8_SAT_or_extubated = c("SAT_prop_final_or_extubated", "SBT_prop_final_2min")))
+                         S10_trial_peep5_SBT  = c("SAT_delivered_primary", "SBT_delivered_2min_trial_peep5"),
+                         S11_night_peep5_SBT  = c("SAT_delivered_primary", "SBT_delivered_2min_night_peep5"))
+# The same per hospitalization. S8 (an extubation within 30 minutes after the stop counts as an SAT) has no model:
+# there the extubation would be both exposure and outcome. Its rate is in delivery_rates_by_hospital.csv (D-57, D-76).
+EPISODE_ALTERNATIVES <- lapply(DAY_ALTERNATIVES, function(exposures) sub("_delivered_", "_prop_final_", exposures))
 
-# S3, S5, S6, S7, S9 and S10 have other eligible days, and so other days on which eligibility is not known.
+# S3, S5, S6, S7, S9 and S11 have other eligible days, and so other days on which eligibility is not known.
 UNKNOWN_DAYS <- list(S3_dex_ok_SAT        = c("SAT_elig_unknown_dex_ok", "SBT_elig_unknown"),
                      S5_5h_eligible       = c("SAT_elig_unknown_5h", "SBT_elig_unknown_5h"),
                      S6_sedative_only_SAT = c("SAT_elig_unknown_sedative", "SBT_elig_unknown"),
                      S7_missing_ok_SBT    = c("SAT_elig_unknown", "SBT_elig_unknown_missing_ok"),
                      S9_paralytic_24h     = c("SAT_elig_unknown_paralytic_24h", "SBT_elig_unknown_paralytic_24h"),
-                     S10_peep5_SBT        = c("SAT_elig_unknown", "SBT_elig_unknown_peep5"))
+                     S11_night_peep5_SBT  = c("SAT_elig_unknown", "SBT_elig_unknown_night_peep5"))
 unknown_marks <- function(label) if (label %in% names(UNKNOWN_DAYS)) UNKNOWN_DAYS[[label]] else PRIMARY_UNKNOWN
 
 # The definitions of which step 05 also counts the trials over the first 28 days.

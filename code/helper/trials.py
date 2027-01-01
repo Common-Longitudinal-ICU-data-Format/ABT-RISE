@@ -1,6 +1,12 @@
 """Rules shared by the SAT and SBT steps: how long a condition held, day labels, prior day.
 
 Crosswalk: P32, P34, P36-P41, 1.14-1.18. Polars in, polars out.
+
+Why, in clinical terms:
+  - Eligibility is judged in the night, before the morning round at which a trial is decided (King 2026,
+    PMID 42427835). "For hours in a row" means the patient was ready all that time, not for a moment.
+  - The flowsheet says that a nurse charted a trial. A failed trial was done, so "fail" counts as delivered.
+  - A ventilator day runs from 05:00 to 05:00, so an extubation at 03:00 belongs to the day before (rule 6).
 """
 import polars as pl
 
@@ -16,20 +22,21 @@ def minutes(value: float) -> pl.Expr:
 
 
 def spells(wide: pl.DataFrame, condition: pl.Expr) -> pl.DataFrame:
-    """Unbroken stretches (start, end) in which the condition holds.
+    """Unbroken stretches (start, end) in which the condition holds, in the order of the rows.
 
-    A charted state lasts until the next charted row, so a stretch ends at the first row
-    where the condition fails. Nothing is assumed after the last row of a hospitalization.
+    `wide` must be sorted by hospitalization and time, as step 02 writes it: steps 03 and 04 call this
+    about a hundred times, so nothing is sorted here. A charted state lasts until the next charted row,
+    so a stretch ends at the first row where the condition fails. Nothing is assumed after the last row
+    of a hospitalization.
     """
-    return (
-        wide.sort(ID, "recorded_dttm")
-        .select(ID, "recorded_dttm", condition.fill_null(False).alias("_holds"),
-                TIME.shift(-1).over(ID).fill_null(TIME).alias("_next"))
-        .with_columns(pl.col("_holds").rle_id().over(ID).alias("_run"))
-        .filter("_holds")
-        .group_by(ID, "_run").agg(TIME.min().alias("start"), pl.col("_next").max().alias("end"))
-        .drop("_run").sort(ID, "start")
-    )
+    holds, patient = pl.col("_holds"), pl.col(ID)
+    after_same_patient = (holds.shift(1) & (patient == patient.shift(1))).fill_null(False)
+    before_same_patient = (holds.shift(-1) & (patient == patient.shift(-1))).fill_null(False)
+    rows = wide.select(ID, TIME, condition.fill_null(False).alias("_holds")).with_columns(
+        (holds & ~after_same_patient).alias("_first"), (holds & ~before_same_patient).alias("_last"),
+        pl.when(patient == patient.shift(-1)).then(TIME.shift(-1)).otherwise(TIME).alias("_next"))
+    return pl.concat([rows.filter("_first").select(ID, TIME.alias("start")),
+                      rows.filter("_last").select(pl.col("_next").alias("end"))], how="horizontal")
 
 
 def held_in_night(held: pl.DataFrame, days: pl.DataFrame, hours: float) -> pl.DataFrame:
@@ -149,8 +156,8 @@ def day_outcome(days: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataF
     With night_window.outcome_until_night_end a day runs from the end of its night to the end of the
     next night. An extubation at 03:00 then belongs to the day before, on which the patient was still
     ventilated (rule 6). The death is the linked one of the outcomes in File 2 (cohort.linked_death).
-    extubation_day is also true when the patient died later that day: Analysis 3 counts 12 hours for a
-    terminal extubation, not the day.
+    extubation_day is also true when the patient died later that day: Analysis 3 looks at the 48 hours
+    after the extubation, not at the day (helper/first_extubation.py).
     """
     day_starts = p("night_window.end_hour") if p("night_window.outcome_until_night_end") else 0
 

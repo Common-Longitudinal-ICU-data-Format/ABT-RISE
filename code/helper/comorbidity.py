@@ -1,4 +1,8 @@
-"""Charlson Comorbidity Index helpers."""
+"""Charlson Comorbidity Index helpers.
+
+Why: the Charlson index sums chronic diseases that predict death (Charlson 1987, PMID 3558716). clifpy reads it
+from ICD-10 codes (Quan 2005, PMID 16224307) with the updated weights (Quan 2011, PMID 21330339).
+"""
 
 import clifpy
 import polars as pl

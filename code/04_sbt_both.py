@@ -14,7 +14,8 @@ def _():
     #      sbt.eligibility_full_support_minutes, and the patient must not be on low support already.
     #   3. Delivered: a switch from that support to low support at or after eligible_time, held for
     #      2 minutes (SBT initiation, primary), 5 minutes (sensitivity) and 30 minutes.
-    #   4. The same with other settings, for the sensitivity analyses (docs/outcomes.md).
+    #   4. The same with other settings, for the sensitivity analyses (docs/outcomes.md), and how many
+    #      days each rule for the modes and the PEEP moves (sbt_rule_counts_<site>.csv).
     # Rules are in helper/sbt.py and helper/trials.py, numbers in config/abtrise_params.yaml.
     import json
 
@@ -59,7 +60,7 @@ def _(P, PHI, pl, versions):
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "device_category", "mode_category", "mode_name",
                  "pressure_support_set", "peep_set", "fio2_set", "spo2", "nee", "nee_unconverted"]
-        + P("medications.paralytics"))
+        + P("medications.paralytics")).sort("hospitalization_id", "recorded_dttm")   # the rules need this order
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])
@@ -70,14 +71,17 @@ def _(P, PHI, pl, versions):
 @app.cell
 def _(P, PHI, assessments, icu_days, pl, rules, trials, versions, wide):
     # Eligibility (P28, P29, 1.9), delivery (P31, 1.12, 1.13), flowsheet label (P32, 1.14, 1.16, 1.17)
-    _delivered = rules.delivery(wide, rules.eligibility(wide, icu_days, P), P)
+    _eligible = rules.eligibility(wide, icu_days, P)
+    _delivered = rules.delivery(wide, _eligible, P)
     # Outcome and prior-day columns (P34-P41) are the same for both trials: taken from step 03
     _from_sat = pl.read_parquet(PHI / "sat_standard" / "sat_day_level.parquet").select(
         "hosp_id_icu_day", "outcome", pl.col("^.*_prior$"))
     if set(_from_sat["hosp_id_icu_day"]) != set(icu_days["hosp_id_icu_day"]):
         raise ValueError("sat_day_level.parquet and cohort_days.parquet hold different days: run step 03 again")
+    _days = _delivered.join(rules.sensitivities(wide, _eligible, icu_days, P), on="hosp_id_icu_day", how="left")
     sbt_days = (
-        _delivered.join(rules.sensitivities(wide, icu_days, P), on="hosp_id_icu_day", how="left")
+        # What each rule of 2027-01-01 does, one true / false column per rule (D-75)
+        _days.join(rules.rule_flags(wide, _days, icu_days, P), on="hosp_id_icu_day", how="left")
         .join(trials.flowsheet_days(assessments, icu_days, "sbt", P), on="hosp_id_icu_day", how="left")
         .join(_from_sat, on="hosp_id_icu_day", how="left")
         .drop("episode_end").sort("hospitalization_id", "icu_day")
@@ -105,12 +109,14 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
         notes=["A day is counted at its first failed rule, in the order listed.",
                f"Conditions between {P('night_window.start_hour'):02d}:00 and {P('night_window.end_hour'):02d}:00: invasive "
                f"ventilation, no paralytic, FiO2 up to {P('sbt.fio2_max')}, PEEP up to {P('sbt.peep_max')}, SpO2 at least "
-               f"{P('sbt.spo2_min')}%, NEE up to {P('sbt.nee_max')} mcg/kg/min, and a controlled mode or pressure support "
-               f"above {P('sbt.eligibility_ps_above')} "
+               f"{P('sbt.spo2_min')}%, NEE up to {P('sbt.nee_max')} mcg/kg/min, and full support ({', '.join(P('sbt.controlled_modes'))}, "
+               f"pressure support above {P('sbt.eligibility_ps_above')}, or the pressure support mode with a PEEP above that of a trial) "
                + ("for all of the hours." if P("sbt.mode_whole_time") else
                   f"for {P('sbt.eligibility_full_support_minutes')} min in a row of the night before the hours are reached."),
                f"Low support: pressure support up to {P('sbt.delivery_ps_max')} with PEEP up to {P('sbt.delivery_peep_max')}, "
-               f"CPAP up to {P('sbt.delivery_cpap_max')}, or T-piece. In the pressure support/CPAP mode without a charted "
+               f"CPAP up to {P('sbt.delivery_cpap_max')}, or T-piece (also the mode {', '.join(P('sbt.t_piece_modes'))} on the ventilator). "
+               f"APRV never passes the PEEP limit. In the mode {', '.join(P('sbt.unreadable_modes'))} support and PEEP are not known. "
+               "In the pressure support/CPAP mode without a charted "
                "pressure support the patient is taken to be on "
                + ("CPAP." if P("sbt.blank_ps_is_cpap") else "a support that is not known.")],
     )
@@ -129,6 +135,11 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
     with pl.Config(tbl_rows=60, tbl_cols=14, fmt_str_lengths=50):
         print(_table)
         print(_rates)
+
+    _counts = rules.rule_counts(sbt_days, SITE)
+    _counts.write_csv(_out / f"sbt_rule_counts_{SITE}.csv")
+    with pl.Config(tbl_rows=20, fmt_str_lengths=120):
+        print(_counts)
 
     _agreement = _out / "delivery_concordance_summary.csv"
     _charted = pl.any_horizontal(pl.col("sbt_delivery_pass_fail_raw", "sbt_delivery_performed_raw").is_not_null())

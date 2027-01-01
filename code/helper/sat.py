@@ -5,6 +5,14 @@ The wide table carries doses and device forward, so every row shows what is runn
 
 Drugs (DEV-17): the sedatives are propofol, lorazepam, midazolam, ketamine and dexmedetomidine. All of
 them must stop for an SAT. The opioids are fentanyl, morphine and hydromorphone.
+
+Why, in clinical terms (each number has its reason and source beside it in config/abtrise_params.yaml):
+  - An SAT stops the sedative infusions until the patient wakes (Kress 2000, PMID 10816184). The ABC trial
+    paired it with a breathing trial and stopped the analgesics used for sedation too (Girard 2008, PMID
+    18191684): the primary SAT. The modified SAT lets the opioids run, as for a patient in pain.
+  - A paralysed patient cannot wake up, so a night with a paralytic is not eligible (Pham 2023, PMID 36693401).
+  - Awake is a RASS of 0 or higher (Sessler 2002, PMID 12421743), within 4 hours of the stop.
+  - A stop must be charted. An infusion whose entries simply end is not known to have stopped (DEV-18).
 """
 import polars as pl
 

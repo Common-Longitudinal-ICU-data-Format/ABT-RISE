@@ -6,6 +6,7 @@ import pytest
 from clifpy.schemas import load_schema
 
 from helper import analysis_files as rules
+from helper import first_extubation
 from helper.elements import canonical_value
 from helper.params import load_params
 
@@ -51,7 +52,7 @@ def frame(rows):
 
 def cohort(*hosps, **extra):
     base = {"hospital_id": "A", "hospital_type": "academic", "location_type": "medical_icu", "intubation_time": INTUBATION,
-            "imv_outcome_time": INTUBATION + timedelta(days=3.4), "index_episode_num": 1, "age_at_admission": 60, "sex_category": "Female", "cci_score": 2,
+            "imv_outcome": "extubated", "imv_outcome_time": INTUBATION + timedelta(days=3.4), "index_episode_num": 1, "age_at_admission": 60, "sex_category": "Female", "cci_score": 2,
             "mv_count_in_whole_hospitalization": 1, "mv_count_in_index_icu_stay": 1, "first_icu_los_hours": 72.0,
             "death_flag": 0, "days_to_death": None, "extubation_flag": 1, "time_to_extubation": 3.4, "death_in_hosp": 0, "died_or_hospice": 0,
             "discharge_category": "Home", "admission_dttm": INTUBATION, "death_dttm": None,
@@ -69,7 +70,8 @@ def build(sat_rows, sbt_rows, hosps=("H1",), first=None, p=P, **extra):
                                                 ("SOFA_24h", "FiO2_24h", "PEEP_24h", "vaso_24h", "sedation_24h")}})
     episodes = co.select("hospitalization_id", pl.col("intubation_time").alias("episode_start"),
                          (pl.col("intubation_time") + pl.duration(hours=81, minutes=36)).alias("episode_end"))
-    days = rules.outcomes(episodes, co, p)[0].join(rules.deaths_only(episodes, co, p), on="hospitalization_id")
+    days = (rules.outcomes(episodes, co, p)[0].join(rules.deaths_only(episodes, co, p), on="hospitalization_id")
+            .join(first_extubation.file2_columns(co, p), on="hospitalization_id"))
     return f1, rules.file2(f1, co, sat, sbt, first, days, p)
 
 

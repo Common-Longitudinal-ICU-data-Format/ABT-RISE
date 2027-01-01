@@ -2,6 +2,14 @@
 
 Polars only. Every function takes data frames plus the parameters and returns data
 frames, so each rule can be tested without site data. Times are zone-aware.
+
+Why, in clinical terms (each number has its reason and source beside it in config/abtrise_params.yaml):
+  - The study follows the first ventilation in the ICU, from intubation to its end. A tracheostomy ends it and
+    is not an extubation: the patient is still ventilated (Yehya 2019, PMID 31034248).
+  - A death has two sources, the discharge category and the death record, which can disagree. EHR records
+    miss deaths after discharge (Curtis 2018, PMID 29756355), so the two are combined (linked_death, D-49).
+  - A discharge to hospice counts with the deaths in the mortality outcomes (Kozar 2014, PMID 24553529;
+    Prescott 2025, PMID 40202753).
 """
 import polars as pl
 
@@ -480,13 +488,18 @@ def local_death_time(patient: pl.DataFrame, timezone: str) -> pl.DataFrame:
     return patient.with_columns(instant(pl.col("death_dttm").cast(pl.Datetime("us")), timezone))
 
 
+def discharged_to(category: str) -> pl.Expr:
+    """The discharge category is this one, in any case. A category that is not charted is not."""
+    return (pl.col("discharge_category").cast(pl.Utf8).str.to_lowercase() == category).fill_null(False)
+
+
 def in_hospital_death(p: Params, intubation: str) -> pl.Expr:
     """Discharged as expired, or a death recorded within in_hospital_window_hours of discharge.
 
     After a live discharge, a death recorded longer before it, or before the intubation, cannot be
     right and is ignored, as in the outcomes (D-49).
     """
-    expired = (pl.col("discharge_category").str.to_lowercase() == p("death.expired_category")).fill_null(False)
+    expired = discharged_to(p("death.expired_category"))
     window = pl.duration(hours=p("death.in_hospital_window_hours"))
     death, left = pl.col("death_dttm"), pl.col("discharge_dttm")
     near_discharge = death.is_between(left - window, left + window) & (death >= pl.col(intubation))
@@ -507,7 +520,7 @@ def linked_death(p: Params, intubation: str) -> pl.Expr:
       - After a live discharge the recorded death counts, unless it lies before that discharge by more
         than the in-hospital window, or before the intubation. Such a record cannot be right.
     """
-    expired = pl.col("discharge_category").cast(pl.Utf8).str.to_lowercase() == p("death.expired_category")
+    expired = discharged_to(p("death.expired_category"))
     return pl.when(expired).then("discharge_dttm").when(~death_before_discharge(p, intubation)).then("death_dttm")
 
 
@@ -516,9 +529,7 @@ def death_columns(cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
 
     died_or_hospice: died in hospital or discharged to hospice, at any time of the stay (rule 10).
     """
-    category = pl.col("discharge_category").str.to_lowercase()
-    expired = (category == p("death.expired_category")).fill_null(False)
-    hospice = (category == p("death.hospice_category")).fill_null(False)
+    expired, hospice = discharged_to(p("death.expired_category")), discharged_to(p("death.hospice_category"))
     died = pl.col("death_dttm")
     return cohort.with_columns(
         (in_hospital_death(p, "intubation_time") | hospice).cast(pl.Int8).alias("died_or_hospice"),

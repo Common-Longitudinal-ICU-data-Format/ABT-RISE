@@ -1,10 +1,17 @@
 # Multiple imputation of missing covariates: the main analysis of the plan. Complete rows are the sensitivity.
 #
 # Only covariates are filled. Exposures and outcomes help to predict them, as they must (White, Royston
-# and Wood 2011), but a missing exposure or outcome stays missing and its row leaves the model.
+# and Wood 2011, PMID 21225900), but a missing exposure or outcome stays missing and its row leaves the model.
 # Without any gap there is one copy, and the result is the complete-row model.
+#
+# Why, with sources (PMID):
+#   - Leaving the outcome out of the imputation pulls the estimates toward no effect (White 2011, PMID 21225900).
+#   - A survival time enters as the event and the cumulative hazard at that time, one for each kind of event
+#     (White 2009, PMID 19452569; Bonneville 2022, PMID 35658734).
+#   - The days of one patient belong together. The mean of the patient's other days stands for that, and the
+#     day's own value stays out (Grund 2026, PMID 41772292; Huque 2018, PMID 30541455).
 
-N_IMPUTATIONS <- 20      # White 2011: at least as many as the percentage of incomplete rows
+N_IMPUTATIONS <- 20      # White 2011 (PMID 21225900): at least as many as the percentage of incomplete rows
 IMPUTATION_SEED <- 20261231
 
 # The targets with gaps that can be filled. A column with one value or none gives nothing to impute from. It keeps
@@ -41,7 +48,7 @@ fill_gaps <- function(data, targets, predictors, copies, seed) {
 
 PATIENT_TARGETS <- c("age", "sex", "CCI", "SOFA_bl", "FiO2_bl", "PEEP_bl", "vaso_bl", "sedation_bl", "icu_type")
 PATIENT_PREDICTORS <- c("SAT_prop_final_primary", "SBT_prop_final_2min", "alive_28d", "VFD_28", "event_fg",
-                        "hazard_extubated", "hazard_died", "ICU_LOS", "died_or_hospice", "SOFA_mean", "FiO2_mean", "PEEP_mean", "hospital_id")
+                        "hazard_extubated", "hazard_competing", "ICU_LOS", "died_or_hospice", "SOFA_mean", "FiO2_mean", "PEEP_mean", "hospital_id")
 
 # A survival time predicts through the event and the cumulative hazard at that time (Nelson-Aalen), one for each kind
 # of event, as White and Royston (2009) and Bonneville (2022) recommend over the time itself.
@@ -51,12 +58,12 @@ add_hazards <- function(hosp) {
     curve$cumhaz[match(hosp$time_fg, curve$time)]
   }
   if (all(is.na(hosp$event_fg))) return(hosp)
-  mutate(hosp, hazard_extubated = hazard("extubated"), hazard_died = hazard("died"))
+  mutate(hosp, hazard_extubated = hazard("extubated"), hazard_competing = hazard("competing"))
 }
 
 DAY_TARGETS <- c("SOFA_prior", "FiO2_prior", "PEEP_prior")
 DAY_PREDICTORS <- c("vent_day", "sedation_prior", "NEE_prior", "SAT_eligible", "SBT_eligible", "SAT_delivered_primary",
-                    "SBT_delivered_2min", "extub_live", "died_today", "age", "SOFA_bl", "FiO2_bl", "PEEP_bl",
+                    "SBT_delivered_2min", "extub_live", "ended_today", "age", "SOFA_bl", "FiO2_bl", "PEEP_bl",
                     "other_days_SOFA", "other_days_FiO2", "other_days_PEEP", "hospital_id")
 
 # The day after the intubation: its prior-day values are the values at time zero.
