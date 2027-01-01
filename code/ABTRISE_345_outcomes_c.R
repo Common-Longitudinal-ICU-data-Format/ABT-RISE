@@ -259,14 +259,14 @@ a3_alternatives <- bind_rows(lapply(names(DAY_ALTERNATIVES), function(label) {
 # Each changes one thing of the main rule (A3_CHECKS in code/helper/plan.R). The events of the same day rows and of
 # the same patients are decided again, and the three models are fitted on them.
 
-a3_outcome_checks <- bind_rows(lapply(names(A3_CHECKS), function(check) {
-  events   <- episode_events(df_hosp, check)
+a3_outcome_checks <- bind_rows(lapply(names(A3_CHECKS), function(name) {
+  events   <- episode_events(df_hosp, name)
   days     <- each_copy(model_days, function(d) day_events(d, events))
-  patients <- each_copy(imputed$patients, function(d) episode_events(d, check))
-  bind_rows(coefficients_of(fit_discrete_time(paste0("A3_discrete_time_", check), days)),
-            coefficients_of(fit_cox(paste0("A3_cox_", check), days)),
-            coefficients_of(fit_fine_gray(paste0("A3_finegray_", check), patients))) %>%
-    mutate(check = check, what_changes = A3_CHECKS[[check]], .before = 1)
+  patients <- each_copy(imputed$patients, function(d) episode_events(d, name))
+  bind_rows(coefficients_of(fit_discrete_time(paste0("A3_discrete_time_", name), days)),
+            coefficients_of(fit_cox(paste0("A3_cox_", name), days)),
+            coefficients_of(fit_fine_gray(paste0("A3_finegray_", name), patients))) %>%
+    mutate(check = name, what_changes = A3_CHECKS[[name]], .before = 1)   # not `check`: inside mutate that is the new column
 }))
 
 # How the first ventilation ended, by the main rule: counts only.

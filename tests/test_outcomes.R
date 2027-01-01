@@ -202,7 +202,7 @@ stopifnot(!any(grepl('"cluster(hospital_id)"', readLines(scripts[3], warn = FALS
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
           grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE),
-          grepl("episode_events(df_hosp, check)", a4, fixed = TRUE), grepl("A3_outcome_checks_coefs.csv", a4, fixed = TRUE))   # D-74
+          grepl("episode_events(df_hosp, name)", a4, fixed = TRUE), grepl("A3_outcome_checks_coefs.csv", a4, fixed = TRUE))   # D-74
 
 # ---- flowsheets of Analysis 2 ------------------------------------------------------------
 # Five eligible days: delivered twice; delivery refused; only a failed screen; only "screen not performed"; empty.
