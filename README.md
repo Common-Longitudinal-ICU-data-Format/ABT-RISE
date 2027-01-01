@@ -14,9 +14,9 @@ Definitions version: `2027-01-01-rules-8`. See [When the version changes](#when-
 | You are | Read first | Then |
 |---|---|---|
 | A site analyst who runs the code | This page: [the required tables](#required-clif-tables-and-fields), [the five steps](#detailed-instructions-for-running-the-project) and [If something goes wrong](#if-something-goes-wrong) | The [changelog](CHANGELOG.md), for the version you run |
-| A clinical co-author | [Decisions for review](docs/decisions-for-review.md), sections 1 and 2 | [Outcome definitions](docs/outcomes.md). The [decision log](docs/DECISION_LOG.md), to look up one decision by its ID, such as `D-73` |
+| A clinical co-author | [Decisions for review](docs/decisions-for-review.md), sections 1 and 2 | [Reporting](docs/reporting.md) and [outcome definitions](docs/outcomes.md). The [decision log](docs/DECISION_LOG.md), to look up one decision by its ID, such as `D-73` |
 | A data scientist | [Decisions for review](docs/decisions-for-review.md), section 3 | [Changes in Python](docs/changes-python.md), part C, and [Contributing](CONTRIBUTING.md) |
-| A statistician | [Decisions for review](docs/decisions-for-review.md), section 4 | [Changes in R](docs/changes-r.md), sections 1.0, 2.2 and 2.9, and [Outcome definitions](docs/outcomes.md) |
+| A statistician | [Decisions for review](docs/decisions-for-review.md), section 4 | [Changes in R](docs/changes-r.md), sections 1.0, 2.2, 2.9 and 2.10, [Outcome definitions](docs/outcomes.md) and [Reporting](docs/reporting.md) |
 
 ## CLIF VERSION
 
@@ -27,6 +27,8 @@ The code also maps the CLIF 3.0 names of the categories it uses to the 2.1 names
 ## Objective
 
 Validate a rule-based algorithm that finds spontaneous awakening trials (SAT) and spontaneous breathing trials (SBT) in routine ICU data. Each site runs the same code on its own data and shares only aggregate files.
+
+The paper validates this EHR signature and moves away from the human flowsheet as a gold standard. The flowsheet is an imperfect reference standard: Analysis 2 reports how far the signature agrees with it. The outcome models of Analyses 3 to 5 are there to show that patients who get a trial that the signature detects have the better outcomes that the SAT and SBT trials showed. Extubation and ventilator-free days are the main known effects, and mortality is a secondary outcome. [Reporting](docs/reporting.md) says what kind of study this is and what it claims.
 
 | Analysis | Question |
 |---|---|
@@ -40,7 +42,8 @@ Validate a rule-based algorithm that finds spontaneous awakening trials (SAT) an
 
 | Document | Read it for |
 |---|---|
-| [Outcome definitions](docs/outcomes.md) | How survival, ventilator-free days, the outcome of Analysis 3 and the sensitivity definitions S1 to S14 are calculated |
+| [Outcome definitions](docs/outcomes.md) | How survival, ventilator-free days, the outcome of Analysis 3 and the sensitivity definitions S1 to S14 are calculated, and what the outcome models are for |
+| [Reporting](docs/reporting.md) | What kind of study this is and what it claims, the reporting guidelines the paper follows, where the code produces what each section of the paper reports, and what is not yet in the code or the plan |
 | [Decisions for review](docs/decisions-for-review.md) | **Start here to review.** Each clinical decision with its evidence and the team meeting that agreed it, what the PI decided alone, and what each reviewer should check |
 | [Decision log](docs/DECISION_LOG.md) | Every decision of the study, and every departure from the analysis plan, with its reason |
 | [Variable crosswalk](docs/variable_crosswalk.csv) | Each variable of the analysis plan, its column and the line of code that makes it |

@@ -40,6 +40,8 @@
 #   .D       deaths only: a discharge to hospice is not a death (Analyses 4 and 5)
 #   5.C      complete rows instead of imputed covariates
 #   5.M      episode means instead of time-zero values
+#   3.K      the known-effect test of the daily model: four narrower comparisons (D-87). Proposed, for review
+#   5.L      the episode models from the landmark (D-88). Proposed as the main episode analysis, for review
 #   6        age under 65
 #   3.7, 4.6, 5.5  no hospital term, for the adjustment figure of Section 7
 #   4.7      beyond the plan: code/helper/outcomes.R
@@ -272,6 +274,26 @@ a3_outcome_checks <- bind_rows(lapply(names(A3_CHECKS), function(name) {
 # How the first ventilation ended, by the main rule: counts only.
 a3_endings <- count(df_hosp, A3_ending, A3_event, name = "n_hospitalizations")
 
+# --- 3.K The known-effect test of the daily model (D-87) --------------------------
+# Proposed addition, for the statistician's review. It replaces no model of the plan. Each view asks whether a
+# detected trial is followed by the extubation when the comparison is narrower (KNOWN_EFFECT_VIEWS in
+# code/helper/plan.R): eligible days only, a trial that held, a trial that the extubation did not cut short, and
+# the trial of the day before. The view day_before starts from every day, so that the day before is always there.
+
+cat("\n-- 3.K Known-effect test\n")
+
+known_effect <- bind_rows(lapply(list(c("SBT", "eligible_days"), c("SBT", "held_30min"), c("SBT", "not_cut_short"), c("SBT", "day_before"),
+                                      c("SAT", "eligible_days"), c("SAT", "day_before")), function(test) {
+  trial <- test[1]; view <- test[2]
+  from <- if (view == "day_before") imputed$days else model_days
+  days <- each_copy(from, function(d) known_effect_days(d, trial, view, covariates_tv))
+  fit_model(paste("A3_known_effect", trial, view, sep = "_"), "logistic", "extub_live", paste0(trial, "_trial"),
+            c(covariates_day, "other_trial", "other_eligible"), days, also = "ns(vent_day, df = 3)") %>%
+    coefficients_of() %>%
+    filter(term == paste0(trial, "_trial")) %>%
+    mutate(trial = trial, view = view, question = KNOWN_EFFECT_VIEWS[[view]], .before = 1)
+}))
+
 # --- 3.7 Without the hospital term (Section 7) -----------------------------------
 
 a3_dt_patient_only <- fit_discrete_time("A3_dt_patient_only_glm", model_days, hospital = FALSE)
@@ -287,6 +309,7 @@ export_csv(cif_data,                "A3_tte_outcomes/figures", "A3_fig_cif_curve
 export_csv(a3_alternatives,         "A3_tte_outcomes/models", "A3_sensitivity_coefs.csv")
 export_csv(a3_outcome_checks,       "A3_tte_outcomes/models", "A3_outcome_checks_coefs.csv")
 export_csv(a3_endings,              "A3_tte_outcomes/models", "A3_endings.csv")
+export_csv(known_effect,            "A3_tte_outcomes/models", "A3_known_effect_tests.csv")
 export_csv(unknown_days,            "A3_tte_outcomes/models", "A3_days_left_out.csv")
 export_csv(coefficients_of(a3_dt_patient_only, adjustment = "patient_only_no_hospital_RE"),
            "A3_tte_outcomes/models", "A3_dt_patient_only_coefs.csv")
@@ -514,6 +537,27 @@ complete <- list(
 )
 export_csv(bind_rows(lapply(complete, coefficients_of)) %>% mutate(sensitivity = "complete_case"),
            "A5_mort_outcomes/models", "A345_complete_case_coefs.csv")
+
+# --- 5.L The episode models from the landmark (D-88) -------------------------------
+# Proposed as the main episode analysis, for the statistician's review. It replaces no model of the plan.
+# The share of eligible days with a trial over the whole ventilation is known only when the ventilation is over,
+# and it is lower the longer the ventilation lasts. Here the trials are counted up to the landmark, in the
+# patients still on the first ventilation then (at_landmark in code/helper/outcomes.R).
+
+cat("\n-- 5.L From the landmark\n")
+
+landmark_patients   <- each_copy(imputed$patients, at_landmark)
+landmark_covariates <- c(covariates_episode, LANDMARK_OPPORTUNITY)
+landmark_a5         <- with_a5_outcomes(landmark_patients)
+from_landmark <- list(
+  A3_fg        = fit_fine_gray("A3_finegray_landmark", landmark_patients, landmark_covariates),
+  A4_alive     = fit_alive("A4_part1_landmark", landmark_patients, covariates = landmark_covariates),
+  A4_vfd       = fit_vfd("A4_part2_landmark", landmark_patients, covariates = landmark_covariates),
+  A5_los       = fit_los("A5_LOS_landmark", landmark_a5, covariates = landmark_covariates),
+  A5_mortality = fit_mortality("A5_mortality_landmark", landmark_a5, covariates = landmark_covariates)
+)
+export_csv(bind_rows(lapply(from_landmark, coefficients_of)) %>% mutate(sensitivity = "landmark"),
+           "A5_mort_outcomes/models", "A345_landmark_coefs.csv")
 
 # --- 5.M Sensitivity: episode means ----------------------------------------------
 # Episode means also average the days after an SAT or SBT, so they can carry part of its effect.

@@ -6,12 +6,15 @@ For the clinical collaborators, the data scientist and the statistician. This do
 
 | You are | Please | Read |
 |---|---|---|
-| A clinical collaborator | Say which of the 18 PI decisions of 2027-01-01 you disagree with. No meeting has seen them in this form | Section 1.1 |
+| Everyone | Read what kind of study this is, what it claims and how the paper is reported | [reporting.md](reporting.md) |
+| A clinical collaborator | Say which of the 21 PI decisions of 2027-01-01 you disagree with. No meeting has seen them in this form | Section 1.1 |
+| A clinical collaborator | Confirm that mortality is reported as a secondary outcome, and that extubation and ventilator-free days are the main known effects (D-89) | Section 1.1, the last table |
 | A clinical collaborator | Say whether you agree where the code differs from a recorded meeting or from the rules document | Section 1.2 |
 | The PI | Say where the decisions dated 2026-12-15, 2026-12-18 and 2026-12-29 were made | Section 1.3 |
-| Everyone | Note the six points that are still open | Section 1.4 |
+| Everyone | Note the seven points that are still open | Section 1.4 |
 | The data scientist who reviews the Python code | Check the rules, the tests and the count tables | Section 3, then [changes-python.md](changes-python.md), part C |
-| The statistician who reviews the R code | Check the models, and answer the open questions | Section 4, then [changes-r.md](changes-r.md), sections 1.0, 2.2, 2.6, 2.9 and 5.1 |
+| The statistician who reviews the R code | Check the models, and answer the open questions | Section 4, then [changes-r.md](changes-r.md), sections 1.0, 2.2, 2.6, 2.9, 2.10 and 5.1 |
+| The statistician | Decide which outcome analysis is the main one: the models of the plan, or the two proposed additions, the known-effect test (D-87) and the episode models from the landmark (D-88) | Section 1.1, the last table, then [changes-r.md](changes-r.md), section 2.10 and item M1 |
 | A site that runs the code | Run from step 01 and look at the count tables | Section 5, then the [README](../README.md) |
 
 When you answer the PI, name each decision by its log ID, such as D-79. Section 2 has every clinical decision, for reference.
@@ -33,7 +36,7 @@ Recorded meetings used here: 2026-11-11, 2026-11-18, 2026-12-02, 2026-12-23 and 
 
 ### 1.1 PI decisions of 2027-01-01 that no meeting has discussed
 
-The PI made these 18 decisions (D-69 to D-86) on 2027-01-01. The PI stated that neither the PI nor the team had seen a result of an Analysis 3 model from any site. They change the main rules for the SBT and the SAT, the vasopressor screen and the outcome of Analysis 3. D-78 restores a rule of the team, and D-81 confirms one. D-83 makes the infusion limit of 12 hours final. D-83 to D-86 change no main rule: they add two sensitivities and a count table, and fix the bounds of a later check.
+The PI made these 21 decisions (D-69 to D-89) on 2027-01-01. The PI stated that neither the PI nor the team had seen a result of an Analysis 3 model from any site. They change the main rules for the SBT and the SAT, the vasopressor screen and the outcome of Analysis 3. D-78 restores a rule of the team, and D-81 confirms one. D-83 makes the infusion limit of 12 hours final. D-83 to D-86 change no main rule: they add two sensitivities and a count table, and fix the bounds of a later check. D-87 and D-88 are proposals: two additions to the outcome analysis, for the statistician's review on 2027-01-06. They replace no model of the plan. D-89 makes mortality a secondary outcome and names the reporting guidelines of the paper.
 
 **The SBT rules**
 
@@ -94,6 +97,17 @@ The PI made these 18 decisions (D-69 to D-86) on 2027-01-01. The PI stated that 
 | D-72 | Two PEEP sensitivities: the trial at a PEEP of 5 or less (S10), and the night at 5 or less (S11) | One sensitivity with both at once (D-67; meeting of 2026-11-18) | Trials used a PEEP of 5 or less: Burns 2024, PMID 39382222 |
 | D-76 | S8 (an extubation soon after the stop counts as an SAT) has a rate and no model | It ran in Analyses 4 and 5 (D-57) | An exposure must not contain later information: Hernán 2016, PMID 27237061 |
 
+**What the outcome models are for, and how the paper is reported**
+
+The paper validates the EHR signature and moves away from the human flowsheet as a gold standard. The outcome models are there to show that patients who get a trial that the signature detects have the better outcomes that the SAT and SBT trials showed. [reporting.md](reporting.md) has the reporting structure.
+
+| Log | Decision | Replaces | Evidence |
+|---|---|---|---|
+| D-87 | Proposed, for the statistician's review: the known-effect test of the daily model. The discrete-time model of the plan is fitted for one trial at a time in four views: eligible days only (SBT and SAT); the SBT must hold 30 minutes; an SBT that the end of the ventilation cut short counts as no trial; and the trial of the day before (SBT and SAT). If the signature finds real trials, the association should hold in all views. If it is there on the same day and gone in the other views, the signature is finding the step-down before an extubation. It is still an association of one day's trial, not the effect of a trial | Nothing: it is new, and it replaces no model of the plan | The daily models of the plan compare a day with a trial with every other day, eligible or not, and the trial and the extubation can fall on the same day. A step-down made because the extubation was already planned then looks like a trial that works. An independent review of the models found this. It biases toward the expected result |
+| D-88 | Proposed as the main episode analysis, for the statistician's review: the episode models from a landmark. The same five models (Analysis 3 Fine-Gray; Analysis 4, alive at 28 days and ventilator-free days; Analysis 5, ICU stay and death or hospice) are fitted on the patients still on the first ventilation 48 hours after intubation, with the trials counted up to that time only. Limits: fewer patients and events; nothing is said about what trials in the first 48 hours do for patients who left the ventilator before the landmark; ventilator-free days and ICU stay are still counted from intubation | Nothing: it replaces no model of the plan. The statistician decides on 2027-01-06 which analysis is the main one. The simpler landmark sensitivity of section 4.7 is unchanged (D-48) | The share of eligible days with a trial over the whole first ventilation is known only when the ventilation is over, and it is lower the longer the ventilation lasts. The exposure is computed from the follow-up it is meant to predict: immortal time (Hernán 2016, PMID 27237061; Dafni 2011, PMID 21586725). It biases toward the expected result |
+| D-89 | Mortality is a secondary outcome: the death or hospice model of Analysis 5, and part 1 of Analysis 4 (alive at 28 days). The main known effects are extubation and ventilator-free days. No code changes: labels and text only | Nothing in the code: the models are unchanged. The analysis plan lists these models among its primary ones | Earlier extubation and more ventilator-free days are the most consistent known effects of SAT and SBT: paired SAT and SBT gave about 3 more days breathing without assistance in the ABC trial (Girard 2008, PMID 18191684). A shorter ICU stay is consistent. A mortality benefit was seen mainly in that one trial, at one year, so mortality is a weak target |
+| D-89 | The paper follows STROBE with RECORD for the whole paper, and STARD 2015 for Analysis 2, the comparison with the flowsheet. The flowsheet is an imperfect reference standard, not a gold standard. The clustered-data items of TRIPOD-Cluster are used by analogy for reporting by hospital. TARGET is not used: the outcome analysis is not a target trial emulation | Nothing: it is new | STROBE: von Elm 2007, PMID 18064739. RECORD: Benchimol 2015, PMID 26440803. STARD 2015: Bossuyt 2015, PMID 26511519. TRIPOD-Cluster: Debray 2023, PMID 36750236. Validating algorithms in routinely collected data: Ehrenstein 2024, PMID 38754870 |
+
 ### 1.2 Where the code differs from a recorded meeting or from the rules document
 
 Each of these is a later decision of the PI. Please say whether you agree. The rows with a log ID from D-69 on are also in section 1.1.
@@ -137,10 +151,11 @@ The PI also decided outside a meeting on 2026-12-30 and 2026-12-31. Section 2 ma
 |---|---|---|
 | a | The source for the PEEP limit of 8 in the SBT screen. The code describes it as the study team's limit. An advisor reports that the ABC trial screened at a PEEP of 8 or less. The PI will confirm that sentence in the paper before the code cites it | Analysis plan, P28; section 2, SBT |
 | b | Where the decisions dated 2026-12-15, 2026-12-18 and 2026-12-29 were made. No meeting was recorded on those dates | Section 1.3 |
-| c | Outcome models with the flowsheet trial as the exposure. They are not coded yet. They are the first item for the meeting with the statistician on 2027-01-06 | [changes-r.md](changes-r.md), section 1.0 |
+| c | Outcome models with the flowsheet trial as the exposure. They are not coded yet. They are part of item M1, the first item for the meeting with the statistician on 2027-01-06. They would set the two kinds of trial side by side: the flowsheet is not the standard that the signature is judged against | [changes-r.md](changes-r.md), section 1.0, item M1 |
 | d | Whether counts under 10 in the shared files must be hidden. The code shows them as they are | D-75; [changes-r.md](changes-r.md), question 27 |
 | e | A check of the median weight: the same doses treated as "not known", and a low and a high weight in place of the median. The bounds are fixed: 50 kg and 120 kg, or the 5th and 95th percentile of weight by sex at the site. It will be added only if the counts at the sites are not small | D-80, D-86 |
 | f | How each site charts a T-piece: as a device, as a mode name or as the mode category Blow by | D-34, D-70 |
+| g | Which outcome analysis is the main one: the models of the plan, or the two proposed additions, the known-effect test of the daily model and the episode models from the landmark. Both are coded, and they replace no model of the plan. The statistician decides on 2027-01-06 | D-87, D-88; [changes-r.md](changes-r.md), section 2.10 |
 
 ## 2. Every clinical decision, with its evidence and its meeting
 
@@ -208,6 +223,7 @@ One decision per row. "Meeting" names the recorded meeting, or "PI" with the dat
 | Step 05 decides once how the first ventilation ended. An extubation that does not count is an event at the time of the extubation | None needed | PI, 2027-01-01 | D-77 |
 | Agreement with the flowsheet uses only hospital-years in which at least 10% of hospitalizations have the trial charted. Sites without a flowsheet stay in the other analyses | Verification bias: Begg 1983, PMID 6871349. 10%: judgment | 2026-11-11 | D-61 |
 | What happened before a patient was first eligible is counted, and nobody is excluded for it | None needed | 2026-11-11 | D-68 |
+| Mortality is a secondary outcome: the death or hospice model of Analysis 5, and alive at 28 days in Analysis 4. The main known effects are extubation and ventilator-free days | A mortality benefit was seen mainly in one trial, at one year (Girard 2008, PMID 18191684) | PI, 2027-01-01 | D-89 |
 
 ### Sensitivity analyses, checks and counts
 
@@ -234,10 +250,12 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 | Started trials are counted per hospital by how they went on: held 30 minutes; ended with the ventilation; or started, not sustained to 30 minutes. None is called "failed". No model | Esteban 1999, PMID 9927366. A failure needs signs of distress, which the ventilator settings do not show | PI, 2027-01-01 | D-85; count table `sbt_started_trials_<site>.csv` |
 | The later check of the median weight, if the counts at the sites are not small, uses 50 kg and 120 kg, or the 5th and 95th percentile of weight by sex at the site. Not coded | Judgment | PI, 2027-01-01 | D-86, for D-80 |
 | The 28-day outcomes and the mortality of Analysis 5 are also given with deaths only, without hospice | None cited | Rules document, rule 10 | DEV-23, D-57 |
+| Proposed, for the statistician's review: the known-effect test of the daily model, in four views. It replaces no model of the plan | None cited: it answers an independent review of the models | PI, 2027-01-01 | D-87 |
+| Proposed as the main episode analysis, for the statistician's review: the episode models from the landmark of 48 hours. It replaces no model of the plan | Hernán 2016, PMID 27237061; Dafni 2011, PMID 21586725 | PI, 2027-01-01 | D-88; YAML: `analysis_files.landmark_hours` |
 
 ## 3. For the data scientist: review of the Python code
 
-**What changed on 2027-01-01.** [changes-python.md](changes-python.md), part C, has one entry for each change (C1 to C14), with the function and its test.
+**What changed on 2027-01-01.** [changes-python.md](changes-python.md), part C, has one entry for each change (C1 to C15), with the function and its test.
 
 | Check | Where |
 |---|---|
@@ -255,6 +273,7 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 | New columns of File 1 for S12 | `SAT_eligible_added_up`, `SAT_elig_unknown_added_up`, `SAT_delivered_primary_added_up`, `SBT_eligible_added_up`, `SBT_elig_unknown_added_up`, `SBT_delivered_2min_added_up` |
 | New columns of File 1 for S13 | `SAT_eligible_carry_6h`, `SAT_elig_unknown_carry_6h`, `SAT_delivered_primary_carry_6h`, `SBT_eligible_carry_6h`, `SBT_elig_unknown_carry_6h`, `SBT_delivered_2min_carry_6h` |
 | New columns of File 1 for S14 | `SBT_eligible_nee_01`, `SBT_elig_unknown_nee_01`, `SBT_delivered_2min_nee_01` |
+| New column of File 1 for the known-effect test (D-85, D-87) | `SBT_ended_with_ventilation` (0/1): a started SBT that the end of the first ventilation cut short. `code/helper/analysis_files.py`: `file1`. Test: `tests/test_analysis_files.py::test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short` |
 
 **Run the tests:** `uv run --locked pytest`, then the whole pipeline on synthetic data, as the README describes. CI runs the tests on Linux, macOS and Windows.
 
@@ -274,10 +293,11 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 
 | Read | For |
 |---|---|
-| Section 1.0 | The first item for the meeting of 2027-01-06: the outcome models with the flowsheet trial, which the aim of the paper needs. Not coded |
+| Section 1.0 | The items for the meeting of 2027-01-06. The first is M1: what the outcome models are for, the two proposed additions that are coded (D-87, D-88), and the outcome models with the flowsheet trial, which are not coded. M9 and M10 are two new questions on Analysis 5 |
 | Section 2.2 | The outcome of Analysis 3: what the three models now count |
 | Section 2.6 | Analysis 2: the lines 2S7 to 2S21 for the other definitions of the trials. 2S17 and 2S18 are the SAT and the SBT with the hours added up (S12). 2S19 and 2S20 are the SAT and the SBT with every running dose carried for 6 hours (S13). 2S21 is the SBT with a vasopressor limit of 0.1 (S14) |
 | Section 2.9 | The decisions of 2027-01-01, the four checks, the new files, and three questions for you |
+| Section 2.10 | The two proposed additions: the known-effect test of the daily model (section 3.K of script 345, D-87) and the episode models from the landmark (section 5.L, D-88). You decide which analysis is the main one |
 | Section 5.1 | The 14 definitions S1 to S14. S3 is now "dexmedetomidine must stop". S8 has no model. S10 and S11 replace one PEEP sensitivity. S12, S13 and S14 are new |
 
 **What changed in the R files**
@@ -286,13 +306,17 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 - `code/helper/plan.R`: `DAY_ALTERNATIVES` holds the 13 definitions with a model, S1 to S7 and S9 to S14. `S3_dex_off_SAT`, `S12_hours_added_up`, `S13_carry_6h` and `S14_nee_01_SBT` are new names. `UNKNOWN_DAYS` gives S12, S13 and S14 their own days with an eligibility that is not known.
 - `code/ABTRISE_02_criterion_c.R`: the lines 2S15 to 2S21 of Analysis 2. 2S17 and 2S18 are S12 for the SAT and the SBT, 2S19 and 2S20 are S13 for the SAT and the SBT, and 2S21 is S14 for the SBT.
 - `code/ABTRISE_345_outcomes_c.R`: section 3.C fits the three models for each check.
+- `code/helper/plan.R`: `KNOWN_EFFECT_VIEWS` names the four views of the known-effect test, and `known_effect_days()` makes the daily rows of one view (D-87). `code/ABTRISE_345_outcomes_c.R`: section 3.K fits them and writes `A3_known_effect_tests.csv`.
+- `code/helper/outcomes.R`: `at_landmark()` keeps the patients still on the first ventilation at the landmark, counts their trials up to it and starts the clock of Fine-Gray there. `LANDMARK_OPPORTUNITY` names the covariates `no_sat` and `no_sbt` (D-88). `code/ABTRISE_345_outcomes_c.R`: section 5.L fits the five episode models and writes `A345_landmark_coefs.csv`.
 - `code/helper/models.R`: the number of processes follows from the machine's cores and memory.
 - `code/helper/imputation.R`: the predictors use the new names (`ended_today`, `hazard_competing`).
 - Each helper says why its methods were chosen, with PubMed IDs.
 
-**Still due from you:** the test of the two options for a patient without any weight, an imputed weight or a minimum dose (D-80), and your answer on small counts in shared files (question 27).
+**Still due from you:** the test of the two options for a patient without any weight, an imputed weight or a minimum dose (D-80), and your answer on small counts in shared files (question 27). New on 2027-01-01: your decision on which outcome analysis is the main one (D-87, D-88), and your answers to the two questions on Analysis 5 (items M9 and M10).
 
-**The coordinating center** must read `2027-01-01-rules-8` as the version, and `competing` in the cumulative incidence files.
+**Mortality is a secondary outcome (D-89).** The models are unchanged: only labels and text change. [reporting.md](reporting.md) names the reporting guidelines and what is not yet in the code or the plan.
+
+**The coordinating center** must read `2027-01-01-rules-8` as the version, and `competing` in the cumulative incidence files. Two files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`.
 
 ## 5. For a site that runs the code
 

@@ -62,6 +62,39 @@ day_events <- function(days, hosp) {
 PRIMARY_UNKNOWN <- c("SAT_elig_unknown", "SBT_elig_unknown")
 known_days <- function(days, marks = PRIMARY_UNKNOWN) filter(days, if_all(all_of(marks), function(unknown) unknown == 0))
 
+# ---- the known-effect test of the daily model (D-87) ------------------------------------------
+# The daily models of the plan compare a day with a trial with every other day, eligible or not, and the trial and
+# the extubation can fall on the same day. A step-down made because the extubation was already planned then looks
+# like a trial that works. Each view asks a narrower question, for one trial at a time. If the signature finds real
+# trials, the association should hold in all of them (Ehrenstein 2024, doi:10.1093/aje/kwae071). The association
+# of a day's trial is still not the effect of a trial: the models are a check of the signature, not a trial.
+KNOWN_EFFECT_VIEWS <- c(
+  eligible_days = "Days eligible for the trial: a day with a trial against an eligible day without one",
+  held_30min    = "The same, and the SBT must hold 30 minutes",
+  not_cut_short = "The same, and an SBT that the end of the ventilation cut short is no trial",
+  day_before    = "The trial of the day before, where that day was eligible: it cannot follow the extubation")
+DAILY_TRIAL <- c(SAT = "SAT_delivered_primary", SBT = "SBT_delivered_2min")
+
+# The daily rows of one view. The column <trial>_trial is the trial under test; other_trial and other_eligible
+# describe the other trial, to adjust for it. prior names the covariates of the day before, which move back with the trial in
+# the view day_before, so that they are still measured before it.
+known_effect_days <- function(days, trial, view, prior = character(0)) {
+  other <- setdiff(names(DAILY_TRIAL), trial)
+  days$trial_done <- switch(view,
+    held_30min    = days$SBT_delivered_30min,
+    not_cut_short = as.integer(days$SBT_delivered_2min == 1 & days$SBT_ended_with_ventilation == 0),
+    days[[DAILY_TRIAL[[trial]]]])
+  days$trial_eligible <- days[[paste0(trial, "_eligible")]]
+  days$other_trial    <- days[[DAILY_TRIAL[[other]]]]
+  days$other_eligible <- days[[paste0(other, "_eligible")]]
+  if (view == "day_before")
+    days <- days %>% group_by(hospitalization_id) %>% arrange(vent_day, .by_group = TRUE) %>%
+      mutate(across(all_of(c("trial_done", "trial_eligible", "other_trial", "other_eligible", prior)), lag)) %>% ungroup()
+  days <- filter(days, trial_eligible == 1)
+  days[[paste0(trial, "_trial")]] <- days$trial_done
+  select(days, -trial_done, -trial_eligible)
+}
+
 # Cumulative incidence of the extubation and of its competing events on each day (Aalen-Johansen, not adjusted).
 # Whole days only: an individual event time never leaves the site.
 # The plan names tidycmprsk::cuminc. survfit gives the same estimate, and also works without a death.

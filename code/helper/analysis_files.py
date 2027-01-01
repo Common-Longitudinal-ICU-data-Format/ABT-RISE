@@ -97,7 +97,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
     days = (
         sat.filter("is_vent_day")
         .join(sbt.select(DAY, pl.col("is_eligible").alias("_sbt_eligible"), pl.col("is_indeterminate").alias("_sbt_unknown"),
-                         *from_sbt, pl.col("^sbt_.*$")), on=DAY, how="left")
+                         *from_sbt, "SBT_ended_with_ventilation", pl.col("^sbt_.*$")), on=DAY, how="left")
         .join(cohort.select(ID, *HOSPITAL, pl.col("intubation_time").dt.date().alias("vent_start_date"),
                             pl.col("index_episode_num").alias("imv_episode_num")), on=ID, how="left")
     )
@@ -110,6 +110,8 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
         pl.col("_sbt_unknown").cast(pl.Int8).alias("SBT_elig_unknown"),
         *(pl.col(name).cast(pl.Int8) for name in OTHER_ELIGIBLE + OTHER_UNKNOWN),
         *(pl.col(d.day_flag).fill_null(0).cast(pl.Int8).alias(d.delivered) for d in DEFINITIONS),
+        # A started SBT that the end of the ventilation cut short: the known-effect test counts it as no trial (D-85, D-87)
+        pl.col("SBT_ended_with_ventilation").fill_null(False).cast(pl.Int8),
         *(pl.col(f"{t}_ground_truth").fill_null(0).cast(pl.Int8).alias(f"flowsheet_{t.upper()}") for t in trial),
         *raw,
         *(pl.col(f"{t}_delivery_pass_fail_count").fill_null(0).alias(f"{t}_delivery_pass_fail_count") for t in trial),

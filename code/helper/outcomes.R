@@ -60,6 +60,20 @@ landmark_cohort <- function(x, endpoint = "linked") {
   d[which(d$index_imv_hours > 24 * days & d$liberation_time > days), , drop = FALSE]
 }
 
+# The episode models of the plan, asked again from the landmark (D-88). Only patients still on the first ventilation
+# at the landmark are followed, their trials are counted up to it, and the clock of Analysis 3 starts there, so the
+# exposure cannot follow the outcome. The rows keep the names of the plan's models. no_sat and no_sbt mark the
+# patients without an eligible day before the landmark: that is not the same as no trial on eligible days.
+LANDMARK_OPPORTUNITY <- c("no_sat", "no_sbt")
+at_landmark <- function(patients) {
+  days <- landmark_days(patients)
+  patients %>%
+    filter(index_imv_hours > 24 * days, time_fg > days) %>%
+    mutate(SAT_prop_final_primary = SAT_prop_final_primary_landmark, SBT_prop_final_2min = SBT_prop_final_2min_landmark,
+           no_sat = as.integer(SAT_eligible_landmark == 0), no_sbt = as.integer(SBT_eligible_landmark == 0),
+           time_fg = time_fg - days)
+}
+
 # ---- models -------------------------------------------------------------------
 
 # The model terms that vary in these data. A constant term cannot be estimated.

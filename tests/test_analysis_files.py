@@ -22,6 +22,12 @@ def other_definitions(trial):
     return {**dict.fromkeys(flags), **dict.fromkeys(marks, False)}
 
 
+def test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short():
+    """D-87: R counts such a trial as no trial in one view of the known-effect test."""
+    f1, _ = build([sat_day(day=1), sat_day(day=2)], [sbt_day(day=1, done=1), sbt_day(day=2, done=1, SBT_ended_with_ventilation=True)])
+    assert f1["SBT_ended_with_ventilation"].to_list() == [0, 1]
+
+
 def test_the_six_hour_carry_and_the_lower_vasopressor_limit_have_their_columns():
     """D-83 and D-84: S13 for both trials, S14 for the SBT."""
     f1, f2 = build([sat_day(SAT_eligible_carry_6h=True, SAT_delivered_primary_carry_6h=1)],
@@ -62,7 +68,7 @@ def sbt_day(hosp="H1", day=1, eligible=True, done=None, at=None, **extra):
             **other_definitions("SBT"),
             "eligible_time": at, "SBT_delivery_2min_primary_time": at if done else None,
             "SBT_delivery_5min_secondary_time": at if done else None, "SBT_delivery_2min_primary": done, "SBT_delivery_5min_secondary": done,
-            "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, "sbt_delivery_count": 0, "sbt_screen_done": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
+            "SBT_ended_with_ventilation": False, "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, "sbt_delivery_count": 0, "sbt_screen_done": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
 
 
 def frame(rows):

@@ -1,18 +1,18 @@
 # What changed in the R code since commit 0882f68, and where we need your advice
 
-For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-8`.
+For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-8`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
 
 ## Start here
 
 **Read in this order**
 
 1. This page.
-2. Section 1.0: the eight items for the meeting of 2027-01-06.
-3. Section 2.9: the PI decisions of 2027-01-01, and what each one changes in the R results.
+2. Section 1.0: the ten items for the meeting of 2027-01-06.
+3. Section 2.9: the PI decisions of 2027-01-01, and what each one changes in the R results. Then section 2.10: the two proposed additions to the outcome analysis, and mortality as a secondary outcome (D-87 to D-89).
 4. Section 2.2: what the three models of Analysis 3 count now. Then section 5.1: the sensitivity definitions S1 to S14.
 5. Section 3: `fit_model()`, the one function that fits, pools and records every model. Please review it as new code.
 
-The other sections are for looking things up. [decisions-for-review.md](decisions-for-review.md), section 4, has this round on one page.
+The other sections are for looking things up. [decisions-for-review.md](decisions-for-review.md), section 4, has this round on one page. [reporting.md](reporting.md) says what kind of study this is, which reporting guidelines the paper follows, and what is not yet in the code or the plan.
 
 **What changed, and when**
 
@@ -21,15 +21,16 @@ The other sections are for looking things up. [decisions-for-review.md](decision
 | Up to pull request 6 (commit `2e8538f`, 2026-12-31) | The scripts follow the text of plan v8: imputation, covariates at time zero, ICU type, one function for every model, records for pooling | No mark | Sections 2.1 to 2.8, and 3 |
 | Pull request 7 (commit `4959b92`, 2026-12-31) and the rest of that day | The rules document of 2026-12-23: days with unknown eligibility, hospice as a death in A4 and A5, S3 to S9, the hospital-years of A2. Also the correction of `pearson_r` and the faster bootstrap | **(new)** | Sections 2.1 to 2.8, and 5 |
 | 2027-01-01, PI decisions (log, D-69 to D-86) | The outcome of Analysis 3, its competing events and its four checks. S8 without a model. S10 to S14. Dexmedetomidine in the SAT. New SBT rules, a new weight rule and a count of the started trials in Python | **(2027-01-01)** | Section 2.9 lists them |
+| 2027-01-01, PI decisions (log, D-87 to D-89), after commit `1641fab` | Two proposed additions to the outcome analysis, for your review: the known-effect test of the daily model (section 3.K of script 345) and the episode models from the landmark (section 5.L). They replace no model of the plan. Mortality is a secondary outcome: labels and text only | **(2027-01-01)** | Section 2.10, and item M1 |
 | 2027-01-01, not a decision | The number of R processes follows from the machine. The log says what `glm.nb` reported when quasi-Poisson replaces it | **(new)** | Sections 2.1 and 3.3 |
 
 **What you are asked to decide**
 
-- **Section 1.0:** eight items for the meeting of 2027-01-06. Item M1 comes first: the aim of the paper needs it, and it is not coded.
+- **Section 1.0:** ten items for the meeting of 2027-01-06. Item M1 comes first: it is about what the outcome models are for. Its two proposed additions are coded (sections 3.K and 5.L of script 345), and you decide which analysis is the main one. Its models with the flowsheet trial are not coded. M9 and M10 are two new questions on Analysis 5.
 - **Section 1.1:** six changes that the literature advises. Five are not in the code.
 - **Section 1.2:** 30 numbered questions. Questions 6, 29 and 30 are closed.
 
-Please give your advice on each. **The principal investigator (PI) makes the final decision**, and the decision log records it.
+Please give your advice on each. **The principal investigator (PI) makes the final decision**, and the decision log records it. One decision is yours: which outcome analysis is the main one (D-87, D-88).
 
 **Words and names**
 
@@ -48,11 +49,17 @@ Contents: [1 Open questions](#1-open-questions) · [2 Changes in each analysis](
 
 ### 1.0 Items for the meeting of 2027-01-06
 
-Eight items, M1 to M8. M1 and M2 are proposals, and nothing of them is coded. M3 to M8 ask about code that exists. The PI decides after your advice.
+Ten items, M1 to M10. M2 is a proposal, and nothing of it is coded. M1 has two proposed additions that are coded since 2027-01-01, and a proposal that is not coded. M3 to M10 ask about code that exists. The PI decides after your advice. In M1 you decide which analysis is the main one.
 
-**M1. Outcome models with the flowsheet trial as the exposure (not coded).**
+**M1. What the outcome models are for: two proposed additions (coded), and the flowsheet trial as the exposure (not coded).**
 
-The aim of the paper is to show that a trial found by the rules carries the same association with the outcomes as a trial that a nurse charts. The code cannot show this yet.
+**(2027-01-01)** The aim, in the words of the PI: the paper validates the EHR signature and moves away from the human flowsheet as a gold standard. The outcome models are there to show that patients who get a trial that the signature detects have the better outcomes that the SAT and SBT trials showed. The flowsheet is an imperfect reference standard, and the outcome models do not judge the signature against it (D-89).
+
+- **(2027-01-01) Two proposed additions now exist in the code, for your review.** Section 3.K of script 345 is the known-effect test of the daily model (D-87). Section 5.L fits the episode models from the landmark, and is proposed as the main episode analysis (D-88). They replace no model of the plan. Section 2.10 describes them.
+- **(2027-01-01) You decide** which analysis is the main one: the models of the plan, or these additions.
+- **(2027-01-01) Mortality is a secondary outcome** (D-89): the mortality model of Analysis 5 and part 1 of Analysis 4, alive at 28 days. The main known effects are extubation and ventilator-free days. No model changes: labels and text only.
+
+The rest of this item is the earlier proposal on the flowsheet trial. It stays open. It would set two kinds of trial side by side, and the flowsheet is not the standard in it.
 
 - **Now:** Analyses 3 to 5 use the trial of the rules only. The flowsheet trial is used in Analysis 2 (agreement by day) and in Analysis 6 (hospital rates).
 - **Proposed:** fit the same models of Analyses 3 to 5 a second time with the flowsheet trial as the exposure (`flowsheet_SAT`, `flowsheet_SBT`), and report the two estimates side by side. Both fits use only the hospital-years that chart the flowsheet (section 2.6), so that they have the same patients and days.
@@ -100,6 +107,18 @@ The aim of the paper is to show that a trial found by the rules carries the same
 
 **M8. One competing level in Fine-Gray** (sections 2.2 and 4.1). `event_fg` = `competing` holds five kinds of ending. `A3_ending` and `A3_endings.csv` keep them apart. The cumulative incidence files show them as one curve. Should the cumulative incidence show them apart?
 
+**M9. Whole days of the ICU stay (2027-01-01).**
+
+- **Now:** the ICU stay is rounded up to whole days after the first (`ceiling`, in the data section of script 345). A stay of 1.01 days becomes 2, and the value 1 needs exactly 1.0 days. So the counts of the zero-truncated model effectively start at 2.
+- **Question:** is that the intended count?
+
+**M10. Early deaths and the mortality model of Analysis 5 (2027-01-01).**
+
+- **Now:** the mortality model runs on the patients of the ICU-stay model, which leaves out stays of under one ICU day (`with_a5_outcomes` in script 345). Early deaths are then out of the mortality model.
+- **Question:** is that intended? Question 22 and the advised change 5 of section 1.1 are about the same patients.
+
+An independent review of the models found the points of M9 and M10.
+
 **Also still due from you (D-80):** the test of the two options for a patient without any weight: a stand-in weight, which the code now uses, or a minimum dose (section 1.3).
 
 ### 1.1 Six changes that the literature advises (five not implemented)
@@ -108,16 +127,16 @@ We searched Consensus on 2026-12-31 for each question that a paper can answer. W
 
 | | Advised change | Where | What the code does now | Questions |
 |---|---|---|---|---|
-| 1 | Do not use the proportion of days over the whole ventilation as the exposure of a main result. It is known only after the follow-up has started. Count the exposure up to a landmark and start the follow-up there, or let the day-level model be the only primary one | A3 Fine-Gray, A4, A5 | Uses that proportion. Landmark exposures exist only in section 4.7 of script 345 | 19, 22 |
+| 1 | Do not use the proportion of days over the whole ventilation as the exposure of a main result. It is known only after the follow-up has started. Count the exposure up to a landmark and start the follow-up there, or let the day-level model be the only primary one | A3 Fine-Gray, A4, A5 | Uses that proportion. Landmark exposures existed only in section 4.7 of script 345. **(2027-01-01)** Section 5.L now fits the plan's episode models from the landmark, as a proposal beside them (D-88, section 2.10). You decide which is the main one | 19, 22, M1 |
 | 2 | Separate "not eligible" and "eligibility unknown" from "eligible, no trial", each with its own indicator | A3, A4, A5 | Not eligible counts as no trial. Unknown days are left out of the day-level models, and are not marked anywhere else | 2, 3 |
 | 3 | Replace the negative binomial for survivors' ventilator-free days with a beta-binomial, which cannot predict more than 28 days, or add it beside | A4 part 2 | Negative binomial, as in the plan | 4 |
 | 4 | Add a patient intercept, and use one reference patient for all sites | A6 | Hospital intercept only, and a reference patient per site | 20 |
-| 5 | Keep patients with less than one ICU day in the mortality model | A5 | Leaves them out of both models | 22 |
+| 5 | Keep patients with less than one ICU day in the mortality model | A5 | Leaves them out of both models | 22, M10 |
 | 6 | Censor at the exact elapsed time, not at a count of ventilator days | A3 Fine-Gray | **(2027-01-01) Done:** every event and every end of follow-up has its exact time (`A3_time`, D-77). Before, a patient without a known extubation or death was censored at `n_vent_days` | 29 |
 
 Smaller additions, also **not implemented**: a penalized model when SAT or SBT itself has a group without events (10), intervals that suit few events (16), the number of imputed copies set for each site (9), a 24-hour landmark beside the 48-hour one (19), and no fixed limit of 10 patients for the confounders (13).
 
-One point is not among the questions. The day-level models of A3 adjust for SOFA, FiO2, PEEP, sedation and vasopressor of the day before. An earlier SAT or SBT can change these values. Ordinary adjustment is then biased for the effect of a whole sequence of trials (Robins 2000). The estimate can be read as the association of a trial with extubation on the same day, given the state of the day before. We suggest reporting it that way. Do you agree? A marginal structural model could be a sensitivity analysis. It has been used for daily sedatives in critically ill children (Mody 2018).
+One point is not among the questions. The day-level models of A3 adjust for SOFA, FiO2, PEEP, sedation and vasopressor of the day before. An earlier SAT or SBT can change these values. Ordinary adjustment is then biased for the effect of a whole sequence of trials (Robins 2000). The estimate can be read as the association of a trial with extubation on the same day, given the state of the day before. We suggest reporting it that way. Do you agree? A marginal structural model could be a sensitivity analysis. It has been used for daily sedatives in critically ill children (Mody 2018). **(2027-01-01)** The known-effect test of section 3.K asks narrower questions of the same model: eligible days only, a trial that held, a trial not cut short, and the trial of the day before (D-87, section 2.10).
 
 ### 1.2 Questions
 
@@ -232,6 +251,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 19. **Landmark and the analyses beyond the plan.**
     - The plan proposes a 24-hour landmark (Decisions r27). The PI decided on 48 hours, as a sensitivity (D-48).
     - Options: (a) 48 hours only; (b) 24 hours as a second sensitivity. And for the other analyses of section 2.8: keep or drop.
+    - **(2027-01-01)** Section 5.L of script 345 now fits the plan's own episode models from the 48-hour landmark, as a proposal (D-88, section 2.10). The landmark models of section 4.7 are unchanged.
     - Why 48: a patient intubated after midnight has no opportunity for a trial before 24 hours. The time should be set beforehand on clinical grounds (Dafni 2011). A landmark pulls estimates toward no difference and loses power, and a time-dependent model is sturdier (Wan 2026). Your day-level model is one.
     - **Literature: supports (a), plus (b).** Choose the landmark before the analysis, on clinical grounds, and look at more than one (Morgan 2019). In simulations a landmark did well when effects were small, and the time-dependent model had no bias (Mi 2016). An ICU study agrees on the time-dependent model and warns that a landmark can be biased (Jones 2016).
 
@@ -253,7 +273,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 22. **Exposure and stay in A4 and A5.**
     - *Days after the outcome.* The proportions use the whole ventilation, so also days after day 28 (A4) and after the ICU stay (A5). Options: (a) keep; (b) stop at day 28 with `SAT_prop_final_primary_28d` and its siblings, which are in File 2. Now: (a).
     - *Less than one ICU day.* Options: (a) out of both A5 models; (b) out of the length-of-stay model only. Now: (a). Early deaths are among those left out of the mortality model.
-    - **Literature: advises a change in both.** *Days after the outcome.* An exposure built from information after the start of follow-up creates bias (Hernán 2016, Hernán 2024, Fu 2026). Competing risks can make it worse, and leaving out the early time does not fully repair it (Yang 2024). A proportion over the whole ventilation is such an exposure. It also depends on how long the patient was ventilated. In a simulation, exposure over the whole period was biased, and time-varying, landmark and clone-censor-weight methods were not (Duchesneau 2022). An ICU simulation found that a standard Cox model favours the treatment and that logistic regression may be biased too (Jones 2016). Stopping at day 28 is better than now, but does not solve it. The Fine-Gray model cannot simply take a daily exposure instead (Austin 2019). Section 4.7 already has landmark exposures. That model would need the severity covariates. *Less than one ICU day.* Selecting patients because they survived long enough is selection bias (Yang 2024). We advise (b).
+    - **Literature: advises a change in both.** *Days after the outcome.* An exposure built from information after the start of follow-up creates bias (Hernán 2016, Hernán 2024, Fu 2026). Competing risks can make it worse, and leaving out the early time does not fully repair it (Yang 2024). A proportion over the whole ventilation is such an exposure. It also depends on how long the patient was ventilated. In a simulation, exposure over the whole period was biased, and time-varying, landmark and clone-censor-weight methods were not (Duchesneau 2022). An ICU simulation found that a standard Cox model favours the treatment and that logistic regression may be biased too (Jones 2016). Stopping at day 28 is better than now, but does not solve it. The Fine-Gray model cannot simply take a daily exposure instead (Austin 2019). Section 4.7 already has landmark exposures. That model would need the severity covariates. **(2027-01-01)** Section 5.L has them: it fits the plan's episode models from the landmark, with the covariates at time zero (D-88). *Less than one ICU day.* Selecting patients because they survived long enough is selection bias (Yang 2024). We advise (b).
 
 23. **Which hospital-years enter A2 (new).**
     - Now: a hospital-year is in when at least 10% of its hospitalizations have any field of the trial charted on a ventilator day (D-61). The log asks you to confirm three choices: the year is that of the intubation, any field counts (a screen too), and the agreement in A6 uses the same days. SAT and SBT are judged apart. Days without a hospital are left out, because they belong to no hospital-year. A site that names no hospital at all counts as one hospital.
@@ -272,6 +292,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 25. **What the coordinating center reads.**
     - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-8` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
     - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT`, `3S12_hours_added_up`, `3S13_carry_6h` and `3S14_nee_01_SBT` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT`, `2S18_hours_added_up_SBT`, `2S19_carry_6h_SAT`, `2S20_carry_6h_SBT` and `2S21_nee_01_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
+    - **(2027-01-01)** Two more new files, from the proposed additions of section 2.10: `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/` (section 3.K, D-87) and `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/` (section 5.L, D-88).
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
     - The plan calls Fine-Gray co-primary. The model name `A3_secondary_finegray` and the file `A3_fg_secondary_coefs.csv` still say secondary. Options: (a) rename; (b) keep the names so that your script still reads them.
     - `derived_qc_daylevel.csv` is not written, because the plan says the check needs revising. What should it do now?
@@ -309,6 +330,8 @@ These change the models too.
 - **(2027-01-01)** Decided (D-84): S14 has a vasopressor limit of 0.1 for the SBT screen. The main rule keeps 0.2.
 - **(2027-01-01)** Decided (D-85): started trials are counted by how they went on, and none is called "failed". A count table from Python, no model (section 2.9).
 - **(2027-01-01)** Decided (D-79, D-80): a vasopressor dose charted without a weight is converted with any weight of the patient, or with the site median when the patient has none. The SBT eligibility of that day is then known. The log notes that your test of the two options of the meeting of 2026-12-30 is still due: this stand-in weight, or a minimum dose (D-80). **(2027-01-01)** The bounds of the later check of the median weight are fixed (D-86): 50 kg and 120 kg in place of the median weight, or the 5th and 95th percentile of weight by sex at the site. The check is not coded.
+- **(2027-01-01)** Proposed by the PI, for your review (D-87, D-88): the known-effect test of the daily model and the episode models from the landmark. They replace no model of the plan, and you decide which analysis is the main one (section 2.10).
+- **(2027-01-01)** Decided (D-89): mortality is a secondary outcome. The paper follows STROBE with RECORD, and STARD for the comparison with the flowsheet ([reporting.md](reporting.md)).
 - For the PI to decide, after your advice: the reference patient of A6 (Decisions r41, question 20), and the smallest count that a shared file may show (question 27, item M6).
 
 ### 1.4 Open points in the code
@@ -328,6 +351,7 @@ The column **Kind** says what a change is:
 - **Choice**: the plan leaves it open. We picked one, and you can pick another.
 - **Departure**: from the plan.
 - **Speed**: the same numbers in less time.
+- **Proposal**: an addition for your review. It replaces no model of the plan.
 
 The last column gives the question of section 1.2, or an item M of section 1.0. "None" means that nothing is open.
 
@@ -361,6 +385,8 @@ Words used below:
 | A3 to A6 | New files for pooling: what each model was, its covariate checks, its covariance matrix | Decisions r45, r48, OUT r100-103, r126 | `export_records()` in `models.R` | Correction | 25 |
 | A3 to A6 | **(new)** The imputed copies of a model are fitted at the same time, each in its own R process. The number of processes follows from the machine: its physical cores less one, and at most one process for each 2 GB of memory. The environment variable `ABTRISE_CORES` sets it by hand. Windows uses one process. The log prints the number | A model is fitted up to 20 times. The first version used all cores less one, at most 8 | `cores_to_use()`, `cores_for()`, `GB_PER_PROCESS` and `in_parallel()` in `models.R` | Speed | None |
 | A4, A5 | **(new)** When `glm.nb` fails in a model without the hospital term and quasi-Poisson replaces it, the log line and `warnings` say on how many copies it failed and what it reported | Before, the second fit replaced the messages of the first, so the reason was lost | `fit_model()` in `models.R` | Choice | M4 in section 1.0 |
+| A3 Fine-Gray, A4, A5 | **(2027-01-01)** The episode models are fitted again from the landmark: the patients still on the first ventilation at 48 hours, with the trials counted up to then (section 2.10) | D-88. The proportion over the whole ventilation is known only when the ventilation is over | Section 5.L of script 345, `at_landmark()` in `outcomes.R` | Proposal | M1 |
+| A4 part 1, A5 mortality | **(2027-01-01)** Mortality is reported as a secondary outcome. The models are unchanged | D-89. The trials do not support mortality as a reliable known effect | Labels and text only | PI decision | None |
 | All | The specification version is `2027-01-01-rules-8` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
@@ -378,6 +404,7 @@ All analyses leave out hospitalizations without any ventilator day, now and befo
 | **(2027-01-01)** A tracheostomy, and leaving the hospital on the ventilator, are competing events in Fine-Gray. Before, these patients were censored | D-73. Censoring says that the patient is extubated later at the rate of the others, and a patient with a tracheostomy never is | `first_extubation.py` | PI decision | None |
 | **(2027-01-01)** Step 05 decides the events, and File 2 carries them (`A3_event`, `A3_time`, `A3_ending`). R only gives them the names of the models. The third level of `event_fg` is `competing`. An early end of the follow-up counts at its exact time, not at the number of ventilator days | D-77. One definition for the models, the counts and the reintubation table | `first_extubation.py`, `episode_events()` | Choice | 29 |
 | **(2027-01-01)** Four checks of this outcome, each with one change, fitted with all three models on the same rows (section 2.9) | D-74 | Section 3.C of script 345, `A3_CHECKS` in `plan.R` | PI decision | M7 in section 1.0 |
+| **(2027-01-01)** The known-effect test of the daily model: the discrete-time model, for one trial at a time, in four views (section 2.10) | D-87. The daily models compare a day with a trial with every other day, eligible or not, and the trial and the extubation can fall on the same day | Section 3.K of script 345, `KNOWN_EFFECT_VIEWS` and `known_effect_days()` in `plan.R` | Proposal | M1 |
 | Fine-Gray: events after day 28 are censored at day 28. Before, they were moved to day 28 and counted | MV r56-59 | `episode_events()` | Correction | None |
 | Fine-Gray: no hospital term. Before, `cluster(hospital_id)` was read as a covariate: the hospital number | Decisions r33 | `hospital_term()` in `models.R` | Correction | None |
 | Fine-Gray calls `cmprsk::crr` with up to 100 steps. Before, `tidycmprsk::crr`, which calls the same function and stops after 10 | A large coefficient needs more steps. The estimates are the same where both converge | `subdistribution_hazards()` in `models.R` | Choice | None |
@@ -529,11 +556,12 @@ These are in `outcomes.R`. None replaces a model of the plan. All use complete r
 - They adjust for age, sex, Charlson index, and two indicators that no day was eligible (`no_sat`, `no_sbt`). They do not adjust for severity.
 - The exposures stop at day 28 or at the landmark.
 - **(new)** The first two models run on five data sets: the plan's endpoint and the endpoint shared with CLIF Compass, each with hospice as a death and with deaths only, and the landmark cohort. They also run with S1 and S2. S3 to S14 have no columns that stop at day 28 in File 2, so they are not used here.
+- **(2027-01-01)** Section 5.L of script 345 is not part of section 4.7. It fits the plan's own episode models from the landmark, with the covariates at time zero, the imputed copies and `fit_model()` (D-88, section 2.10). The landmark models of section 4.7 are unchanged.
 - **(new)** The final liberation and the daily states count deaths only (DEV-23). **(2027-01-01)** Analysis 3 no longer does: there a discharge to hospice counts with the deaths (D-73).
 
 ### 2.9 PI decisions of 2027-01-01 (2027-01-01)
 
-The PI made these decisions on 2027-01-01. The log has each one with its reason and the rule it replaces (D-69 to D-86). For the rules of Analysis 3 the PI stated that neither the PI nor the team had seen a result of an Analysis 3 model from any site or version (D-73). S12 was written down before any result (D-82). [changes-python.md](changes-python.md), part C, has the Python side.
+The PI made these decisions on 2027-01-01. The log has each one with its reason and the rule it replaces (D-69 to D-89). D-87 to D-89 are in section 2.10. For the rules of Analysis 3 the PI stated that neither the PI nor the team had seen a result of an Analysis 3 model from any site or version (D-73). S12 was written down before any result (D-82). [changes-python.md](changes-python.md), part C, has the Python side.
 
 **What a site's files now hold**
 
@@ -584,6 +612,45 @@ The PI made these decisions on 2027-01-01. The log has each one with its reason 
 `A3_endings.csv` from script 345 counts the endings of the main rule for the hospitalizations that the R scripts keep: those with a ventilator day (question 21), without the rows that script 01 removes for an impossible value (question 26). So its total can be smaller than that of `a3_endings_<site>.csv`.
 
 **Questions for you.** Three, all in section 1.0: M7 (the checks use the imputed copies of the main rule), M8 (one competing level for five kinds of ending) and M1 (the flowsheet trial as the exposure).
+
+### 2.10 Two proposed additions to the outcome analysis, and mortality as secondary (2027-01-01)
+
+PI decisions of 2027-01-01 (D-87 to D-89). Each answers a problem that biases toward the expected result. An independent review of the models found the first, and the second is the advised change 1 of section 1.1. The two additions are proposals for your review on 2027-01-06. They replace no model of the plan, and **you decide which analysis is the main one**. Both came after commit `1641fab`.
+
+What the models are for: the paper validates the EHR signature and moves away from the human flowsheet as a gold standard. The outcome models are there to show that patients who get a trial that the signature detects have the better outcomes that the SAT and SBT trials showed. [outcomes.md](outcomes.md) says what the trials showed, and so what to expect.
+
+**The known-effect test of the daily model (section 3.K of script 345, D-87)**
+
+- **The problem:** the daily models of the plan, discrete-time logistic and Cox, compare a day with a trial with every other day, eligible or not. `SAT_delivered_*` and `SBT_delivered_*` are 0 on a day that is not eligible, and eligibility is not in the model (question 2). The trial and the extubation can also fall on the same day. A step-down made because the extubation was already planned then looks like a trial that works.
+- **What is fitted:** the discrete-time model of the plan, for one trial at a time: the same outcome (`extub_live`), the same covariates, the same hospital term and the same spline of the ventilator day. In every view the other trial is adjusted for (`other_trial`, `other_eligible`).
+- **Where:** `KNOWN_EFFECT_VIEWS` and `known_effect_days()` in `plan.R`. Section 3.K of script 345 fits the six models, named `A3_known_effect_<trial>_<view>`.
+
+| View | What it compares | Trials |
+|---|---|---|
+| `eligible_days` | Only days eligible for that trial: a day with a trial against an eligible day without one | SBT, SAT |
+| `held_30min` | The same, and the SBT must hold 30 minutes | SBT |
+| `not_cut_short` | The same, and an SBT that the end of the ventilation cut short counts as no trial. It uses the new File 1 column `SBT_ended_with_ventilation` (0/1) | SBT |
+| `day_before` | The trial of the day before, on days whose day before was eligible. The prior-day covariates move back one day too, so they are still measured before the trial. This view starts from every ventilator day, not only the days with known eligibility, so that the day before is always there | SBT, SAT |
+
+- **Output:** `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/`. Six rows, four for the SBT and two for the SAT: trial, view, question, odds ratio with its limits, rows, hospitals.
+- **How to read it:** if the signature finds real trials, the association should hold in all views. If it is there on the same day and gone for a trial that held, for one not cut short, or for the day before, the signature is finding the step-down before an extubation. It is still an association of one day's trial, not the effect of a trial.
+- **Test:** `tests/test_outcomes.R`, section "the known-effect test of the daily model". For the File 1 column: `tests/test_analysis_files.py::test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short`.
+
+**The episode models from the landmark (section 5.L of script 345, D-88)**
+
+- **The problem:** the episode models of the plan use as exposure the share of eligible days with a trial over the whole first ventilation (`SAT_prop_final_primary`, `SBT_prop_final_2min`). These are the Fine-Gray model of A3, both parts of A4 and both models of A5. That share is known only when the ventilation is over, and it is lower the longer the ventilation lasts. The exposure is computed from the follow-up it is meant to predict: immortal time (Hernán 2016, Dafni 2011). It biases toward the expected result (advised change 1 of section 1.1, questions 19 and 22).
+- **What is fitted:** the same five models, with the same covariates at time zero and the same imputed copies, on the patients still on the first ventilation at the landmark (`analysis_files.landmark_hours`, 48 hours after intubation). The trials are counted up to the landmark only (the `*_landmark` columns of File 2). For Fine-Gray the clock starts at the landmark. Two more covariates, `no_sat` and `no_sbt`, mark patients without an eligible day before the landmark.
+- **Where:** `at_landmark()` and `LANDMARK_OPPORTUNITY` in `outcomes.R`. Section 5.L of script 345 fits the models, named `A3_finegray_landmark`, `A4_part1_landmark`, `A4_part2_landmark`, `A5_LOS_landmark` and `A5_mortality_landmark`.
+- **Output:** `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/`.
+- **Already there before, unchanged:** the simpler landmark sensitivity of section 4.7, a mean difference in ventilator-free days and a Fine-Gray model of final liberation, adjusted for age, sex and Charlson index only (section 2.8).
+- **Limits:** fewer patients and events. It says nothing about what trials in the first 48 hours do for patients who left the ventilator before the landmark. Ventilator-free days and ICU stay are still counted from intubation.
+- **Test:** `tests/test_outcomes.R`, section "the episode models from the landmark".
+
+**Mortality is a secondary outcome (D-89).** The mortality model of Analysis 5 (death or hospice) and part 1 of Analysis 4 (alive at 28 days) are reported as secondary. The trials do not support mortality as a reliable known effect. The main known effects are extubation and ventilator-free days. No code changes: labels and text only.
+
+**Reporting (D-89).** The paper follows STROBE with RECORD, and STARD 2015 for Analysis 2. [reporting.md](reporting.md) has the guidelines with their PubMed IDs, the place of each output in the paper, and what is not yet in the code or the plan.
+
+**Questions for you.** Which analysis is the main one (item M1 of section 1.0). Two further questions on Analysis 5 from the same review are items M9 and M10.
 
 ## 3. How the shared functions work
 
@@ -798,6 +865,8 @@ Which days each one leaves out of the discrete-time model of A3, because eligibi
 | Same, 48-hour landmark | `*_landmark` exposures | A4, section 4.7 |
 | Final liberation after the landmark | `liberation_event`, `liberation_time` | A3, section 4.7 |
 | Daily state probabilities | `imv_states.parquet` | A4, section 4.7 |
+| Known-effect test of the daily model, four views **(2027-01-01)**. Proposed (D-87) | The daily exposures on eligible days, `SBT_delivered_30min`, `SBT_ended_with_ventilation` | A3 discrete-time, section 3.K |
+| Episode models from the landmark **(2027-01-01)**. Proposed as the main episode analysis (D-88) | `*_landmark` exposures, `no_sat`, `no_sbt` | A3 Fine-Gray, A4, A5, section 5.L |
 
 For length of stay, the two series in the adjustment figure differ in the family too: the one with hospitals is zero-truncated, the one without is not.
 
@@ -805,7 +874,7 @@ For length of stay, the two series in the adjustment figure differ in the family
 
 **Checked**
 
-- `tests/test_outcomes.R` and `tests/test_models.R` use made-up patients only, and they do not run the four scripts. They passed on 2026-12-31 on commit `4959b92`. Every pull request runs them again: on Linux with the package versions of `renv.lock`, and on macOS and Windows with the current packages of CRAN. **(new)** They now also check the number of processes (`cores_for()`, `cores_to_use()`), the four names of `A3_CHECKS` and the marks of `UNKNOWN_DAYS`.
+- `tests/test_outcomes.R` and `tests/test_models.R` use made-up patients only, and they do not run the four scripts. They passed on 2026-12-31 on commit `4959b92`. Every pull request runs them again: on Linux with the package versions of `renv.lock`, and on macOS and Windows with the current packages of CRAN. **(new)** They now also check the number of processes (`cores_for()`, `cores_to_use()`), the four names of `A3_CHECKS` and the marks of `UNKNOWN_DAYS`. **(2027-01-01)** `test_outcomes.R` also checks the rows of each view of the known-effect test (`known_effect_days()`) and the patients, trials and clock of the landmark models (`at_landmark()`).
 - The test of section 3.2 is checked on made-up data for every kind of model: a large estimate that is finite is kept, and the same data without the deciding events give no estimate.
 - All steps and all four R scripts ran on the synthetic CLIF release on 2026-12-31, set up as three sites, with the package versions of `renv.lock`. That release has almost no usable death times and no flowsheet data, so one of the three sites has made-up deaths and flowsheet entries. The real `epiR` was used, which showed the error in `pearson_r` (section 2.5).
 - Steps 01 to 05 and the four R scripts ran to their end on the synthetic release again on 2027-01-01, with the rules of that date: the hospitals grouped into 4, 2 imputed copies, and 2 of the other trial definitions in Analysis 3 (S1 and S12 in the last run). That data has no flowsheet entries, so Analysis 2 was skipped, and the lines 2S17 and 2S18 have not run on data. An earlier run of that day found an error in section 3.C that the tests had not found. It is corrected. [outcomes.md](outcomes.md), "Synthetic checks", has the details.

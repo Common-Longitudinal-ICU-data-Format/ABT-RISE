@@ -9,7 +9,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 | Order | Read | Entries | Length | Where the code is |
 |---|---|---|---|---|
 | 1 | [decisions-for-review.md](decisions-for-review.md), section 3: what to check, and what to confirm on site data | | half a page | |
-| 2 | **Part C**: its table in [section 1](#1-summary), then [section 8](#8-part-c-pi-decisions-of-2027-01-01). The PI decisions of 2027-01-01 (log, D-69 to D-86) | 14: C1 to C14 | about 4,400 words | Pull request 9, open |
+| 2 | **Part C**: its table in [section 1](#1-summary), then [section 8](#8-part-c-pi-decisions-of-2027-01-01). The PI decisions of 2027-01-01 (log, D-69 to D-89) | 15: C1 to C15 | about 4,700 words | Pull request 9, open |
 | 3 | A20 in [section 6](#6-part-a-merged-in-pull-request-6), and P3 to P8 in [section 7](#7-part-b-rules-of-2026-12-23-and-pi-decisions-of-2026-12-31) | 7 | about 1,100 words | Pull request 9, open: commits `687acbc`, `0f97b73` and `f63c8ce` |
 | 4 | The rest of **part B**: the rules document of 2026-12-23 and the PI decisions of 2026-12-31 | 22 of its 28 | about 3,400 words | Merged: pull request 7, commit `4959b92` |
 | 5 | The rest of **part A**: drug rules, VFD-28 and local time | 21 of its 22 | about 2,500 words | Merged: pull request 6, commit `2e8538f` |
@@ -17,7 +17,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 - **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-01-rules-8`, and every file must be made again ([section 3](#3-what-to-rerun)).
 - **Part A** (22 entries, about 2,700 words) is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** (28 entries, about 4,300 words) up to P2 is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
-- **Names of today.** Every function, file, setting, column and test named here exists under that name at commit `1641fab`, also in parts A and B. Where part C renamed or removed one, the entry gives the name of today or says that it is gone. At that commit all 537 Python tests pass. C12 to C14 came after that commit, and with them the suite has 545 tests. They read made-up patients only and take under a minute.
+- **Names of today.** Every function, file, setting, column and test named here exists under that name at commit `1641fab`, also in parts A and B. Where part C renamed or removed one, the entry gives the name of today or says that it is gone. At that commit all 537 Python tests pass. C12 to C15 came after that commit, and with them the suite has 546 tests. They read made-up patients only and take under a minute.
 - **Pull request 8** (merged, commit `db431c8`) changed no rule. In Python it changed only what a style check asked for: the order of imports, `zip(..., strict=True)` and `UTC`.
 
 How to review one change: read its row in the table of section 1, open the function named under "Where", then run the test.
@@ -129,8 +129,9 @@ R, V and S are the numbers of the work list for the rules document. P1 to P3 are
 | C12 | The infusion limit of 12 hours is final. A sensitivity carries every running dose for 6 hours, from a second table of step 02 | definition (confirmed), sensitivity (added) | D-83 |
 | C13 | A sensitivity with a vasopressor limit of 0.1 for the SBT screen | sensitivity (added) | D-84 |
 | C14 | Started trials are counted by how they went on. None is called "failed" | output (added) | D-85 |
+| C15 | File 1 says which started SBTs the end of the ventilation cut short, for the known-effect test in R | column (added) | D-85, D-87 |
 
-D-86 fixes the bounds of a later check of the median weight. It is not coded, so it has no entry (section 9, point 3).
+D-86 fixes the bounds of a later check of the median weight. It is not coded, so it has no entry (section 9, point 3). D-87 is a proposed addition to the outcome analysis in R, for the statistician's review: C15 is its Python part. D-88, the episode models from the landmark, and D-89, mortality as a secondary outcome and the reporting guidelines, change no Python code. D-88 reads the `*_landmark` columns that File 2 has since A13. [changes-r.md](changes-r.md), section 2.10, has all three.
 
 Part C also has three small changes without a decision, for Windows and for a site without git. They are at the end of section 8.
 
@@ -169,7 +170,7 @@ New since `0882f68`: the step `02b_sofa.py`, and the modules `comorbidity.py`, `
 - Every step, and R, stops when one of its input files has another version (`versions.py`). So after a change of version, a run that starts later than step 01 stops with an error.
 - Part A: step 01 reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
 - Part B changes step 01 again: cohort (R13), ventilator days (R6), devices (V2), limits (V6) and Charlson (V7).
-- Part C changes step 01 (the weight for a dose, C10), step 02 (the second table, C12), step 03 (C9, C11, C12), step 04 (C1 to C4, C6, C11 to C14) and step 05 (C5, C6, and the columns of C12 and C13).
+- Part C changes step 01 (the weight for a dose, C10), step 02 (the second table, C12), step 03 (C9, C11, C12), step 04 (C1 to C4, C6, C11 to C14) and step 05 (C5, C6, and the columns of C12, C13 and C15).
 - Keep earlier results in another folder. Numbers from before and after are not comparable.
 - Sites with shifted dates (MIMIC) need this most: their summer nights were read one hour late (A19).
 - Step 02b calculates SOFA, which steps 03 and 05 then read (A20). `run_all.sh` and `run_all.ps1` run it.
@@ -193,7 +194,7 @@ First things to look at after a rerun at a new site. All are counts in the share
 
 ## 4. New and changed columns
 
-At commit `1641fab` File 1 has 98 columns and File 2 has 107. With C12 and C13, File 1 has 107 and File 2 has 110. Each is named below under the part that added it, and again where a later part changed its values. The lists come from the code: `PLAN`, `SENSITIVITY`, `OTHER_UNKNOWN`, `file1` and `file2` in `analysis_files.py`, and `file2_columns` in `first_extubation.py`. "values" means: the same column, other values.
+At commit `1641fab` File 1 has 98 columns and File 2 has 107. With C12 and C13, File 1 has 107 and File 2 has 110. With C15, File 1 has 108. Each is named below under the part that added it, and again where a later part changed its values. The lists come from the code: `PLAN`, `SENSITIVITY`, `OTHER_UNKNOWN`, `file1` and `file2` in `analysis_files.py`, and `file2_columns` in `first_extubation.py`. "values" means: the same column, other values.
 
 ### File 1, one row per ventilator day
 
@@ -249,6 +250,7 @@ Part C:
 | `SAT_eligible_added_up`, `SAT_elig_unknown_added_up`, `SAT_delivered_primary_added_up`, `SBT_eligible_added_up`, `SBT_elig_unknown_added_up`, `SBT_delivered_2min_added_up` | 0/1 | Both trials when the six eligible hours of the night are added up | new, C11 |
 | `SAT_eligible_carry_6h`, `SAT_elig_unknown_carry_6h`, `SAT_delivered_primary_carry_6h`, `SBT_eligible_carry_6h`, `SBT_elig_unknown_carry_6h`, `SBT_delivered_2min_carry_6h` | 0/1 | Both trials when every running dose is carried for 6 hours | new, C12 |
 | `SBT_eligible_nee_01`, `SBT_elig_unknown_nee_01`, `SBT_delivered_2min_nee_01` | 0/1 | The SBT with a vasopressor limit of 0.1 | new, C13 |
+| `SBT_ended_with_ventilation` | 0/1 | A started SBT that the end of the first ventilation cut short. 0 on every other day | new, C15 |
 | `NEE_prior`, `NEE_prior_mean`, `NEE_prior_max`, `NEE_unknown_prior` | as before | Other values where a dose is charted without /kg: a dose that was unknown for lack of a weight is now converted | values, C10 |
 
 Not changed by name or rule since `0882f68`: `hospitalization_id`, `hospital_id`, `hospital_type`, `location_type`, `vent_start_date`, `vent_day`, `icu_day`, `icu_day_date`, `imv_episode_num`, `flowsheet_SAT_documented`, `flowsheet_SBT_documented`, `sat_delivery_pass_fail_count`, `sbt_delivery_pass_fail_count`, `SOFA_prior`, `FiO2_prior`, `PEEP_prior`, and the eight flowsheet texts: `sat_screen_pass_fail_raw`, `sat_screen_performed_raw`, `sat_delivery_pass_fail_raw`, `sat_delivery_performed_raw`, `sbt_screen_pass_fail_raw`, `sbt_screen_performed_raw`, `sbt_delivery_pass_fail_raw`, `sbt_delivery_performed_raw`. Their values can still follow a changed rule: which days are ventilator days (R6), blank settings (V6) and SOFA (P5).
@@ -321,7 +323,7 @@ Not changed by name or rule since `0882f68`: `hospitalization_id`, `hospital_id`
 
 New columns: `opioid_only` (SAT, A4) and `is_indeterminate` (SBT, A5, and SAT, P1). New reason codes: `lapsed` for an SAT that was not delivered (A3), and `unknown` for a day that is not eligible (A5, P1). Part B adds the column and reason `already_low_support` (R3), the three `SBT_delivery_30min` columns (R5) and `died_today` (R6). `sat_first_delivery_time` and `sbt_first_delivery_time` hold the first charted trial of the day (P8).
 
-Part C adds to the SBT day file `mode_without_peep` and `unreadable_mode` (C3), and six true / false columns named `rule_<name>` (C6). Both day files hold the eligibility and delivery of each sensitivity under its File 1 name, so they also gain the `*_dex_off`, `*_night_peep5`, `*_trial_peep5`, `*_added_up`, `*_carry_6h` and `*_nee_01` columns. The SBT day file also has `SBT_ended_with_ventilation` (C14), which is not in File 1.
+Part C adds to the SBT day file `mode_without_peep` and `unreadable_mode` (C3), and six true / false columns named `rule_<name>` (C6). Both day files hold the eligibility and delivery of each sensitivity under its File 1 name, so they also gain the `*_dex_off`, `*_night_peep5`, `*_trial_peep5`, `*_added_up`, `*_carry_6h` and `*_nee_01` columns. The SBT day file also has `SBT_ended_with_ventilation` (C14). Since C15 File 1 has it too, as 0/1.
 
 ## 5. One made-up patient
 
@@ -908,9 +910,9 @@ Two errors of commit `2e8538f` with a recorded death time are corrected in part 
 
 ## 8. Part C: PI decisions of 2027-01-01
 
-The PI made these decisions on 2027-01-01, before anyone had seen a result of Analysis 3. The log has the reasons and the rules they replace (D-69 to D-86). C1 to C3 change the main SBT rule, C9 the main SAT rule, C10 the weight behind a vasopressor dose and C5 the outcome of Analysis 3, so every file must be made again. C12 to C14 change no main rule. D-86 is not coded.
+The PI made these decisions on 2027-01-01, before anyone had seen a result of Analysis 3. The log has the reasons and the rules they replace (D-69 to D-89). C1 to C3 change the main SBT rule, C9 the main SAT rule, C10 the weight behind a vasopressor dose and C5 the outcome of Analysis 3, so every file must be made again. C12 to C15 change no main rule. D-86 is not coded. D-88 and D-89 change no Python code.
 
-**Where the code is.** Pull request 9, which is open: the commits from `3492c4c` to `1641fab`. Every name below was checked against the code of `1641fab`. C12 to C14 came after that commit.
+**Where the code is.** Pull request 9, which is open: the commits from `3492c4c` to `1641fab`. Every name below was checked against the code of `1641fab`. C12 to C15 came after that commit.
 
 **The switches of part C.** All are in `config/abtrise_params.yaml`. "Stops" means that `validate` in `params.py` refuses the value at the start of every step.
 
@@ -1107,8 +1109,19 @@ No Python change. Python still writes `SAT_delivered_or_extubated` and its propo
 - **Why:** PI, 2027-01-01. Trials of 30 and of 120 minutes find the same patients (Esteban 1999, PMID 9927366), which supports 30 minutes for "held". A failure needs signs of distress, which the ventilator settings do not show.
 - **Where:** `sbt.py`: `ventilation_ended_in_trial` is true when the first ventilation ended before a started trial reached `sbt.delivery_min_long`. `reports.py`: `started_trials` makes the table. `04_sbt_both.py` adds the day column and writes the file.
 - **Switch:** not needed. The 30 minutes are `sbt.delivery_min_long`.
-- **Columns:** none in File 1 or File 2. The SBT day file `sbt_day_level.parquet` has the new true / false column `SBT_ended_with_ventilation`.
+- **Columns:** none in File 1 or File 2. The SBT day file `sbt_day_level.parquet` has the new true / false column `SBT_ended_with_ventilation`. Since C15 File 1 has it too.
 - **Test:** `test_sbt.py`: `test_a_trial_cut_short_by_the_end_of_the_ventilation_did_not_fail`, `test_started_trials_are_counted_by_how_they_went_on`.
+
+### C15. File 1 says which started trials the end of the ventilation cut short
+
+- **Before:** the column `SBT_ended_with_ventilation` was in the SBT day file only (C14). R could not tell a started SBT that the end of the ventilation cut short from any other started SBT.
+- **Now:** File 1 has the column `SBT_ended_with_ventilation`, as 0/1. It is 1 on a day with a started SBT that the end of the first ventilation cut short, and 0 on every other day. No rule changes, and no other column changes. The definitions version stays `2027-01-01-rules-8`, which has not been released.
+- **Why:** PI, 2027-01-01 (D-85, D-87). The known-effect test of the daily model in R, a proposed addition for the statistician's review, counts such a trial as no trial in one of its four views (`not_cut_short`). A step-down made because the extubation was already planned can look like a trial that works, and this view leaves those trials out.
+- **Where:** `analysis_files.py`: `file1` takes the column from the SBT day file and writes it as 0/1. `sbt.py`: `ventilation_ended_in_trial` makes it, unchanged since C14.
+- **Switch:** not needed.
+- **Columns:** File 1 has one more, `SBT_ended_with_ventilation` (section 4). File 2 has none.
+- **In R:** `plan.R`: `known_effect_days` reads it for the view `not_cut_short`. Section 3.K of script 345 fits the models ([changes-r.md](changes-r.md), section 2.10).
+- **Test:** `test_analysis_files.py`: `test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short`.
 
 ### Small changes of part C without a decision
 

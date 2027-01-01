@@ -165,6 +165,32 @@ days <- data.frame(hospitalization_id = c(1, 1, 2, 2, 3, 4, 4), vent_day = c(4, 
 days <- day_events(days, coded)
 stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 1L, 0L, 0L)), identical(days$ended_today, c(0L, 0L, 1L, 0L, 0L, 0L, 1L)),
           identical(days$died_today, c(0, 0, 0, 0, 0, 0, 1)), nrow(known_days(days)) == 5)
+# ---- the known-effect test of the daily model (D-87) ------------------------------------------
+# One patient, four ventilator days. SBT-eligible on days 1, 2 and 4; a trial on days 2 and 4; the one of day 4 is
+# cut short by the extubation and does not hold 30 minutes. SAT-eligible on days 1 and 2, with a trial on day 1.
+ke <- data.frame(hospitalization_id = 1, vent_day = 1:4, extub_live = c(0, 0, 0, 1), SOFA_prior = c(9, 8, 7, 6),
+                 SBT_eligible = c(1, 1, 0, 1), SBT_delivered_2min = c(0, 1, 0, 1), SBT_delivered_30min = c(0, 1, 0, 0),
+                 SBT_ended_with_ventilation = c(0, 0, 0, 1), SAT_eligible = c(1, 1, 0, 0), SAT_delivered_primary = c(1, 0, 0, 0))
+eligible <- known_effect_days(ke, "SBT", "eligible_days")
+stopifnot(identical(eligible$vent_day, c(1L, 2L, 4L)), identical(eligible$SBT_trial, c(0, 1, 1)),   # day 3 is not eligible: left out
+          identical(eligible$other_trial, c(1, 0, 0)), identical(eligible$other_eligible, c(1, 1, 0)))
+stopifnot(identical(known_effect_days(ke, "SBT", "held_30min")$SBT_trial, c(0, 1, 0)),
+          identical(known_effect_days(ke, "SBT", "not_cut_short")$SBT_trial, c(0L, 1L, 0L)))
+# The day before: day 2 looks at day 1, day 3 at day 2, and day 4 at day 3, which was not eligible. Day 1 has no day before.
+before <- known_effect_days(ke, "SBT", "day_before", prior = "SOFA_prior")
+stopifnot(identical(before$vent_day, 2:3), identical(before$SBT_trial, c(0, 1)), identical(before$extub_live, c(0, 0)),
+          identical(before$SOFA_prior, c(9, 8)), identical(before$other_trial, c(1, 0)))
+stopifnot(identical(known_effect_days(ke, "SAT", "eligible_days")$SAT_trial, c(1, 0)),
+          identical(known_effect_days(ke, "SAT", "day_before")$vent_day, 2:3))
+
+# ---- the episode models from the landmark (D-88) ----------------------------------------------
+# Landmark of 24 hours = day 1. The first patient left the ventilator at the landmark, and the second had the event by then.
+lm_patients <- transform(x[1:6, ], time_fg = c(5, 1, 3, 4, 5, 6))
+from_lm <- at_landmark(lm_patients)
+stopifnot(identical(from_lm$hospitalization_id, 3:6), all.equal(from_lm$time_fg, c(2, 3, 4, 5)),   # the clock starts at the landmark
+          all.equal(from_lm$SAT_prop_final_primary, x$SAT_prop_final_primary_landmark[3:6]),
+          identical(from_lm$no_sat, rep(0L, 4)), identical(at_landmark(transform(lm_patients, SBT_eligible_landmark = 0))$no_sbt, rep(1L, 4)))
+
 # A check decides again on the same rows.
 in_a_week <- day_events(days, week)
 stopifnot(identical(in_a_week$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L, 0L)), identical(in_a_week$ended_today, c(0L, 0L, 1L, 0L, 1L, 0L, 1L)))
