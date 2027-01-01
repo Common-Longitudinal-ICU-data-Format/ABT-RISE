@@ -45,6 +45,7 @@ a2_sbt_boot <- NULL
 a2_sens_results <- NULL
 a2_sens_cm <- NULL
 a2_sens_boot <- NULL
+a2_by_hospital <- NULL
 a2_age_results <- NULL
 a2_age_cm <- NULL
 a2_age_boot <- NULL
@@ -210,6 +211,16 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
       else ""
     )
     
+    # --- Confusion matrix of each hospital (D-91) ----------------------------
+    # The same days as the table of the site, so the hospitals add up to it. With one table per hospital the
+    # coordinating center can add up the hospitals of all sites and show how much they differ.
+    cell_names <- c("TP", "TN", "FP", "FN", "n_pairs")
+    by_hospital <- hospital_cells(df_a2$ref, df_a2$idx, df_a2$hospital_id, df_a2$hospitalization_id)
+    stopifnot("The tables of the hospitals do not add up to the table of the site" =
+                colSums(by_hospital[cell_names]) == obs[cell_names])
+    by_hospital <- by_hospital %>%
+      mutate(trial = trial_label, sensitivity_label = sensitivity_label, idx_var = idx_var, .before = 1)
+    
     # --- BCa Bootstrap ------------------------------------------------------
     
     # A metric needs only the four counts of its 2x2 table. So the days of each hospitalization are counted once,
@@ -249,6 +260,7 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     
     list(metrics      = metrics_out,
          confusion    = cm_out,
+         by_hospital  = by_hospital,
          boot_dist    = boot_dist_out)
   }
   
@@ -397,6 +409,10 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     a2_sens_cm      <- purrr::map_dfr(sens_list, ~ .x$confusion)
     a2_sens_boot    <- purrr::map_dfr(sens_list, ~ .x$boot_dist)
   }
+
+  # The table of each hospital for every run above: the main definitions, then the others (D-91).
+  main_list <- list(if (site_has_flowsheet_sat) res_sat, if (site_has_flowsheet_sbt) res_sbt)
+  a2_by_hospital <- purrr::map_dfr(c(main_list, sens_list), ~ .x$by_hospital)
   
   # ---------------------------------------------------------------------------
   # 2.4 FLOWSHEET COVERAGE, 2.M SEVERAL DELIVERIES A DAY, 2.G VENTILATED >= 24 H
@@ -871,6 +887,11 @@ a2_sens_confusion <- bind_rows(
 )
 if (nrow(a2_sens_confusion) > 0)
   export_csv(a2_sens_confusion, "A2_criterion/models", "A2_sensitivity_confusion_matrix.csv")
+
+# One confusion matrix per hospital, for the main and the sensitivity definitions (D-91).
+# Its rows add up to the rows of the two files above.
+if (!is.null(a2_by_hospital))
+  export_csv(a2_by_hospital, "A2_criterion/models", "A2_confusion_by_hospital.csv")
 
 # Bootstrap distributions -- kept separate per trial (large files;
 # CC filters by trial column for pooling)

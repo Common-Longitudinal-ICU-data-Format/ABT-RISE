@@ -181,6 +181,17 @@ state_probabilities <- function(states) {
 
 # ---- descriptive --------------------------------------------------------------
 
+# One row per group and whole day: the number of hospitalizations with that value. The coordinating center can
+# add up the counts of all sites. It cannot combine their percentiles. A value that nobody has gets no row.
+# Every value above `cap` goes into one last row, cap + 1, so that a rare long stay does not stand alone.
+counts_by_value <- function(data, value, group, cap = Inf) {
+  days <- data[[value]]
+  stopifnot("A value is missing or is not a whole number" = !is.na(days) & days == floor(days))
+  counted <- count(data.frame(group = data[[group]], value = ifelse(days > cap, cap + 1, days)), group, value, name = "n")
+  names(counted)[2] <- value
+  counted
+}
+
 # Delivery among eligible days, by ventilator day. NA when no day was eligible.
 summarise_delivery_by_day <- function(df) {
   rate <- function(delivered, eligible) {

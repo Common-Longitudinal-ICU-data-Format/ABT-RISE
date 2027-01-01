@@ -354,6 +354,9 @@ vfd_percentiles <- df_a4 %>%
   group_by(delivery_group) %>%
   reframe(percentile = 1:99, vfd_value = quantile(VFD_28, probs = (1:99) / 100))
 
+# The same patients and groups, counted by whole day. Counts of all sites can be added up, and percentiles cannot.
+vfd_counts <- counts_by_value(df_a4, "VFD_28", "delivery_group")
+
 # --- 4.4 Figure ---------------------------------------------------------------
 
 A4_PANELS <- c("Part 1: Alive at 28 Days\n(Mixed-Effects Logistic)", "Part 2: VFD-28 Among Survivors\n(Mixed-Effects NB)")
@@ -396,6 +399,7 @@ export_csv(coefficients_of(a4_vfd),   "A4_VFD_outcomes/models", "A4_part2_vfd_su
 export_csv(vfd_desc,                  "A4_VFD_outcomes/models", "A4_vfd28_descriptive.csv")
 export_csv(vfd_desc,                  "A4_VFD_outcomes/tables", "vfd28_descriptive.csv")
 export_csv(vfd_percentiles,           "A4_VFD_outcomes/figures", "A4_fig_vfd_distribution.csv")
+export_csv(vfd_counts,                "A4_VFD_outcomes/models", "A4_vfd_counts.csv")
 export_csv(a4_alternatives,           "A4_VFD_outcomes/models", "A4_sensitivity_coefs.csv")
 export_csv(bind_rows(lapply(a4_deaths_only, coefficients_of), .id = "part"), "A4_VFD_outcomes/models", "A4_deaths_only_coefs.csv")
 export_csv(
@@ -491,6 +495,12 @@ los_percentiles <- a5_los$data %>%
   group_by(delivery_group = delivery_group(SAT_prop_final_primary, SBT_prop_final_2min)) %>%
   reframe(percentile = 1:99, los_value = quantile(ICU_LOS, probs = (1:99) / 100))
 
+# The same patients and groups, counted by whole day. Every stay above 60 days is in one last row,
+# ICU_LOS = 61, so that a long stay does not stand alone.
+los_counts <- a5_los$data %>%
+  mutate(delivery_group = delivery_group(SAT_prop_final_primary, SBT_prop_final_2min)) %>%
+  counts_by_value("ICU_LOS", "delivery_group", cap = 60)
+
 # --- 5.S Sensitivity: alternative exposure definitions ----------------------------
 
 a5_alternatives <- bind_rows(lapply(names(EPISODE_ALTERNATIVES), function(label) {
@@ -555,6 +565,7 @@ export_csv(coefficients_of(a5_deaths_only), "A5_mort_outcomes/models", "A5_morta
 export_csv(coefficients_of(a5_any_death), "A5_mort_outcomes/models", "A5_mortality_anydeath_coefs.csv")
 export_csv(a5_alternatives,               "A5_mort_outcomes/models", "A5_sensitivity_coefs.csv")
 export_csv(los_percentiles,               "A5_mort_outcomes/figures", "A5_fig_los_distribution.csv")
+export_csv(los_counts,                    "A5_mort_outcomes/models", "A5_los_counts.csv")
 export_csv(
   bind_rows(coefficients_of(a5_los_patient_only, outcome = "ICU_LOS", model_type = a5_los_patient_only$estimator),
             coefficients_of(a5_mortality_patient_only, outcome = "mortality", model_type = a5_mortality_patient_only$estimator)) %>%

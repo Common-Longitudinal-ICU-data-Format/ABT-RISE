@@ -47,6 +47,7 @@ jobs:
         run: Rscript --vanilla code/restore_r_packages.R
       - run: Rscript --vanilla tests/test_outcomes.R
       - run: Rscript --vanilla tests/test_models.R
+      - run: Rscript --vanilla tests/test_site_summaries.R
 
   # The same R tests on the other two systems that sites use, with the current packages of CRAN.
   # The job above checks the exact versions of renv.lock; this one checks that nothing depends on Linux.
@@ -81,3 +82,4 @@ jobs:
             any::sandwich
       - run: Rscript --vanilla tests/test_outcomes.R
       - run: Rscript --vanilla tests/test_models.R
+      - run: Rscript --vanilla tests/test_site_summaries.R

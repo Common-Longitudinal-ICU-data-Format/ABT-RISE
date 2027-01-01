@@ -309,4 +309,30 @@ if (requireNamespace("epiR", quietly = TRUE)) {
             all.equal(agreement$CCC, agreement$pearson_r * agreement$cb_coef))               # Lin: CCC = r * Cb
 }
 
+# ---- the 2x2 table of each hospital in Analysis 2 (D-91) -----------------------------------
+# Eight days in three hospitals. Hospital B charts no trial: it keeps its row, with TP and FN of 0.
+site_days <- data.frame(hospital_id = c("C", "C", "A", "A", "A", "B", "B", "C"), hospitalization_id = c(1, 1, 2, 2, 3, 4, 5, 1),
+                        ref = c(1, 0, 1, 1, 0, 0, 0, 1), idx = c(1, 1, 0, 1, 0, 1, 0, 1))
+CELLS <- c("TP", "TN", "FP", "FN")
+by_hospital <- hospital_cells(site_days$ref, site_days$idx, site_days$hospital_id, site_days$hospitalization_id)
+stopifnot(identical(names(by_hospital), c("hospital_id", "n_hospitalizations", CELLS, "n_pairs")),
+          identical(by_hospital$hospital_id, c("A", "B", "C")), by_hospital$n_hospitalizations == c(2, 2, 1),
+          unlist(by_hospital[1, CELLS]) == c(1, 1, 0, 1), unlist(by_hospital[2, CELLS]) == c(0, 1, 1, 0),
+          unlist(by_hospital[3, CELLS]) == c(2, 0, 1, 0), by_hospital$n_pairs == c(3, 2, 3),
+          colSums(by_hospital[CELLS]) == colSums(day_cells(site_days$ref, site_days$idx)))       # the hospitals add up to the site
+# A site that names no hospital is one row. Without a day there is no row.
+no_name <- hospital_cells(site_days$ref, site_days$idx, rep(NA_character_, 8), site_days$hospitalization_id)
+stopifnot(nrow(no_name) == 1, is.na(no_name$hospital_id), no_name$n_hospitalizations == 5, no_name$n_pairs == 8,
+          nrow(hospital_cells(numeric(0), numeric(0), character(0), character(0))) == 0)
+
+# ---- hospitalizations counted by whole day, in Analyses 4 and 5 ------------------------------
+# Nobody in "Both" stays 2 days: that value has no row. The stays of 61 and 90 days share the last row, 61. The stay of 60 days keeps its own.
+stays <- data.frame(arm = rep(c("Both", "Neither"), c(3, 4)), ICU_LOS = c(1, 1, 3, 2, 60, 61, 90))
+counted <- counts_by_value(stays, "ICU_LOS", "arm", cap = 60)
+stopifnot(identical(names(counted), c("group", "ICU_LOS", "n")), identical(as.character(counted$group), rep(c("Both", "Neither"), c(2, 3))),
+          counted$ICU_LOS == c(1, 3, 2, 60, 61), counted$n == c(2, 1, 1, 1, 2), sum(counted$n) == nrow(stays))
+# Without a cap every value keeps its row. A value that is not a whole number stops the count.
+half_days <- try(counts_by_value(transform(stays, ICU_LOS = ICU_LOS + .5), "ICU_LOS", "arm"), silent = TRUE)
+stopifnot(counts_by_value(stays, "ICU_LOS", "arm")$ICU_LOS == c(1, 3, 2, 60, 61, 90), inherits(half_days, "try-error"))
+
 cat("Synthetic outcome models passed\n")
