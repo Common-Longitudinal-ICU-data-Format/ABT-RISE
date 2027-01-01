@@ -161,11 +161,12 @@ death:
 # -----------------------------------------------------------------------------
 medications:
   # Why: the drugs a sedation interruption stops (Kress 2000, PMID 10816184; Girard 2008, PMID
-  # 18191684). Dexmedetomidine and ketamine sedate too, so they must stop as well (Jakob 2012, PMID
-  # 22436955; King 2026, PMID 42427835).
+  # 18191684). Ketamine sedates too, so it must stop as well (King 2026, PMID 42427835).
+  # Dexmedetomidine also sedates (Jakob 2012, PMID 22436955), but a patient on it can be roused,
+  # so it may keep running during an SAT (sat.may_keep_running; PI, 2027-01-01, D-78).
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
-  # The sedatives must all be off for an SAT, also dexmedetomidine (PI, 2026-12-31; DEV-17). One of them or an
-  # opioid makes a day eligible.
+  # For an SAT they must all be off, except those of sat.may_keep_running (dexmedetomidine, D-78;
+  # before that, DEV-17). One of the others, or an opioid, makes a day eligible.
   # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L49; code/helper/analysis_files.py:L124,L144; code/helper/params.py:L107,L118; code/helper/trials.py:L139; code/helper/wide.py:L86,L141
   sedatives: [propofol, lorazepam, midazolam, ketamine, dexmedetomidine]
   # The sedatives counted as benzodiazepines in the prior-day columns.
@@ -187,7 +188,7 @@ medications:
   # infusion is taken as stopped, at a time nobody charted, which is never read as a stop for
   # an SAT. 12 h covers a unit that charts an unchanged
   # infusion once per shift (PI, 2026-12-30 and 2026-12-31). The rules document says 6 h. Check it against
-  # dose_entry_gaps.csv of each site (DEV-18).
+  # dose_entry_gaps_<site>.csv of each site (DEV-18).
   # used at: code/helper/params.py:L82; code/helper/sat.py:L81; code/helper/wide.py:L124
   carry_hours: 12
   # used at: code/helper/params.py:L118

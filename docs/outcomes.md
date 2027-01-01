@@ -2,7 +2,7 @@
 
 ## Rebuild and compare
 
-Rebuild from step 01. Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
+Rebuild from step 01. Script 01 of R stops when File 1 or File 2 was made with another definitions version than its own (`SPEC_VERSION`, now `2027-01-01-rules-7`). Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
 
 Compare the same index hospitalization, IMV start, confirmed IMV runs and discharge with Compass v10. Compare File 2 `VFD_28` to Compass `vfd28`, and `VFD_28_deaths_only` to Compass `vfd28_hospice_free`. Compass can link encounters and include multiple episodes. Its native day screens and IMV preprocessing differ. Use its ABT-RISE study mode for SAT/SBT comparison on the step 02 timeline. Compare eligibility times, indeterminate days, both awakening indicators and the 2- and 5-minute breathing indicators. The signature rules are DEV-10 to DEV-28 in the [decision log](DECISION_LOG.md); `code/helper/trial_contract.py` holds the ones both projects share and is identical in Compass. Only eligible days enter each delivery denominator.
 
@@ -42,6 +42,8 @@ PI decisions of 2027-01-01 (D-73 to D-77). The outcome is the first extubation i
 
 The ending is empty when the discharge category does not close the stay and no extubation within 28 days is seen. A patient who leaves the hospital alive and has no recorded death is alive: `a3_death_records_<site>.csv` counts these patients and shows whether the site sees deaths after a discharge. The 48 hours look beyond day 28 for an extubation on day 27 or 28.
 
+Two tables count the endings. `a3_endings_<site>.csv` from step 05 counts every hospitalization of the cohort, for the main rule and for 7 days. `A3_endings.csv` from script 345 counts the main rule for the hospitalizations that the R scripts keep, which all have a ventilator day. In R the third level of `event_fg` is `competing` (`episode_events()` in `code/helper/plan.R`).
+
 The daily models take the same rule: an extubation that does not count is no event and ends the rows (`extub_live`, `ended_today`). Every other ending only ends the rows.
 
 Four checks change one thing each, and the three models are fitted again on the same rows (`A3_outcome_checks_coefs.csv`, D-74):
@@ -52,6 +54,8 @@ Four checks change one thing each, and the three models are fitted again on the 
 | `7d` | Death or hospice within 7 days of the extubation |
 | `hospice_never` | A discharge to hospice never counts: censored on the ventilator, ignored after the extubation (the rule before D-73) |
 | `transfers_censored` | Leaving for another acute hospital on the ventilator ends the follow-up |
+
+The checks use the imputed copies of the main analysis. `transfers_censored` changes the Fine–Gray model only: in the daily models such a patient has no more rows under the main rule either, so these two models repeat the main ones.
 
 A reintubation is not part of the outcome. `a3_reintubation_<site>.csv` describes it for every first extubation, and the model of final liberation in section 4.7 needs 48 hours off the ventilator.
 
@@ -69,26 +73,40 @@ The analysis plan v8 (SBTSAP_Analysis_Plan_v8.xlsx, 2026-12-08) decides the mode
 
 S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57), S9 from a PI decision of 2026-12-31 (D-63), S10 and S11 from the team meeting of 2026-11-18 and a PI decision of 2027-01-01 (D-67, D-72), and S12 from a PI decision of 2027-01-01 (D-82). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one thing changed.
 
-| Label | What changes | File 1 | Used in |
-|---|---|---|---|
-| S1 | SAT: sedatives off, opioids not considered | `SAT_delivered_modified` | A2 to A5 |
-| S2 | SBT of 5 minutes | `SBT_delivered_5min` | A2 to A5 |
-| S3 | SAT: dexmedetomidine must stop like every other sedative, and alone it makes a day eligible. In the main rule it may keep running (D-78) | `SAT_delivered_dex_off` | A2 to A5 |
-| S4 | SBT of 30 minutes | `SBT_delivered_30min` | A2 to A5 |
-| S5 | 5 hours of eligibility instead of 6, both trials. A trial can then start from 03:00 on, not 04:00 | `SAT_delivered_primary_5h`, `SBT_delivered_2min_5h` | A2 to A5 |
-| S6 | S1 on days with a sedative running in the night | `SAT_delivered_modified_sedative` | A2 to A5 |
-| S7 | A setting that was never charted passes, as in the Excel | `SBT_delivered_2min_missing_ok` | A2 to A5 |
-| S8 | SAT: an extubation within 30 minutes after the stop counts as delivered | `SAT_delivered_or_extubated` | A rate only, in `delivery_rates_by_hospital.csv` (D-76) |
-| S9 | A paralytic without a charted stop counts as off 24 hours after its last entry, both trials. Without this limit, eligibility stays unknown until the next entry | `SAT_delivered_primary_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | A2 to A5 |
-| S10 | A trial needs a PEEP of at most 5, also on CPAP, or a T-piece. The eligible days are those of the main rule, and a day whose only trial ran at a PEEP of 6 to 8 stays in, without a trial | `SBT_delivered_2min_trial_peep5` | A2 to A5 |
-| S11 | The night needs a PEEP of at most 5 in place of 8. The trial is that of the main rule | `SBT_delivered_2min_night_peep5` | A2 to A5 |
-| S12 | The six eligible hours of the night are added up. The main rule needs them in a row (D-81) | `SAT_delivered_primary_added_up`, `SBT_delivered_2min_added_up` | A2 to A5 |
+| Label | What changes | File 1 | Used in | Name in A2 |
+|---|---|---|---|---|
+| S1 | SAT: sedatives off, opioids not considered | `SAT_delivered_modified` | A2 to A5 | 2S1 |
+| S2 | SBT of 5 minutes | `SBT_delivered_5min` | A2 to A5 | 2S2 |
+| S3 | SAT: dexmedetomidine must stop like every other sedative, and alone it makes a day eligible. In the main rule it may keep running (D-78) | `SAT_delivered_dex_off` | A2 to A5 | 2S7 |
+| S4 | SBT of at least 30 minutes | `SBT_delivered_30min` | A2 to A5 | 2S8 |
+| S5 | 5 hours of eligibility instead of 6, both trials. A trial can then start from 03:00 on, not 04:00 | `SAT_delivered_primary_5h`, `SBT_delivered_2min_5h` | A2 to A5 | 2S9 (SAT), 2S10 (SBT) |
+| S6 | S1 on days with a sedative running in the night | `SAT_delivered_modified_sedative` | A2 to A5 | 2S11 |
+| S7 | A setting that was never charted passes, as in the Excel | `SBT_delivered_2min_missing_ok` | A2 to A5 | 2S12 |
+| S8 | SAT: an extubation within 30 minutes after the stop counts as delivered | `SAT_delivered_or_extubated` | A rate only, in `delivery_rates_by_hospital.csv` (D-76) | None |
+| S9 | A paralytic without a charted stop counts as off 24 hours after its last entry, both trials. Without this limit, eligibility stays unknown until the next entry | `SAT_delivered_primary_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | A2 to A5 | 2S13 (SAT), 2S14 (SBT) |
+| S10 | A trial needs a PEEP of at most 5, also on CPAP, or a T-piece. The eligible days are those of the main rule, and a day whose only trial ran at a PEEP of 6 to 8 stays in, without a trial | `SBT_delivered_2min_trial_peep5` | A2 to A5 | 2S15 |
+| S11 | The night needs a PEEP of at most 5 in place of 8. The trial is that of the main rule | `SBT_delivered_2min_night_peep5` | A2 to A5 | 2S16 |
+| S12 | The six eligible hours of the night are added up. The main rule needs them in a row (D-81, D-82) | `SAT_delivered_primary_added_up`, `SBT_delivered_2min_added_up` | A2 to A5 | 2S17 (SAT), 2S18 (SBT) |
 
-In Analysis 3 the discrete-time model runs S1 to S7 and S9 to S12. The Cox and Fine–Gray models use the primary definitions only.
+In Analysis 3 the discrete-time model runs S1 to S7 and S9 to S12. The Cox and Fine–Gray models use the primary definitions only. Analyses 4 and 5 run them in both of their models. The lists are `DAY_ALTERNATIVES` and `EPISODE_ALTERNATIVES` in `code/helper/plan.R`, and `OTHER_DEFINITIONS` in `ABTRISE_02_criterion_c.R`.
 
 S8 has no model: the extubation would be part of the exposure and of the outcome at once, and it drives the ventilator-free days and the stay.
 
-An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, the ventilator was in the mode category Other, whose support and PEEP cannot be read (D-71), or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7, S9 and S10 have other eligible days, so they leave out their own unknown days (`SAT_elig_unknown_dex_off`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_peep5`).
+For S12, two tables from Python count the ventilator days that are eligible by one rule and not by the other: `sat_eligibility_hours_<site>.csv` and `sbt_eligibility_hours_<site>.csv` (D-82).
+
+An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, the ventilator was in the mode category Other, whose support and PEEP cannot be read (D-71), or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7, S9, S11 and S12 have other eligible days, so they leave out their own unknown days (`UNKNOWN_DAYS` in `code/helper/plan.R`):
+
+| Label | SAT mark | SBT mark |
+|---|---|---|
+| S3 | `SAT_elig_unknown_dex_off` | `SBT_elig_unknown` |
+| S5 | `SAT_elig_unknown_5h` | `SBT_elig_unknown_5h` |
+| S6 | `SAT_elig_unknown_sedative` | `SBT_elig_unknown` |
+| S7 | `SAT_elig_unknown` | `SBT_elig_unknown_missing_ok` |
+| S9 | `SAT_elig_unknown_paralytic_24h` | `SBT_elig_unknown_paralytic_24h` |
+| S11 | `SAT_elig_unknown` | `SBT_elig_unknown_night_peep5` |
+| S12 | `SAT_elig_unknown_added_up` | `SBT_elig_unknown_added_up` |
+
+S1, S2, S4 and S10 keep the eligible days of the main rule, and so its two marks.
 
 ### Which flowsheet days count
 
@@ -96,7 +114,7 @@ Analysis 2 and the hospital agreement of Analysis 6 use only hospital-years in w
 
 Covariates of the plan's models: age, sex, Charlson score and type of the index ICU (medical is the reference) in all of A3 to A5. The day-level models add the values of the prior day. Fine–Gray, A4 and A5 add the values at time zero, the calendar day of the intubation: SOFA, FiO2, PEEP, any vasopressor and any sedation. A vasopressor counts when it was running at any charted row of the day (`vaso_prior`), as sedation does, because the daily median `NEE_prior` is 0 after a short course. Averages over the whole ventilation can be changed by the trials themselves, so they moved to a sensitivity (`A345_episode_means_sensitivity_coefs.csv`).
 
-Missing covariates are imputed 20 times and the fits are pooled with Rubin's rules. Exposures and outcomes help to predict them and are never filled themselves. The day after the intubation takes the same filled values as time zero. The daily rows are imputed one by one. The mean of the patient's other days is a predictor and stands in for the dependence between days. A survival time predicts through the event and its cumulative hazards. Complete rows are the sensitivity (`A345_complete_case_coefs.csv`, `A6_complete_case_coefs.csv`). A covariate that a site cannot estimate (not recorded, one value, fewer than 10 patients in one group, or determined by the others) is dropped, and listed with the reason in `covariate_checks_a345.csv` and `covariate_checks_a6.csv`. `model_specs_*.csv` states what each model used, and `model_vcov_*.csv` holds its covariance on the log scale. `status` in `model_specs_*.csv` says whether the model was fitted. It is only when every copy converged to finite estimates: an average over the copies that could be fitted would be a selection. `n_copies_fitted` counts those copies. When nobody in one group of a 0/1 covariate has the event, its coefficient is infinite. The rows of that group then stay in the model with a fixed effect that makes the event impossible, which gives the other terms the estimates and standard errors of the full model. `not_estimable` names the terms without an estimate and `n_rows_certain` counts these rows, and `exposures_estimated` names the exposures that have an estimate. `hospital_variance` is the variance of the hospital effects on the log scale, for Cox the variance of the gamma frailty. `hospital_icc` is given for the mixed logistic models. The coordinating center pools only models with the same specification, so it compares `exposures_estimated`, `covariates_used` and `reference_levels` too.
+Missing covariates are imputed 20 times and the fits are pooled with Rubin's rules. The copies of a model are fitted at the same time, in as many R processes as the cores and the memory of the machine allow (`cores_to_use()` in `code/helper/models.R`). The environment variable `ABTRISE_CORES` sets the number, and Windows uses one. Exposures and outcomes help to predict them and are never filled themselves. The day after the intubation takes the same filled values as time zero. The daily rows are imputed one by one. The mean of the patient's other days is a predictor and stands in for the dependence between days. A survival time predicts through the event and its cumulative hazards. Complete rows are the sensitivity (`A345_complete_case_coefs.csv`, `A6_complete_case_coefs.csv`). A covariate that a site cannot estimate (not recorded, one value, fewer than 10 patients in one group, or determined by the others) is dropped, and listed with the reason in `covariate_checks_a345.csv` and `covariate_checks_a6.csv`. `model_specs_*.csv` states what each model used, and `model_vcov_*.csv` holds its covariance on the log scale. `status` in `model_specs_*.csv` says whether the model was fitted. It is only when every copy converged to finite estimates: an average over the copies that could be fitted would be a selection. `n_copies_fitted` counts those copies. When nobody in one group of a 0/1 covariate has the event, its coefficient is infinite. The rows of that group then stay in the model with a fixed effect that makes the event impossible, which gives the other terms the estimates and standard errors of the full model. `not_estimable` names the terms without an estimate and `n_rows_certain` counts these rows, and `exposures_estimated` names the exposures that have an estimate. `hospital_variance` is the variance of the hospital effects on the log scale, for Cox the variance of the gamma frailty. `hospital_icc` is given for the mixed logistic models. The coordinating center pools only models with the same specification, so it compares `exposures_estimated`, `covariates_used` and `reference_levels` too.
 
 Two 28-day endpoints leave step 05. The plan's models use the linked one: death within 28 days of intubation, at an expired discharge or by the recorded death time after a live discharge. The disposition endpoint (expired discharge only) is the one shared with Compass and is a sensitivity. The plan's count model needs whole days, so R models the number of complete ventilator-free days, `floor(VFD_28_linked)`. That column is not rounded, so 2 days, 23 hours and 59 minutes give 2 complete days.
 
@@ -112,4 +130,12 @@ Points that the plan lists as open. The statistician advises, and the PI decides
 
 ## Synthetic checks
 
-Run `uv run --frozen python -m pytest tests`, `Rscript tests/test_outcomes.R` and `Rscript tests/test_models.R` from this repository. `test_outcomes.R` checks the definitions of the plan, the flowsheet references and the added sensitivities on synthetic patients, and that the four analysis scripts parse and still hold the plan's models. `test_models.R` checks imputation, covariate checks, fitting and pooling. Neither runs the four scripts, which need a File 1 and File 2. Steps 01 to 05 ran end to end on the synthetic CLIF release on 2027-01-01, with the rules of that date. The four R scripts then ran to their end on those files. For that run the 100 hospitals of the release, about ten patients each, were grouped into 4, because a mixed model with 100 such hospitals takes minutes for each imputed copy; and it used 2 imputed copies and 2 of the 10 other trial definitions in Analysis 3. A run with 20 copies and every definition passed all models up to the first outcome check of section 3.C, where it found an error that is corrected. Both runs found errors that the unit tests had not, so run the whole pipeline on synthetic data after a change. For a direct implementation comparison, see the Compass audit guide. These checks do not validate discrimination, chart documentation or clinical effects.
+Run `uv run --frozen python -m pytest tests`, `Rscript tests/test_outcomes.R` and `Rscript tests/test_models.R` from this repository. `test_outcomes.R` checks the definitions of the plan, the flowsheet references and the added sensitivities on synthetic patients, and that the four analysis scripts parse and still hold the plan's models. `test_models.R` checks imputation, covariate checks, fitting, pooling and the number of R processes. Neither runs the four scripts, which need a File 1 and File 2.
+
+Runs of the whole pipeline on the synthetic CLIF release, on 2027-01-01 and with the rules of that date:
+
+- Steps 01 to 05 ran end to end, and the four R scripts then ran to their end on those files. For that run the 100 hospitals of the release, about ten patients each, were grouped into 4, because a mixed model with 100 such hospitals takes minutes for each imputed copy. It used 2 imputed copies and 2 of the other trial definitions in Analysis 3.
+- After S12 was added, the same run was repeated with S1 and S12 in Analysis 3, and again ran to its end. That data has no flowsheet entries, so Analysis 2 was skipped there: its lines 2S17 and 2S18 have not run on data.
+- A run with 20 copies and every definition that Analysis 3 then ran, S1 to S7 and S9 to S11, passed all models up to the first outcome check of section 3.C, where it found an error that is corrected.
+
+These runs found errors that the unit tests had not, so run the whole pipeline on synthetic data after a change. For a direct implementation comparison, see the Compass audit guide. These checks do not validate discrimination, chart documentation or clinical effects.

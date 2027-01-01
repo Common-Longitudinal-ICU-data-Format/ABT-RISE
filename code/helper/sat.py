@@ -243,7 +243,7 @@ def extubated_after_stop(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> p
 def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame, p: Params) -> pl.DataFrame:
     """Other definitions of the SAT: File 1 columns, keyed by day (docs/outcomes.md).
 
-    `days` holds the main definitions of `icu_days`. Three sensitivities apply the same rules with one
+    `days` holds the main definitions of `icu_days`. Four sensitivities apply the same rules with one
     thing changed, and two read the days that are eligible in the main definitions in another way.
     """
     def rerun_rules(name, delivered, table=wide, **changes):
