@@ -1,16 +1,13 @@
 """SBT rules on small made-up patients. No site data is read."""
-import sys
 from datetime import date, datetime
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import cohort as cohort_rules  # noqa: E402
-from helper import consort  # noqa: E402
-from helper import sbt as rules  # noqa: E402
-from helper.params import load_params  # noqa: E402
+from helper import cohort as cohort_rules
+from helper import consort
+from helper import sbt as rules
+from helper.params import load_params
 
 P = load_params()
 WHEN = pl.Datetime("us")

@@ -1,15 +1,11 @@
 """CCI selection and scoring behavior."""
-import sys
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper.comorbidity import calculate_cci  # noqa: E402
-from helper.elements import standardize  # noqa: E402
-from helper.params import load_params  # noqa: E402
-
+from helper.comorbidity import calculate_cci
+from helper.elements import standardize
+from helper.params import load_params
 
 P = load_params()
 

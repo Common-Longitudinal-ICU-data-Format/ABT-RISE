@@ -24,6 +24,8 @@ Rplots.pdf
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
 *.py.json
 
 # R and RStudio
@@ -32,6 +34,7 @@ __pycache__/
 .Ruserdata
 *.Rproj
 .Rproj.user/
+r-library/
 
 # Operating system
 .DS_Store
@@ -40,5 +43,5 @@ Thumbs.db
 # Local working area (never commit)
 scratchpad/
 
-# Plan and handoff workbooks (kept local for now)
+# Plan and handoff workbooks (kept local)
 docs/*.xlsx

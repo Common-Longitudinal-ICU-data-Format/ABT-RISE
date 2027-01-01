@@ -8,7 +8,7 @@
 # Usage:  chmod +x run_all.sh && ./run_all.sh
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$PROJECT_ROOT"
+cd "$PROJECT_ROOT" || exit 1
 
 LOG_FILE="$PROJECT_ROOT/run_log_$(date +%Y%m%d_%H%M).log"
 
@@ -39,11 +39,6 @@ if ! command -v Rscript >/dev/null 2>&1; then
   R_AVAILABLE=0
 fi
 
-if command -v quarto >/dev/null 2>&1; then
-  echo "Detected: quarto ($(quarto --version 2>/dev/null | head -1))"
-else
-  echo "Detected: quarto (not installed)"
-fi
 if [ "$R_AVAILABLE" -eq 1 ]; then
   echo "Detected: Rscript ($(Rscript --version 2>&1 | head -1))"
 else

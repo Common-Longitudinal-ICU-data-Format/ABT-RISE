@@ -1,16 +1,13 @@
 """Cohort rules on small made-up patients. No site data is read."""
-import sys
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import cohort as rules  # noqa: E402
-from helper.elements import site_wall_clock  # noqa: E402
-from helper.params import load_params  # noqa: E402
+from helper import cohort as rules
+from helper.elements import site_wall_clock
+from helper.params import load_params
 
 P = load_params()
 ZONE = "US/Eastern"
@@ -36,7 +33,10 @@ def resp_table(*parts):
     return frame([r for part in parts for r in part], "recorded_dttm").with_columns(pl.col("lpm_set").cast(pl.Float64))
 
 
-def follow(resp, stays, p=P, discharge=t(20), died=None, category="Home"):
+DISCHARGE = t(20)
+
+
+def follow(resp, stays, p=P, discharge=DISCHARGE, died=None, category="Home"):
     """Cohort rows, CONSORT nodes and index episode for one patient with ICU stays [(in, out)]."""
     adt = []
     for start, stop in stays:
@@ -321,7 +321,7 @@ def test_a_summer_night_is_the_same_on_shifted_dates(intubated, status_of_day):
         frame = pl.DataFrame({name: values if isinstance(values, list) else [values] for name, values in columns.items()})
         times = [name for name, kind in frame.schema.items() if kind == pl.Datetime("us")]
         # Python's own rules make the instants, not the helper under test
-        utc = [pl.Series(name, [x.replace(tzinfo=ZoneInfo(ZONE)).astimezone(timezone.utc) for x in frame[name]]) for name in times]
+        utc = [pl.Series(name, [x.replace(tzinfo=ZoneInfo(ZONE)).astimezone(UTC) for x in frame[name]]) for name in times]
         return frame.with_columns(x.cast(pl.Datetime("us", "UTC")).dt.convert_time_zone(ZONE) for x in utc)
 
     seen = []

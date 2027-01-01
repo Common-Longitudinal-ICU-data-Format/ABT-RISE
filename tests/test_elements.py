@@ -1,13 +1,9 @@
 """Canonicalization of discrete CLIF vocabulary values."""
-import sys
-from pathlib import Path
 
 import polars as pl
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper.elements import standardize, without_nan  # noqa: E402
-from helper.params import load_params  # noqa: E402
-
+from helper.elements import standardize, without_nan
+from helper.params import load_params
 
 P = load_params()
 

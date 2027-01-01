@@ -1,15 +1,12 @@
 """SAT rules on small made-up patients. No site data is read."""
-import sys
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import reports, trials  # noqa: E402
-from helper import sat as rules  # noqa: E402
-from helper.params import load_params  # noqa: E402
+from helper import reports, trials
+from helper import sat as rules
+from helper.params import load_params
 
 P = load_params()
 DRUGS = P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")

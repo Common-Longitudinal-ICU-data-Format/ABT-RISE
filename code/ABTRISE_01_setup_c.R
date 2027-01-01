@@ -3,10 +3,10 @@
 # SETUP -- Configuration, Data Load, Preparation, Shared Diagnostics
 #
 # SCRIPTS IN THIS SERIES:
-#   ABTRISE_01_setup.R          <- YOU ARE HERE
-#   ABTRISE_02_criterion.R      source("ABTRISE_01_setup.R") automatically
-#   ABTRISE_345_outcomes.R      source("ABTRISE_01_setup.R") automatically
-#   ABTRISE_06_benchmarking.R   source("ABTRISE_01_setup.R") automatically
+#   ABTRISE_01_setup_c.R          <- YOU ARE HERE
+#   ABTRISE_02_criterion_c.R      source("ABTRISE_01_setup_c.R") automatically
+#   ABTRISE_345_outcomes_c.R      source("ABTRISE_01_setup_c.R") automatically
+#   ABTRISE_06_benchmarking_c.R   source("ABTRISE_01_setup_c.R") automatically
 #
 # HOW TO RUN:
 #   - Run this script once directly to check data quality and review
@@ -17,7 +17,7 @@
 #     Each re-runs setup fresh to ensure a clean environment.
 #
 # WHAT THIS SCRIPT PRODUCES:
-#   outputs/diagnostics/  death window, time-zero covariates, ICU type coding,
+#   output_to_share/diagnostics/  death window, time-zero covariates, ICU type coding,
 #                         delivered vs never delivered (Table 1b), awakening after an SAT,
 #                         cohort_summary diagnostics, missingness,
 #                         exclusion waterfall, impossible values,
@@ -34,9 +34,7 @@
 # =============================================================================
 # SECTION 0: SITE CONFIGURATION
 # =============================================================================
-# *** SITES: ONLY EDIT THIS SECTION ***
-# Everything below Section 0 runs automatically.
-
+# Sites edit clif_config.json only. Nothing in this file needs an edit.
 # Site config (site_id, data_dir, out_dir) comes from clif_config.json via
 # ABTRISE_config.R. run_all.R sources it; if this script is sourced directly
 # from RStudio, load the config here as a fallback.
@@ -345,7 +343,7 @@ waterfall <- log_step(waterfall, "2_zero_vent_exclusion",
 #           just not flagged as an error. Lower bound (>= 1) enforced in
 #           Analysis 5 dataset build as a structural cohort constraint.
 #         - time_to_extubation > 28: capped at 28 in Fine-Gray construction
-#           (Section 3.4 of ABTRISE_345_outcomes.R), not a data error
+#           (Section 3.4 of ABTRISE_345_outcomes_c.R), not a data error
 #         - days_to_death > 28: real patients who die after follow-up window;
 #           handled as censoring in survival models, not dropped here
 #         - VFD_28 > 28: definitionally impossible (kept below -- this IS
@@ -1116,8 +1114,8 @@ cat("\n")
 # Sedation variables from df_hosp: episode-level means (proportion of vent
 #   days with each agent delivered)
 # Outputs:
-#   outputs/diagnostics/table1_cohort_characteristics.csv
-#   outputs/diagnostics/table1_cohort_characteristics.html -- formatted for review
+#   output_to_share/diagnostics/table1_cohort_characteristics.csv
+#   output_to_share/diagnostics/table1_cohort_characteristics.html -- formatted for review
 
 cat("-- 2.10 Table 1: Analytic cohort characteristics\n")
 

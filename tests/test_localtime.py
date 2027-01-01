@@ -1,15 +1,12 @@
 """Local time at sites whose dates are shifted past 2100, where polars has no daylight saving time. Made-up times."""
-import sys
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import elements, localtime  # noqa: E402
-from helper.params import load_params  # noqa: E402
+from helper import elements, localtime
+from helper.params import load_params
 
 NAME = "America/New_York"
 ZONE = ZoneInfo(NAME)
@@ -21,7 +18,7 @@ def aware(utc_times):
 
 
 def every_three_hours(year):
-    return [datetime(year, 1, 1, tzinfo=timezone.utc) + timedelta(hours=h) for h in range(0, 366 * 24, 3)]
+    return [datetime(year, 1, 1, tzinfo=UTC) + timedelta(hours=h) for h in range(0, 366 * 24, 3)]
 
 
 @pytest.mark.parametrize("year", [2024, 2037, 2038, 2099, 2100, 2150, 2200])
@@ -49,7 +46,7 @@ def test_the_skipped_hour_is_null_and_the_repeated_hour_is_its_first_pass(year, 
 
 
 def test_missing_times_stay_missing():
-    assert localtime.to_wall_clock(aware([None, datetime(2150, 7, 1, tzinfo=timezone.utc)])).null_count() == 1
+    assert localtime.to_wall_clock(aware([None, datetime(2150, 7, 1, tzinfo=UTC)])).null_count() == 1
     assert localtime.to_wall_clock(aware([None])).to_list() == [None]
     assert localtime.to_instant(pl.Series([None, datetime(2150, 7, 1)]), NAME).null_count() == 1
 
@@ -57,14 +54,14 @@ def test_missing_times_stay_missing():
 @pytest.mark.parametrize("unit", ["ms", "us", "ns"])
 @pytest.mark.parametrize("year", [2024, 2150])
 def test_every_time_unit_is_accepted(unit, year):
-    times = aware([datetime(year, 7, 1, 12, tzinfo=timezone.utc)]).dt.cast_time_unit(unit)
+    times = aware([datetime(year, 7, 1, 12, tzinfo=UTC)]).dt.cast_time_unit(unit)
     out = pl.DataFrame({"time": times}).select(localtime.wall_clock(pl.col("time")))
     assert out["time"].to_list() == [datetime(year, 7, 1, 8)]
 
 
 def test_a_placeholder_date_does_not_stop_the_run():
     """Some sources write 9999-12-31 for an open end. The other times keep their right local time."""
-    out = localtime.to_wall_clock(aware([datetime(2150, 7, 1, 12, tzinfo=timezone.utc), datetime(9999, 12, 31, tzinfo=timezone.utc)]))
+    out = localtime.to_wall_clock(aware([datetime(2150, 7, 1, 12, tzinfo=UTC), datetime(9999, 12, 31, tzinfo=UTC)]))
     assert out[0] == datetime(2150, 7, 1, 8) and out[1].year == 9999
 
 

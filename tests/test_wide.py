@@ -1,15 +1,12 @@
 """Wide table rules on small made-up patients. No site data is read."""
-import sys
 from datetime import datetime
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import wide as rules  # noqa: E402
-from helper.params import all_medications, load_params  # noqa: E402
-from helper.sat import no_paralytic  # noqa: E402
+from helper import wide as rules
+from helper.params import all_medications, load_params
+from helper.sat import no_paralytic
 
 P = load_params()
 UNCONVERTED = [n + rules.UNCONVERTED for n in P("medications.nee_weights")]

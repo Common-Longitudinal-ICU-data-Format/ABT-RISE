@@ -1,11 +1,8 @@
 """Batches of SOFA. Made-up hospitalizations; clifpy is replaced by a stand-in."""
-import sys
-from pathlib import Path
 
 import polars as pl
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import sofa  # noqa: E402
+from helper import sofa
 
 
 def test_batches_are_even_and_give_the_result_of_one_run(monkeypatch):

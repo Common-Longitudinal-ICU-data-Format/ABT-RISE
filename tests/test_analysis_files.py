@@ -1,14 +1,11 @@
 """File 1 and File 2 rules on small made-up patients. No site data is read."""
-import sys
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
 import polars as pl
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper import analysis_files as rules  # noqa: E402
-from helper.params import load_params  # noqa: E402
+from helper import analysis_files as rules
+from helper.params import load_params
 
 P = load_params()
 INTUBATION = datetime(2020, 1, 1, 12)

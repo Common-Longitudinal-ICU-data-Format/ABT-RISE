@@ -88,8 +88,8 @@ def pool(docs: list[dict]) -> dict:
             raise ValueError(f"Site given twice: {sorted(repeated)}")
         base["sites"] += doc["sites"]
         base["notes"] += [n for n in doc["notes"] if n not in base["notes"]]
-        for node, other in zip(base["nodes"], doc["nodes"]):
-            for a, b in zip(node["lines"], other["lines"]):
+        for node, other in zip(base["nodes"], doc["nodes"], strict=True):
+            for a, b in zip(node["lines"], other["lines"], strict=True):
                 a["n"] += b["n"]
                 if "denominator" in a:
                     a["denominator"] += b["denominator"]

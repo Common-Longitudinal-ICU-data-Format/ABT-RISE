@@ -1,14 +1,13 @@
 """The YAML comments, the crosswalk and the decision log must match the code."""
 import re
-import sys
 from pathlib import Path
 
 import polars as pl
 
+from helper import sync_docs
+from helper.params import load_params
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "code"))
-from helper import sync_docs  # noqa: E402
-from helper.params import load_params  # noqa: E402
 
 
 def test_line_numbers_are_up_to_date():

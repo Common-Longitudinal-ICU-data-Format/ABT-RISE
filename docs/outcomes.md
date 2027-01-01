@@ -73,7 +73,7 @@ For the descriptive multistate sensitivity, the [Aalen–Johansen approach](http
 
 The limits of the A6 risk-adjusted rates hold for the given reference rate: they carry the uncertainty of the hospital effect, not of the rate itself.
 
-Points left to the statistician, because the plan lists them as open: the clock for the day-level models (ordinal ventilator day or elapsed days), the 12-hour rule for a live extubation (which uses `extubation_day`, not the plan's `extubated`, D-55), the reference patient and risk-standardized rates in A6, and how finer ICU types map to the plan's five (D-54).
+Points that the plan lists as open. The statistician advises, and the PI decides: the clock for the day-level models (ordinal ventilator day or elapsed days), the 12-hour rule for a live extubation (which uses `extubation_day`, not the plan's `extubated`, D-55), the reference patient and risk-standardized rates in A6, and how finer ICU types map to the plan's five (D-54).
 
 ## Synthetic checks
 

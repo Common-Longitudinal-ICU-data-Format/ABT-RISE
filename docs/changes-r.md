@@ -1,23 +1,23 @@
-# What changed in the R code since commit 0882f68, and what we need you to decide
+# What changed in the R code since commit 0882f68, and where we need your advice
 
 For the study statistician, who wrote analysis plan v8 and the original R scripts.
 
 - **"Before"** means commit `0882f68`.
-- **"Now"** means branch `december-23-rules`. It holds pull request 6 (merged, commit `2e8538f`) and the follow-up to the team document "SAT/SBT definitions: final rules" of 2026-12-23, called "rules document" here. **(new)** marks a change of the follow-up.
+- **"Now"** means commit `4959b92`, the study version on `main`. It holds pull request 6 (commit `2e8538f`) and pull request 7, the follow-up to the team document "SAT/SBT definitions: final rules" of 2026-12-23, called "rules document" here. **(new)** marks a change of the follow-up.
 - **"Plan"** means the Excel file of analysis plan v8. "Decisions r32" is row 32 of its sheet Decisions. MV is the sheet Master Variables, OUT the sheet Outputs, OV the sheet Overview.
 - **"Log"** means [DECISION_LOG.md](DECISION_LOG.md), which explains the DEV and D numbers.
 - **File 1** has one row per ventilator day, **File 2** one row per hospitalization. The changes in how Python makes them are in [changes-python.md](changes-python.md).
 - **Scripts:** 01 is `ABTRISE_01_setup_c.R`, 02 `ABTRISE_02_criterion_c.R`, 345 `ABTRISE_345_outcomes_c.R`, 06 `ABTRISE_06_benchmarking_c.R`. The other R files are in `code/helper/`.
 
-**How to use it.** Section 1 holds the decisions. Your answers to it are what we need. Section 2 lists the changes for each analysis: what, why and where. Sections 3 to 6 are for looking things up.
+**How to use it.** Section 1 holds the open questions. Please give your advice on each. **The principal investigator (PI) makes the final decision**, and the decision log records it. Section 2 lists the changes for each analysis: what, why and where. Sections 3 to 6 are for looking things up.
 
-Contents: [1 Decisions](#1-decisions-we-need) · [2 Changes in each analysis](#2-changes-in-each-analysis) · [3 Shared functions](#3-how-the-shared-functions-work) · [4 Outcomes](#4-the-outcomes) · [5 Sensitivity analyses](#5-sensitivity-analyses) · [6 Checks and limits](#6-checks-and-limits) · [References](#references)
+Contents: [1 Open questions](#1-open-questions) · [2 Changes in each analysis](#2-changes-in-each-analysis) · [3 Shared functions](#3-how-the-shared-functions-work) · [4 Outcomes](#4-the-outcomes) · [5 Sensitivity analyses](#5-sensitivity-analyses) · [6 Checks and limits](#6-checks-and-limits) · [References](#references)
 
-## 1. Decisions we need
+## 1. Open questions
 
 ### 1.1 Six changes that the literature advises (not implemented)
 
-We searched Consensus on 2026-12-31 for each question that a paper can answer. We read abstracts and excerpts, not whole papers. For six methods, the literature does not support what the code does now. **None of the six changes is in the code. They are your decisions.** Codex and Gemini were asked about changes 1, 2, 3, 5 and 6 without seeing our view, and advised the same. We advise to settle them before any site runs the models.
+We searched Consensus on 2026-12-31 for each question that a paper can answer. We read abstracts and excerpts, not whole papers. For six methods, the literature does not support what the code does now. **None of the six changes is in the code.** Please say what you recommend for each, and why. The PI decides. Codex and Gemini were asked about changes 1, 2, 3, 5 and 6 without seeing our view, and advised the same. They should be settled before any site runs the models.
 
 | | Advised change | Where | What the code does now | Questions |
 |---|---|---|---|---|
@@ -34,7 +34,7 @@ One point is not among the questions. The day-level models of A3 adjust for SOFA
 
 ### 1.2 Questions
 
-Please answer each with a letter, or "as it is now". The line **Literature** is advice. You decide. It says so when we found nothing or did not search.
+Please answer each with the letter you recommend, or "as it is now". The PI decides. The line **Literature** says what the papers support. It says so when we found nothing or did not search.
 
 **These can change the main results**
 
@@ -42,7 +42,7 @@ Please answer each with a letter, or "as it is now". The line **Literature** is 
    - The log says that the Excel plan is the only specification and that no newer scripts exist (D-54). The code was written on that basis. If you have changed your own copy since `0882f68`, two versions exist and would give two sets of results.
    - Options: (a) you have no newer version; (b) you have one, and we compare the two script by script before any site runs.
 
-2. **Days and patients without an opportunity** (Decisions r31, open for you).
+2. **Days and patients without an opportunity** (Decisions r31, open).
    - Options: (a) add indicators for "not eligible"; (b) use eligible days only; (c) leave it as it is.
    - Now: (c). A day that was not eligible has exposure 0, like an eligible day without a trial. A patient who was never eligible has a proportion of 0, like a patient who never got a trial. This holds for A3, A4 and A5. Only section 4.7 has the indicators.
    - Why it matters: patients who are not eligible are often sicker. Part of a trial's apparent benefit can be the benefit of being eligible.
@@ -135,7 +135,7 @@ Please answer each with a letter, or "as it is now". The line **Literature** is 
     - **Literature: no direct evidence for time zero, the clock was not searched.** The principle is that baseline values come from the start of follow-up, not later (Hernán 2016). Both windows can hold values from after a first trial. We advise (a) for time zero, with (b) as a sensitivity.
 
 18. **Missing Charlson index, and the vasopressor.**
-    - *Charlson index without ICD-10 codes* (Decisions r39, open for you). Options: (a) impute; (b) set to 0. Now: (a). A missing score stays missing in File 2 (D-60).
+    - *Charlson index without ICD-10 codes* (Decisions r39, open). Options: (a) impute; (b) set to 0. Now: (a). A missing score stays missing in File 2 (D-60).
     - *Vasopressor.* Options: (a) 0/1, any charted row of the day before; (b) add the mean or maximum dose. Now: (a), as in the plan (MV r79). A vasopressor at an unknown dose counts as 1, and no data counts as 0. File 1 now has `NEE_prior_mean` and `NEE_prior_max` for (b) **(new)**. No model uses them (D-59).
     - **Literature: supports imputing the Charlson index. The vasopressor was not searched.** In health records a missing diagnosis and a negative one are hard to tell apart (Wells 2013). Imputation can reduce the bias, but not in every case (Weberpals 2024, Zhou 2023). Please add 0 as a sensitivity.
 
@@ -206,9 +206,9 @@ Please answer each with a letter, or "as it is now". The line **Literature** is 
 30. **Waking up charted after the extubation: decided, no answer needed.**
     - The PI decided on 2026-12-31 (DEV-28). `SAT_awakening_summary.csv` now has three groups 4 hours after the interruption: awake on the ventilator, extubated before waking up was charted, and not awake. A RASS after the extubation no longer counts. No model uses it.
 
-### 1.3 For the PI
+### 1.3 Decided by the PI, or not statistical
 
-These change your models too, but the log or the plan leaves them to the PI.
+These change the models too.
 
 - Decided on 2026-12-31: dexmedetomidine must stop for the primary and the modified SAT, and "may keep running" is the sensitivity S3 (DEV-17).
 - The window of a live extubation: 12, 24 or 48 hours (Decisions r30, question 6).
@@ -230,7 +230,7 @@ The column **Kind** says what a change is:
 - **Choice**: the plan leaves it open. We picked one, and you can pick another.
 - **Departure**: from the plan.
 
-The last column gives the question of section 1.2. "None" means that we need no decision.
+The last column gives the question of section 1.2. "None" means that nothing is open.
 
 Words used below:
 
@@ -611,7 +611,7 @@ For length of stay, the two series in the adjustment figure differ in the family
 
 **Checked**
 
-- `tests/test_outcomes.R` and `tests/test_models.R` passed on 2026-12-31 on the working tree of `december-23-rules`. They use made-up patients only, and they do not run the four scripts.
+- `tests/test_outcomes.R` and `tests/test_models.R` passed on 2026-12-31 on commit `4959b92`. They use made-up patients only, and they do not run the four scripts.
 - The test of section 3.2 is checked on made-up data for every kind of model: a large estimate that is finite is kept, and the same data without the deciding events give no estimate.
 - [outcomes.md](outcomes.md) reports that all steps and all R scripts ran on the synthetic CLIF release on 2026-12-31. We did not repeat that run for this file. That release has almost no usable death times and no flowsheet data. An earlier R run therefore used copies with made-up deaths and flowsheet entries, and a simple stand-in for `epiR`, which could not be installed there. The real `epi.ccc` call of A6 still has to be checked at a site.
 - From the log (D-55), also not repeated: with a group in which nobody has the event, the other estimates stayed within 0.02 standard errors of the full model, in 480 simulated data sets. Leaving the day's own value out of the mean moved the average estimate from -0.475 to -0.501 when the true value was -0.50, in 200 simulated data sets. The 95% intervals held the true value in 96% instead of 90%.

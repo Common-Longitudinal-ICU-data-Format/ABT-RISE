@@ -1,7 +1,7 @@
 [project]
 name = "abt-rise"
 version = "0.1.0"
-description = "Awakening & Breathing Trial Rule-based ICU Signature from EHR"
+description = "Awakening and Breathing Trial Rule-based ICU Signature from EHR: a federated CLIF study"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -18,3 +18,18 @@ dependencies = [
 dev = [
     "pytest>=9.1.1",
 ]
+
+[project.urls]
+Repository = "https://github.com/Common-Longitudinal-ICU-data-Format/ABT-RISE"
+
+[tool.pytest.ini_options]
+pythonpath = ["code"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+src = ["code"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

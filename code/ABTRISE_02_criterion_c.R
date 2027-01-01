@@ -4,10 +4,10 @@
 # + Exploratory Diagnostics to Interpret Agreement Results
 #
 # SCRIPTS IN THIS SERIES:
-#   ABTRISE_01_setup.R          -- run directly to review data quality
-#   ABTRISE_02_criterion.R      <- YOU ARE HERE
-#   ABTRISE_345_outcomes.R
-#   ABTRISE_06_benchmarking.R
+#   ABTRISE_01_setup_c.R          -- run directly to review data quality
+#   ABTRISE_02_criterion_c.R      <- YOU ARE HERE
+#   ABTRISE_345_outcomes_c.R
+#   ABTRISE_06_benchmarking_c.R
 #
 #
 # ANALYSIS 2 DESIGN NOTES:

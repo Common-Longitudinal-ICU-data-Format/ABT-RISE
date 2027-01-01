@@ -3,17 +3,17 @@
 # ANALYSIS 6 -- Hospital Benchmarking (Risk-Adjusted Delivery Rates)
 #
 # SCRIPTS IN THIS SERIES:
-#   ABTRISE_01_setup.R          -- run directly to review data quality
-#   ABTRISE_02_criterion.R
-#   ABTRISE_345_outcomes.R
-#   ABTRISE_06_benchmarking.R   <- YOU ARE HERE
+#   ABTRISE_01_setup_c.R          -- run directly to review data quality
+#   ABTRISE_02_criterion_c.R
+#   ABTRISE_345_outcomes_c.R
+#   ABTRISE_06_benchmarking_c.R   <- YOU ARE HERE
 #
 # HOW TO RUN:
-#   Open this file and click Source (or run source("ABTRISE_06_benchmarking.R"))
-#   Setup runs automatically -- do NOT run ABTRISE_01_setup.R separately first.
+#   Open this file and click Source (or run source("ABTRISE_06_benchmarking_c.R"))
+#   Setup runs automatically -- do NOT run ABTRISE_01_setup_c.R separately first.
 #
 # WHAT THIS SCRIPT PRODUCES:
-#   outputs/A6_benchmark_outcomes/models/   A6_SAT_glmm_coefs.csv, A6_SBT_glmm_coefs.csv,
+#   output_to_share/A6_benchmark_outcomes/models/   A6_SAT_glmm_coefs.csv, A6_SBT_glmm_coefs.csv,
 #                                          A6_re_variance_mor.csv, A6_blups_risk_adj_rates.csv,
 #                                          A6_icc_patient_diagnostic.csv,
 #                                          A6_hospital_aggregate_summary.csv,
@@ -21,13 +21,13 @@
 #                                          A6_ICUtype_glmm_coefs.csv, A6_ICUtype_re_variance_mor.csv,
 #                                          A6_ICUtype_blups_rates.csv (the same models with the ICU type added),
 #                                          A6_SAT_ccc_results.csv, A6_SBT_ccc_results.csv [if flowsheet]
-#   outputs/A6_benchmark_outcomes/figures/  fig_A6_SAT_caterpillar.png, fig_A6_SBT_caterpillar.png,
+#   output_to_share/A6_benchmark_outcomes/figures/  fig_A6_SAT_caterpillar.png, fig_A6_SBT_caterpillar.png,
 #                                          fig_A6_SAT_funnel.png, fig_A6_SBT_funnel.png,
 #                                          fig_A6_SAT_ranked_hospitals.png, fig_A6_SBT_ranked_hospitals.png,
 #                                          A6_*_caterpillar_data.csv, A6_*_funnel_limits_data.csv,
 #                                          A6_*_ranked_hospitals_data.csv,
 #                                          A6_*_bland_altman_data.csv [if flowsheet]
-#   outputs/diagnostics/                   fig_consort_file1.png, fig_consort_file2.png,
+#   output_to_share/diagnostics/                   fig_consort_file1.png, fig_consort_file2.png,
 #                                          session_info_a6.txt, exclusion_waterfall.csv,
 #                                          model_specs_a6.csv, covariate_checks_a6.csv, model_vcov_a6.csv
 #

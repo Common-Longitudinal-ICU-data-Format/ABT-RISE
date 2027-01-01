@@ -232,7 +232,7 @@ def consort_nodes(days: pl.DataFrame, day_box, p: Params) -> list[dict]:
     nodes = [
         consort.exclusion("not_eligible", vent.height - eligible.height, why),
         day_box("eligible", f"SBT-eligible days (conditions held {p('sbt.eligibility_hours')} h in a row)", eligible)]
-    for (name, key), title in zip(DELIVERY.items(), TITLES):
+    for (name, key), title in zip(DELIVERY.items(), TITLES, strict=True):
         nodes.append(consort.panel(
             name, f"{title}: switched to low support for at least {p(key)} min",
             consort.line("delivered", "Delivered", eligible.filter(pl.col(name) == 1).height, eligible.height),

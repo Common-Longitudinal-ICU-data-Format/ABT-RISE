@@ -3,13 +3,13 @@
 For the data scientist who wrote the original code and who reviews, maintains and reruns it.
 
 - **Part A** is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
-- **Part B** is the follow-up on branch `december-23-rules`. It was compared with the final code on 2026-12-31, before that code was committed. All 367 Python tests pass.
+- **Part B** is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
 
 How to review one change: read its row in the table, open the function named under "Where", then run the test.
 
 ```bash
 git diff 0882f68 2e8538f -- code/helper/sat.py         # part A, one file at a time
-git diff 2e8538f -- code/helper/sat.py                 # part B, one file at a time
+git diff 2e8538f 4959b92 -- code/helper/sat.py         # part B, one file at a time
 uv run python -m pytest tests/test_sat.py -k lapse     # one test or a group
 uv run python -m pytest tests                          # all of them
 ```

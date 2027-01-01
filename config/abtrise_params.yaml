@@ -15,10 +15,10 @@
 
 meta:
   # Outcome definition version stamped on export_metadata.json (3.3).
-  # used at: code/01_cohort.py:L340,L346; code/03_sat.py:L137; code/04_sbt_both.py:L104; code/helper/cohort_tables.py:L136
+  # used at: code/01_cohort.py:L350,L356; code/03_sat.py:L137; code/04_sbt_both.py:L104; code/helper/cohort_tables.py:L136
   definitions_version: "2026-12-31-rules-2"
   # CLIF version the site tables follow; passed to clifpy.
-  # used at: code/01_cohort.py:L37; code/helper/cohort_tables.py:L134
+  # used at: code/01_cohort.py:L45; code/helper/cohort_tables.py:L134
   clif_version: "2.1"
 
 # -----------------------------------------------------------------------------
@@ -34,7 +34,7 @@ cohort:
   # used at: code/helper/cohort.py:L64; code/helper/params.py:L76
   study_end_year: 2024
   # Sites with shifted dates skip the calendar filter (compared in lower case).
-  # used at: code/01_cohort.py:L335; code/helper/cohort.py:L66
+  # used at: code/01_cohort.py:L345; code/helper/cohort.py:L66
   date_filter_exempt_sites: [mimic]
   # Consecutive ADT rows in these locations are merged into one ICU block.
   # used at: code/helper/cohort.py:L23
@@ -102,7 +102,7 @@ imv:
   # used at: code/helper/cohort.py:L260
   outcome_max_gap_hours: 24
   # Back-fill ventilator settings in the clifpy waterfall (false = forward only).
-  # used at: code/01_cohort.py:L90
+  # used at: code/01_cohort.py:L99
   waterfall_bfill: false
 
 extubation_qc:
@@ -171,7 +171,7 @@ medications:
   # Target units, needed where the dose itself is used (NEE, SOFA). Sedatives, opioids
   # and paralytics are not listed: the plan only asks whether the dose is above 0, so
   # they stay in clifpy base units, which can differ between rows. Do not compare doses.
-  # used at: code/01_cohort.py:L212; code/helper/cohort_tables.py:L49; code/helper/params.py:L85,L92
+  # used at: code/01_cohort.py:L221; code/helper/cohort_tables.py:L49; code/helper/params.py:L85,L92
   preferred_units:
     norepinephrine: mcg/kg/min
     epinephrine: mcg/kg/min
@@ -198,10 +198,10 @@ medications:
   # Weight used for dose conversion, in this order (study team, 2026-12-29): latest weight at or
   # before the dose; else the first weight later in the same hospitalization; else the latest
   # weight of an earlier hospitalization. No weight at all = the conversion fails.
-  # used at: code/01_cohort.py:L213
+  # used at: code/01_cohort.py:L222
   weight_fallbacks: [asof, same_hosp_earliest, prior_hosp_latest]
   # A weight older than this many days before the dose is not used.
-  # used at: code/01_cohort.py:L215
+  # used at: code/01_cohort.py:L224
   weight_max_age_days: 365
   # mar_action_category value for a stopped infusion: the dose is set to 0. When another
   # row with a dose shares the time (bag or rate change), that dose is kept.
@@ -213,17 +213,17 @@ medications:
 # -----------------------------------------------------------------------------
 vitals:
   # Vitals placed in the wide file.
-  # used at: code/01_cohort.py:L136; code/02_wide_dataset.py:L46,L47
+  # used at: code/01_cohort.py:L145; code/02_wide_dataset.py:L46,L47
   wide_categories: [spo2, map]
   # Vitals used once per hospitalization (latest value) and for dose weights.
-  # used at: code/01_cohort.py:L136,L200; code/helper/cohort.py:L542
+  # used at: code/01_cohort.py:L145,L209; code/helper/cohort.py:L542
   weight_category: weight_kg
-  # used at: code/01_cohort.py:L136; code/helper/cohort.py:L543
+  # used at: code/01_cohort.py:L145; code/helper/cohort.py:L543
   height_category: height_cm
 
 labs:
   # SOFA labs placed in the wide file as charted.
-  # used at: code/01_cohort.py:L153; code/02_wide_dataset.py:L53
+  # used at: code/01_cohort.py:L162; code/02_wide_dataset.py:L53
   wide_categories: [creatinine, platelet_count, po2_arterial, bilirubin_total]
 
 # -----------------------------------------------------------------------------
@@ -231,7 +231,7 @@ labs:
 # -----------------------------------------------------------------------------
 assessments:
   # The eight SAT/SBT flowsheet fields.
-  # used at: code/01_cohort.py:L249; code/helper/cohort_tables.py:L65,L93,L116; code/helper/wide.py:L43
+  # used at: code/01_cohort.py:L258; code/helper/cohort_tables.py:L65,L93,L116; code/helper/wide.py:L43
   flowsheet_categories:
     - sat_screen_pass_fail
     - sat_screen_performed
@@ -242,7 +242,7 @@ assessments:
     - sbt_delivery_pass_fail
     - sbt_delivery_performed
   # Numeric scores placed in the wide file.
-  # used at: code/01_cohort.py:L249; code/02_wide_dataset.py:L82,L84
+  # used at: code/01_cohort.py:L258; code/02_wide_dataset.py:L82,L84
   score_categories: [rass, gcs_total]
   # Charted text starting with one of these words maps to 1 / 0
   # ("no - hemodynamics" is 0). Anything else stays unmapped; raw text is kept.
@@ -463,7 +463,7 @@ cleaning:
   # Tables in which clifpy apply_outlier_handling() sets values outside the CLIF standard ranges to
   # null before any rule is applied (rules document of 2026-12-23, V6). Possible names:
   # respiratory_support, vitals, labs, medication_admin_continuous. SOFA has its own limits in clifpy.
-  # used at: code/01_cohort.py:L88,L141,L158,L197,L205; code/helper/params.py:L73
+  # used at: code/01_cohort.py:L97,L150,L167,L206,L214; code/helper/params.py:L73
   clifpy_outlier_tables: [respiratory_support, vitals]
 
 # -----------------------------------------------------------------------------

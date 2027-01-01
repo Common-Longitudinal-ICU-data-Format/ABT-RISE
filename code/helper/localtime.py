@@ -5,7 +5,7 @@ shows summer times there one hour early. The instants themselves are right. Only
 local time, or local time into an instant, goes wrong. The two functions here do that with Python's zoneinfo rules, which hold in every year.
 Columns that end before 2037 take the plain polars path.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
@@ -20,7 +20,7 @@ WHEN = pl.Datetime("us")
 def clock_changes(zone: str, first: int, last: int) -> list[tuple[datetime, timedelta, timedelta]]:
     """Every clock change of the zone in these years: its UTC time, the offset before and the offset after."""
     def offset(utc):
-        return utc.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)).utcoffset()
+        return utc.replace(tzinfo=UTC).astimezone(ZoneInfo(zone)).utcoffset()
 
     changes, day = [], datetime(first, 1, 1)
     while day.year <= last:

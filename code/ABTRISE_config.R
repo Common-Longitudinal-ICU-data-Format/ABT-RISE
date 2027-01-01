@@ -32,6 +32,10 @@ ensure_packages <- function(pkgs, repos = "https://cloud.r-project.org") {
   }
 }
 
+# renv::restore() puts the package versions of renv.lock in r-library/ (see README).
+# A site that did this uses them. Any other site uses its own library.
+if (dir.exists(here::here("r-library"))) .libPaths(here::here("r-library"))
+
 # config.R is sourced before anything else on every path, so bootstrap its own
 # dependencies here before the fail-fast library() calls below.
 ensure_packages(c("here", "jsonlite"))

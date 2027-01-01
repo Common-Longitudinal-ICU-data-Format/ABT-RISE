@@ -18,9 +18,17 @@ def _():
 
     from helper import cohort as rules
     from helper import cohort_tables as tables
-    from helper.comorbidity import calculate_cci
     from helper import consort, versions
-    from helper.elements import AUDIT_SCHEMA, columns_at_site, names_at_site, site_wall_clock, standardize, with_missing_columns, without_nan
+    from helper.comorbidity import calculate_cci
+    from helper.elements import (
+        AUDIT_SCHEMA,
+        columns_at_site,
+        names_at_site,
+        site_wall_clock,
+        standardize,
+        with_missing_columns,
+        without_nan,
+    )
     from helper.params import ROOT, all_medications, load_params, load_site_config
 
     P = load_params()
@@ -60,6 +68,7 @@ def _():
         site_wall_clock,
         standardize,
         tables,
+        versions,
         with_missing_columns,
         without_nan,
     )
@@ -291,6 +300,7 @@ def _(
     rules,
     site_wall_clock,
     ventilation,
+    versions,
 ):
     # One row per cohort hospitalization
     _n_resp = (

@@ -3,7 +3,9 @@
 Awakening & Breathing Trial Rule-based ICU Signature from EHR. A federated study of the [CLIF consortium](https://clif-icu.com). Coordinating center: Rush University Medical Center.
 
 > [!IMPORTANT]
-> **Sites run the branch `methodology-v8-cohort` for now, not `main`.** `main` holds the older code and shares no history with this branch, so never merge one into the other. Make a [fresh clone](#1-get-the-code).
+> **Sites: wait for the message of the coordinating center before you run this version.** Then make a [fresh clone](#1-get-the-code) and start from step 01. Results of earlier versions cannot be pooled with this one. The [changelog](CHANGELOG.md) lists the versions.
+
+Status: the code is tested on made-up and synthetic data. No model has been fitted on the data of a site yet.
 
 ## CLIF VERSION
 
@@ -23,7 +25,16 @@ Validate a rule-based algorithm that finds spontaneous awakening trials (SAT) an
 | A5, ICU stay and mortality | Are trials associated with the index ICU admission length of stay (LOS) and mortality? |
 | A6, benchmarking | How much do hospitals differ in delivery, and does the algorithm rank them as the flowsheet does? |
 
-What changed, and why: [Python](docs/changes-python.md), [R](docs/changes-r.md). Details: [outcome definitions](docs/outcomes.md), [decision log](docs/DECISION_LOG.md).
+## Documentation
+
+| Document | Read it for |
+|---|---|
+| [Outcome definitions](docs/outcomes.md) | How survival, ventilator-free days and the sensitivity definitions are calculated |
+| [Decision log](docs/DECISION_LOG.md) | Every decision of the study, and every departure from the analysis plan, with its reason |
+| [Variable crosswalk](docs/variable_crosswalk.csv) | Each variable of the analysis plan, its column and the line of code that makes it |
+| [Changes in Python](docs/changes-python.md), [changes in R](docs/changes-r.md) | What changed in December 2026, and why |
+| [Changelog](CHANGELOG.md) | The versions of the definitions, and which results can be pooled |
+| [Contributing](CONTRIBUTING.md) | How to change the code, and how to run the tests |
 
 ## Required CLIF tables and fields
 
@@ -152,7 +163,7 @@ You need:
 Use a new folder, also when you ran an earlier version. Old results then cannot mix with new ones.
 
 ```
-git clone --branch methodology-v8-cohort https://github.com/Common-Longitudinal-ICU-data-Format/ABT-RISE.git
+git clone https://github.com/Common-Longitudinal-ICU-data-Format/ABT-RISE.git
 cd ABT-RISE
 ```
 
@@ -207,7 +218,13 @@ uv sync
 
 `uv.lock` fixes the version of every Python package.
 
-**R.** The first run installs missing packages from CRAN. To install them yourself, for example before you go offline, run this in R:
+**R, with the exact package versions of the study (recommended).** `renv.lock` lists them. It was made with R 4.6.2. Run this once in the project folder. It fills the folder `r-library/`, which the R scripts then use. Your own R library does not change.
+
+```
+Rscript --vanilla code/restore_r_packages.R
+```
+
+**R, with your own packages.** Without `r-library/`, the first run installs only the packages that are missing, in their current versions. To install them yourself, for example before you go offline, run this in R:
 
 ```r
 install.packages(c("here", "jsonlite", "arrow", "dplyr", "tidyr", "stringr",
@@ -216,7 +233,7 @@ install.packages(c("here", "jsonlite", "arrow", "dplyr", "tidyr", "stringr",
                    "broom", "broom.mixed", "purrr", "scales", "forcats", "flextable"))
 ```
 
-On Linux, R may build these packages from source. That needs compilers and takes longer.
+On Linux, R may build packages from source. That needs compilers and takes longer. The package `epiR` needs `sf`, and `sf` needs the system libraries GDAL, GEOS, PROJ and udunits.
 
 Check that the terminal finds R:
 
@@ -294,6 +311,16 @@ source("code/ABTRISE_run_all.R")
 
 Never send `output_phi/`, `clif_config.json`, or any patient-level file. Keep the run log at your site.
 
+## Reproducibility
+
+- **Definitions.** Every threshold and list is in `config/abtrise_params.yaml`, under one version number. Each step, and R, stops when a file was made with another version.
+- **Software.** `uv.lock` fixes the Python packages and `renv.lock` the R packages.
+- **Record of a run.** `export_metadata_<site>.json` holds the Git commit, the version and a checksum of the settings. The `session_info` files in `diagnostics/` hold the R version and packages. Each fitted model is described in the `model_specs` files.
+- **Random numbers.** The bootstrap and the imputation use fixed seeds.
+- **Tests.** Every pull request runs the Python and R tests on made-up data. They show that the code follows the rules. They do not show that the rules find real trials: that is the question of the study.
+
+For the paper, cite the Git commit that all sites ran.
+
 ## If something goes wrong
 
 | Message or problem | What to do |
@@ -311,18 +338,17 @@ For help, open a [GitHub issue](https://github.com/Common-Longitudinal-ICU-data-
 
 ```
 ABT-RISE/
-├── README.md
+├── README.md, CHANGELOG.md, CONTRIBUTING.md
 ├── clif_config_template.json     copy to clif_config.json
 ├── run_all.sh, run_all.ps1       run every step (macOS and Linux, Windows)
 ├── pyproject.toml, uv.lock       Python packages
+├── renv.lock                     R packages
 ├── code/                         steps 01 to 05 (Python) and the R analysis
 │   └── helper/                   the rules, one file per topic
 ├── config/abtrise_params.yaml    study settings, the same at every site
 ├── docs/                         changes, decisions, definitions
 └── tests/                        tests on made-up data
 ```
-
-For developers: `uv run pytest`, `Rscript tests/test_outcomes.R` and `Rscript tests/test_models.R`.
 
 ## License
 

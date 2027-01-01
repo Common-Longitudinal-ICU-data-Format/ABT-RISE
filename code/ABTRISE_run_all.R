@@ -3,7 +3,7 @@
 #
 # PURPOSE:
 #   Runs all four site-level analysis scripts in sequence with a single
-#   Source click. Each script sources ABTRISE_01_setup.R automatically,
+#   Source click. Each script sources ABTRISE_01_setup_c.R automatically,
 #   so data is loaded fresh for each analysis.
 #
 # HOW TO RUN:
@@ -14,20 +14,20 @@
 #   4. All outputs will appear in output_to_share/ subfolders
 #
 # SCRIPTS RUN IN ORDER:
-#   1. ABTRISE_01_setup.R       -- data load, diagnostics, Table 1
-#   2. ABTRISE_02_criterion.R   -- criterion validity (A2)
-#   3. ABTRISE_345_outcomes.R   -- construct validity (A3, A4, A5, SA)
-#   4. ABTRISE_06_benchmarking.R -- hospital benchmarking (A6)
+#   1. ABTRISE_01_setup_c.R       -- data load, diagnostics, Table 1
+#   2. ABTRISE_02_criterion_c.R   -- criterion validity (A2)
+#   3. ABTRISE_345_outcomes_c.R   -- construct validity (A3, A4, A5, SA)
+#   4. ABTRISE_06_benchmarking_c.R -- hospital benchmarking (A6)
 #
 # ERROR HANDLING:
 #   - Each script is wrapped in tryCatch so a failure in one script does
 #     not prevent the others from running
 #   - Errors are logged to the console with the script name and message
-#   - Check outputs/ after running to confirm all expected files were created
+#   - Check output_to_share/ after running to confirm all expected files were created
 #
-# ESTIMATED RUNTIME (single-hospital site):
-#   ~5-15 min depending on data size. Multi-hospital sites or B=10000
-#   will take longer, primarily due to the bootstrap in ABTRISE_02.
+# RUN TIME:
+#   Plan for hours at a large site. Most models are fitted on 20 imputed copies,
+#   and script 02 uses 10,000 bootstrap samples.
 #
 # COORDINATING CENTER: Rush University Medical Center
 # =============================================================================
@@ -155,7 +155,7 @@ for (script in scripts) {
 }
 
 # =============================================================================
-# SECTION 3: RUN SUMMARY
+# SECTION 4: RUN SUMMARY
 # =============================================================================
 
 run_end  <- Sys.time()
