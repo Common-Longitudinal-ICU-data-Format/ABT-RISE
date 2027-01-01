@@ -346,7 +346,7 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   
   # The other definitions, each on its own eligible days.
   OTHER_DEFINITIONS <- list(
-    `2S7_dex_ok_SAT`         = c("SAT", "SAT_delivered_dex_ok", "SAT_eligible_dex_ok"),
+    `2S7_dex_off_SAT`        = c("SAT", "SAT_delivered_dex_off", "SAT_eligible_dex_off"),
     `2S8_30min_SBT`          = c("SBT", "SBT_delivered_30min", "SBT_eligible"),
     `2S9_5h_eligible_SAT`    = c("SAT", "SAT_delivered_primary_5h", "SAT_eligible_5h"),
     `2S10_5h_eligible_SBT`   = c("SBT", "SBT_delivered_2min_5h", "SBT_eligible_5h"),

@@ -6,7 +6,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 
 - **Part A** is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
-- **Part C** holds the PI decisions of 2027-01-01 (log, D-69 to D-77), in pull request 9. They change the main SBT rule and the outcome of Analysis 3, so the definitions version is `2027-01-01-rules-4`.
+- **Part C** holds the PI decisions of 2027-01-01 (log, D-69 to D-77), in pull request 9. They change the main SBT rule and the outcome of Analysis 3, so the definitions version is `2027-01-01-rules-5`.
 
 How to review one change: read its row in the table, open the function named under "Where", then run the test.
 
@@ -67,7 +67,7 @@ R, V and S are the numbers of the work list for this follow-up. P1 to P3 are dec
 
 | Id | Change | Kind | Log |
 |---|---|---|---|
-| R1 | Dexmedetomidine must stop for an SAT, as in A1; "may run" is a new sensitivity | definition (added) | DEV-17 |
+| R1 | Dexmedetomidine must stop for an SAT, as in A1; "may run" is a new sensitivity. Reversed by C9 | definition (added) | DEV-17 |
 | R2 | The 12-hour carry stays | no change | DEV-18 |
 | R3 | SBT eligibility needs 60 unbroken minutes of full support, and no low support when the hours are complete | definition | DEV-13, DEV-22 |
 | R4 | PS/CPAP mode without a charted pressure support counts as CPAP | definition | DEV-10, D-33 |
@@ -107,6 +107,7 @@ R, V and S are the numbers of the work list for this follow-up. P1 to P3 are dec
 | C5 | Step 05 decides how the first ventilation ended, for Analysis 3 | definition | D-73, D-74, D-77 |
 | C6 | Counts of what each new rule does, and a reintubation table | output (added) | D-75 |
 | C7 | S8 has a rate and no model | R only | D-76 |
+| C9 | Dexmedetomidine may keep running during an SAT. The sensitivity is the reverse | definition | D-78 |
 | C8 | Each rule says why, with the PubMed ID of its source. The search for stretches no longer sorts the table on every call | comments, robustness | none |
 
 ## 2. Map of the pipeline
@@ -128,7 +129,7 @@ New modules since `0882f68`: `comorbidity.py`, `first_extubation.py` (part C), `
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-4`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-5`: never pool results of two versions.
 
 - Step 01 now reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
 - Part B changes step 01 again: cohort (R13), ventilator days (R6), devices (V2), limits (V6) and Charlson (V7).
@@ -175,8 +176,9 @@ Part B:
 | `SBT_delivered_30min` | 0/1 | Low support for at least 30 minutes | new, R5 |
 | `SBT_elig_unknown` | 0/1 | Not eligible, but would be if the values that are not known were good | new, R11 |
 | `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok` | 0/1 | The same for the two sensitivities with other eligible days. A day can be certain with 5 hours and unknown with 6. | new, R11 |
-| `SAT_elig_unknown`, `SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative` | 0/1 | Not eligible, but would be if no paralytic had run after its entries ended | new, P1 |
-| `SAT_eligible_dex_ok`, `SAT_delivered_dex_ok` | 0/1 | Dexmedetomidine may keep running, and does not make a day eligible | new, R1 |
+| `SAT_elig_unknown`, `SAT_elig_unknown_dex_off`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative` | 0/1 | Not eligible, but would be if no paralytic had run after its entries ended | new, P1 |
+| `SAT_eligible_dex_off`, `SAT_delivered_dex_off` | 0/1 | Dexmedetomidine must stop too, and alone it makes a day eligible | new, C9. Replace the `*_dex_ok` columns of R1 |
+| `SAT_eligible`, `SAT_elig_unknown`, every `SAT_delivered_*` | as now | Other values: dexmedetomidine may keep running | values, C9 |
 | `SAT_eligible_5h`, `SAT_delivered_primary_5h`, `SBT_eligible_5h`, `SBT_delivered_2min_5h` | 0/1 | 5 hours in a row instead of 6 | new, R9 |
 | `SBT_eligible_missing_ok`, `SBT_delivered_2min_missing_ok` | 0/1 | The Excel rule: a value never charted passes | new, R11 |
 | `SAT_eligible_paralytic_24h`, `SAT_delivered_primary_paralytic_24h`, `SBT_eligible_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | 0/1 | A paralytic without a charted stop counts as off 24 hours after its last entry | new, P3 |
@@ -229,7 +231,7 @@ Part B:
 | `died_or_hospice` | 0/1 | Death in hospital, or discharge to hospice at any time of the stay | new, R10 |
 | `death_28d`, `VFD_28`, `vfd_incomplete`, `death_28d_linked`, `VFD_28_linked` | as now | Discharge to hospice within 28 days counts as a death on that date | values, R10 |
 | `death_28d_deaths_only`, `VFD_28_deaths_only`, `death_28d_linked_deaths_only`, `VFD_28_linked_deaths_only` | as the column without the suffix | The same outcome when hospice is a live discharge | new, R10 |
-| `SAT_prop_final_dex_ok`, `SAT_prop_final_primary_5h`, `SAT_prop_final_modified_sedative`, `SAT_prop_final_or_extubated` | 0 to 1 | Proportion for each SAT sensitivity, over its own eligible days | new, R1, R9, S |
+| `SAT_prop_final_dex_off`, `SAT_prop_final_primary_5h`, `SAT_prop_final_modified_sedative`, `SAT_prop_final_or_extubated` | 0 to 1 | Proportion for each SAT sensitivity, over its own eligible days | new, R1, R9, S |
 | `SBT_prop_final_30min`, `SBT_prop_final_2min_5h`, `SBT_prop_final_2min_missing_ok` | 0 to 1 | The same for the SBT | new, R5, R9, R11 |
 | `SAT_prop_final_primary_paralytic_24h`, `SBT_prop_final_2min_paralytic_24h` | 0 to 1 | The same with the 24-hour limit for a paralytic | new, P3 |
 | `SBT_prop_final_2min_trial_peep5`, `SBT_prop_final_2min_night_peep5` | 0 to 1 | The same for the two PEEP sensitivities | new, C4. Replace `SBT_prop_final_2min_peep5` |
@@ -523,6 +525,8 @@ Sources: the rules document, team meetings, and the Excel. The table in section 
 Part A names the tests of commit `2e8538f`. Part B renamed or replaced some of them.
 
 ### R1. Dexmedetomidine must stop, and "may run" is a sensitivity
+
+**Reversed on 2027-01-01 by C9:** dexmedetomidine may keep running, and "must stop" is the sensitivity.
 
 - **Before and now:** the rule of A1. All five sedatives must be off for an SAT, and dexmedetomidine alone makes a day eligible.
 - **New:** the sensitivity `dex_ok`, the rule of the rules document: dexmedetomidine may keep running, and it does not make a day eligible on its own.
@@ -917,6 +921,17 @@ Python still writes `SAT_delivered_or_extubated` and its proportion. R no longer
 - **Shorter.** One function says "discharged to" (`cohort.discharged_to`). `sbt.full_support` is empty in a mode that cannot be read, so "not known" has one spelling. R uses the name `extubation_cancelled`, as Python does.
 - **Columns:** none. The analysis files are identical before and after.
 - **Test:** all of `tests/`. `test_first_extubation.py`: `test_the_names_of_the_checks`.
+
+### C9. Dexmedetomidine may keep running during an SAT
+
+- **Before:** all five sedatives had to be off for an SAT, and dexmedetomidine alone made a day eligible (R1). "May keep running" was the sensitivity `dex_ok`.
+- **Now:** the other way round. In the main rule dexmedetomidine may keep running during the primary and the modified SAT, and alone it does not make a day eligible. Ketamine must stop. In the sensitivity `dex_off` dexmedetomidine must stop too, and alone it makes a day eligible.
+- **Why:** PI, 2027-01-01 (D-78). It is what the team agreed in the meeting of 2026-12-23 and wrote as rule 1 of its rules document. The decision log has the evidence on both sides.
+- **Where:** `sat.py`: `drugs_of` leaves out the drugs of `sat.may_keep_running` wherever the SAT rules list the sedatives; `sensitivities` runs the same functions with that list empty.
+- **Switch:** `sat.may_keep_running: []` gives the rule before.
+- **Columns:** `SAT_eligible`, `SAT_elig_unknown`, every `SAT_delivered_*` and the proportions built on them. New `SAT_eligible_dex_off`, `SAT_elig_unknown_dex_off`, `SAT_delivered_dex_off` and `SAT_prop_final_dex_off`; the `*_dex_ok` columns are gone. As a covariate (`sedation_prior`, `sedation_24h`) dexmedetomidine still counts as sedation.
+- **Note:** the time to a restart of sedation after an SAT (`time_to_reinit_h`) no longer counts dexmedetomidine as a restart.
+- **Test:** `test_sat.py`: `test_dexmedetomidine_may_keep_running_during_an_sat`, `test_dexmedetomidine_alone_does_not_make_a_day_eligible`, `test_dexmedetomidine_must_stop_in_the_sensitivity`, `test_every_other_sedative_must_stop`.
 
 ## 9. Open points
 

@@ -46,7 +46,7 @@ PLAN = [
 # Sensitivity definitions (docs/outcomes.md). The day files hold all but the first under their File 1 names.
 SENSITIVITY = [
     Definition("SBT", "30min", "SBT_delivery_30min", "SBT_eligible"),
-    Definition("SAT", "dex_ok", "SAT_delivered_dex_ok", "SAT_eligible_dex_ok"),
+    Definition("SAT", "dex_off", "SAT_delivered_dex_off", "SAT_eligible_dex_off"),
     Definition("SAT", "primary_5h", "SAT_delivered_primary_5h", "SAT_eligible_5h"),
     Definition("SAT", "primary_paralytic_24h", "SAT_delivered_primary_paralytic_24h", "SAT_eligible_paralytic_24h"),
     Definition("SAT", "modified_sedative", "SAT_delivered_modified_sedative", "SAT_eligible_sedative"),
@@ -59,7 +59,7 @@ SENSITIVITY = [
 ]
 DEFINITIONS = PLAN + SENSITIVITY
 OTHER_ELIGIBLE = sorted({d.eligible for d in SENSITIVITY} - {d.eligible for d in PLAN})
-OTHER_UNKNOWN = ["SAT_elig_unknown_dex_ok", "SAT_elig_unknown_5h", "SAT_elig_unknown_paralytic_24h", "SAT_elig_unknown_sedative",
+OTHER_UNKNOWN = ["SAT_elig_unknown_dex_off", "SAT_elig_unknown_5h", "SAT_elig_unknown_paralytic_24h", "SAT_elig_unknown_sedative",
                  "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h", "SBT_elig_unknown_night_peep5"]
 AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb"]
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]

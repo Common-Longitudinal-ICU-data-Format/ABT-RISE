@@ -73,7 +73,7 @@ S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D
 |---|---|---|---|
 | S1 | SAT: sedatives off, opioids not considered | `SAT_delivered_modified` | A2 to A5 |
 | S2 | SBT of 5 minutes | `SBT_delivered_5min` | A2 to A5 |
-| S3 | SAT: dexmedetomidine may keep running, and does not make a day eligible on its own | `SAT_delivered_dex_ok` | A2 to A5 |
+| S3 | SAT: dexmedetomidine must stop like every other sedative, and alone it makes a day eligible. In the main rule it may keep running (D-78) | `SAT_delivered_dex_off` | A2 to A5 |
 | S4 | SBT of 30 minutes | `SBT_delivered_30min` | A2 to A5 |
 | S5 | 5 hours of eligibility instead of 6, both trials. A trial can then start from 03:00 on, not 04:00 | `SAT_delivered_primary_5h`, `SBT_delivered_2min_5h` | A2 to A5 |
 | S6 | S1 on days with a sedative running in the night | `SAT_delivered_modified_sedative` | A2 to A5 |
@@ -87,7 +87,7 @@ In Analysis 3 the discrete-time model runs S1 to S7 and S9 to S11. The Cox and F
 
 S8 has no model: the extubation would be part of the exposure and of the outcome at once, and it drives the ventilator-free days and the stay.
 
-An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, the ventilator was in the mode category Other, whose support and PEEP cannot be read (D-71), or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7, S9 and S10 have other eligible days, so they leave out their own unknown days (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_peep5`).
+An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, the ventilator was in the mode category Other, whose support and PEEP cannot be read (D-71), or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7, S9 and S10 have other eligible days, so they leave out their own unknown days (`SAT_elig_unknown_dex_off`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_peep5`).
 
 ### Which flowsheet days count
 

@@ -115,7 +115,7 @@ The unit is the hospitalization. The rules apply in this order. `consort_cohort_
 |---|---|
 | Ventilator day | The followed ventilation covers at least 5 hours of the night, 22:00 to 05:00, and is still on at 05:00. Outcomes of the day are counted from 05:00 to 05:00 the next morning. |
 | SAT-eligible | For 6 hours in a row in that night: ventilated, on a continuous sedative or opioid, and no paralytic. When the entries of a paralytic end without a charted stop, eligibility is "unknown". |
-| SAT delivered, primary | After the 6 hours are complete, all sedatives and opioids are stopped and stay off for at least 30 minutes on the ventilator. Ketamine and dexmedetomidine must be off too. |
+| SAT delivered, primary | After the 6 hours are complete, all sedatives and opioids are stopped and stay off for at least 30 minutes on the ventilator. Ketamine must be off too. Dexmedetomidine may keep running. |
 | SAT delivered, modified | The same, but opioids may keep running. |
 | SBT-eligible | For 6 hours in a row in that night: ventilated, no paralytic, FiO2 at most 0.5, PEEP at most 8 (APRV never passes), SpO2 at least 88% and vasopressor dose at most 0.2 mcg/kg/min of norepinephrine equivalents. Also at least 60 unbroken minutes of full support before the 6 hours are complete, and not already on low support at that moment. |
 | SBT initiation, primary | After the 6 hours are complete, a switch to low support that lasts at least 2 minutes, right after at least 60 unbroken minutes of full support. Results for 5 and 30 minutes are reported beside it. |

@@ -16,7 +16,7 @@
 meta:
   # Outcome definition version stamped on export_metadata.json (3.3).
   # used at: code/01_cohort.py:L346,L352; code/03_sat.py:L127; code/04_sbt_both.py:L108; code/helper/cohort_tables.py:L139
-  definitions_version: "2027-01-01-rules-4"
+  definitions_version: "2027-01-01-rules-5"
   # CLIF version the site tables follow; passed to clifpy.
   # used at: code/01_cohort.py:L44; code/helper/cohort_tables.py:L137
   clif_version: "2.1"
@@ -75,7 +75,7 @@ cohort:
 # -----------------------------------------------------------------------------
 imv:
   # device_category value that means invasive mechanical ventilation.
-  # used at: code/helper/cohort.py:L109,L163,L164,L259,L329,L409; code/helper/sat.py:L38
+  # used at: code/helper/cohort.py:L109,L163,L164,L259,L329,L409; code/helper/sat.py:L39
   imv_device: imv
   # device_category value that means trach collar.
   # used at: code/helper/cohort.py:L105,L146,L156
@@ -166,7 +166,7 @@ medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
   # The sedatives must all be off for an SAT, also dexmedetomidine (PI, 2026-12-31; DEV-17). One of them or an
   # opioid makes a day eligible.
-  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L49; code/helper/analysis_files.py:L121,L141; code/helper/params.py:L105,L116; code/helper/sat.py:L246; code/helper/trials.py:L133; code/helper/wide.py:L86,L141
+  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L49; code/helper/analysis_files.py:L121,L141; code/helper/params.py:L105,L116; code/helper/trials.py:L133; code/helper/wide.py:L86,L141
   sedatives: [propofol, lorazepam, midazolam, ketamine, dexmedetomidine]
   # The sedatives counted as benzodiazepines in the prior-day columns.
   # used at: code/helper/trials.py:L147
@@ -178,7 +178,7 @@ medications:
   # A day on which one of these runs is not eligible. When the entries of one end without a charted stop,
   # eligibility is not known until its next entry (PI, 2026-12-31; DEV-27). There is no time limit here;
   # sensitivity.paralytic_off_hours sets one.
-  # used at: code/03_sat.py:L61; code/04_sbt_both.py:L63; code/helper/params.py:L116; code/helper/sat.py:L60,L70; code/helper/wide.py:L86,L147
+  # used at: code/03_sat.py:L61; code/04_sbt_both.py:L63; code/helper/params.py:L116; code/helper/sat.py:L70,L80; code/helper/wide.py:L86,L147
   paralytics: [cisatracurium, vecuronium, rocuronium]
   # Why: an infusion without a newer entry for half a day may have been stopped without a charted
   # stop. No study sets the limit: judgment (DEV-18). dose_entry_gaps_<site>.csv shows whether it
@@ -188,7 +188,7 @@ medications:
   # an SAT. 12 h covers a unit that charts an unchanged
   # infusion once per shift (PI, 2026-12-30 and 2026-12-31). The rules document says 6 h. Check it against
   # dose_entry_gaps.csv of each site (DEV-18).
-  # used at: code/helper/params.py:L80; code/helper/sat.py:L71; code/helper/wide.py:L124
+  # used at: code/helper/params.py:L80; code/helper/sat.py:L81; code/helper/wide.py:L124
   carry_hours: 12
   # used at: code/helper/params.py:L116
   vasoactives: [norepinephrine, epinephrine, phenylephrine, angiotensin, vasopressin, dopamine, dobutamine, milrinone, isoproterenol]
@@ -357,17 +357,26 @@ sat:
   # 2026-12-23, rule 9).
   # Continuous eligible time needed inside the night window, hours (analysis plan v8 and rules
   # document of 2026-12-23, rule 9; DEV-09). 5 h is a sensitivity analysis.
-  # used at: code/helper/params.py:L75; code/helper/sat.py:L124
+  # used at: code/helper/params.py:L75; code/helper/sat.py:L134
   eligibility_hours: 6
   # Why: an interruption stops the infusions until the patient wakes (Kress 2000, PMID 10816184;
   # Girard 2008, PMID 18191684). A pause of a few minutes for a bag change is not one. No study sets
   # 30 minutes: judgment.
   # Sedation must stay off this long on IMV, minutes.
-  # used at: code/helper/analysis_files.py:L286; code/helper/sat.py:L191
+  # used at: code/helper/analysis_files.py:L286; code/helper/sat.py:L201
   delivery_off_min: 30
+  # Why: a patient on dexmedetomidine can be roused while it runs, and some protocols let it run for patients
+  # who do not tolerate waking up otherwise (Boncyk 2024, doi:10.1136/bmjopen-2024-086946). The team agreed
+  # this on 2026-12-23, and the PI confirmed it on 2027-01-01 (D-78). No study compares an SAT with and
+  # without it: judgment. The trials that showed a benefit stopped every sedative infusion (Kress 2000,
+  # PMID 10816184; Girard 2008, PMID 18191684), so the sensitivity dex_off makes it stop too.
+  # Ketamine must stop in both.
+  # The sedatives that may keep running during an SAT. They do not make a day eligible on their own.
+  # used at: code/helper/params.py:L105; code/helper/sat.py:L48
+  may_keep_running: [dexmedetomidine]
   # true = the drugs must stop at or after the time the eligible hours are reached (C6).
   # false = any stop on the eligible calendar day.
-  # used at: code/helper/sat.py:L162
+  # used at: code/helper/sat.py:L172
   delivery_after_threshold: true
 
 # -----------------------------------------------------------------------------
@@ -483,19 +492,15 @@ sbt:
 # -----------------------------------------------------------------------------
 sensitivity:
   # The eligible hours of the earlier rule, for SAT and SBT (DEV-09).
-  # used at: code/helper/params.py:L75,L78; code/helper/sat.py:L248; code/helper/sbt.py:L278
+  # used at: code/helper/params.py:L75,L78; code/helper/sat.py:L257; code/helper/sbt.py:L278
   eligibility_hours: 5
   # An extubation within this many minutes after all drugs stopped also counts as an SAT, although the
   # drugs were then not off for sat.delivery_off_min on the ventilator.
-  # used at: code/helper/sat.py:L229
+  # used at: code/helper/sat.py:L239
   extubated_within_min: 30
-  # The sedatives that may keep running during an SAT in the sensitivity dex_ok. They do not make a day
-  # eligible there (rules document of 2026-12-23, rule 1; DEV-17).
-  # used at: code/helper/params.py:L105; code/helper/sat.py:L246
-  may_keep_running: [dexmedetomidine]
   # A paralytic without a charted stop counts as off this many hours after its last entry, in the
   # sensitivity paralytic_24h (PI, 2026-12-31; DEV-27, D-63). The main rule has no such limit.
-  # used at: code/helper/params.py:L80; code/helper/sat.py:L250; code/helper/sbt.py:L280
+  # used at: code/helper/params.py:L80; code/helper/sat.py:L259; code/helper/sbt.py:L280
   paralytic_off_hours: 24
   # The PEEP limit of two sensitivities (team meeting of 2026-11-18, D-67; PI, 2027-01-01, D-72).
   # trial_peep5: the trial and CPAP need it, on the eligible days of the main rule. night_peep5: the
@@ -549,10 +554,10 @@ awakening:
   # trial passed an SAT when the patient opened the eyes to voice or tolerated 4 hours without
   # sedation (Alkhateeb, PMID 37981753). RASS of 0 or higher is the study team's choice.
   # Awake = a charted RASS at or above this value.
-  # used at: code/helper/sat.py:L285
+  # used at: code/helper/sat.py:L294
   rass_min: 0
   # Hours after the interruption for awakening_group and awakening_4h.
-  # used at: code/helper/sat.py:L297
+  # used at: code/helper/sat.py:L306
   window_hours: 4
 
 # -----------------------------------------------------------------------------

@@ -196,20 +196,26 @@ def propofol_stops_while(other_drug):
     return [("1 21:00", "imv", both), ("2 05:30", "imv", both), ("2 09:00", "imv", other_only), ("2 12:00", "imv", other_only)]
 
 
-@pytest.mark.parametrize("still_running", ["ketamine", "midazolam", "lorazepam", "dexmedetomidine"])
-def test_every_sedative_must_stop(still_running):
-    """DEV-17."""
+@pytest.mark.parametrize("still_running", ["ketamine", "midazolam", "lorazepam"])
+def test_every_other_sedative_must_stop(still_running):
+    """DEV-17: ketamine is a sedative like the others."""
     out = result(*propofol_stops_while(still_running))
     assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 0)
+
+
+def test_dexmedetomidine_may_keep_running_during_an_sat():
+    """D-78, team meeting of 2026-12-23: a patient on it can be woken."""
+    out = result(*propofol_stops_while("dexmedetomidine"))
+    assert (out["is_eligible"], out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (True, 1, 1)
 
 
 DEX, DEX_OFF = {"dexmedetomidine": 0.7}, {"dexmedetomidine": 0.0}
 
 
-def test_dexmedetomidine_alone_makes_a_day_eligible():
+def test_dexmedetomidine_alone_does_not_make_a_day_eligible():
+    """D-78: nothing that an SAT would stop is running."""
     out = result(("1 21:00", "imv", DEX), ("2 09:00", "imv", DEX_OFF), ("2 12:00", "imv", DEX_OFF))
-    assert (out["is_eligible"], out["opioid_only"]) == (True, False)
-    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (1, 1)
+    assert (out["is_eligible"], out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (False, None, None)
 
 
 # -- sensitivity definitions -------------------------------------------------------
@@ -219,20 +225,21 @@ def other_definitions(*rows, extubated=None, episode_end=None):
     return rules.sensitivities(wide, rules.delivery(wide, rules.eligibility(wide, days, P), P), days, P).row(0, named=True)
 
 
-def test_dexmedetomidine_may_keep_running_in_the_sensitivity():
-    """There it is no sedative: it need not stop, and alone it does not make a day eligible."""
+def test_dexmedetomidine_must_stop_in_the_sensitivity():
+    """There it is a sedative like the others: it must stop, and alone it makes a day eligible."""
     out = other_definitions(*propofol_stops_while("dexmedetomidine"))
-    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (True, 1)
+    assert (out["SAT_eligible_dex_off"], out["SAT_delivered_dex_off"]) == (True, 0)
     out = other_definitions(*propofol_stops_while("ketamine"))
-    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (True, 0)
+    assert (out["SAT_eligible_dex_off"], out["SAT_delivered_dex_off"]) == (True, 0)
     out = other_definitions(("1 21:00", "imv", DEX), ("2 09:00", "imv", DEX_OFF), ("2 12:00", "imv", DEX_OFF))
-    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (False, None)
+    assert (out["SAT_eligible_dex_off"], out["SAT_delivered_dex_off"]) == (True, 1)
 
 
 def test_each_sensitivity_has_its_own_unknown_days():
-    """Rocuronium lapses at 21:30. Propofol runs from 23:30: 5.5 hours of the night. Dexmedetomidine ran before."""
+    """Rocuronium lapses at 21:30. Propofol runs from 23:30: 5.5 hours of the night, so the day is unknown with
+    5 hours and not eligible with 6. Dexmedetomidine ran before: where it counts as a sedative, the 6 hours are there."""
     out = other_definitions(("1 20:00", "imv", {**DEX, **ROCURONIUM}), ("1 21:30", "imv", DEX), ("1 23:30", "imv", PROP), ("2 05:30", "imv", PROP))
-    assert (out["SAT_elig_unknown_5h"], out["SAT_elig_unknown_dex_ok"]) == (True, False)
+    assert (out["SAT_elig_unknown_5h"], out["SAT_elig_unknown_dex_off"], out["SAT_elig_unknown_paralytic_24h"]) == (True, True, False)
 
 
 def test_five_hours_instead_of_six():

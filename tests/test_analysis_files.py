@@ -120,9 +120,9 @@ def test_a_day_with_unknown_sbt_eligibility_is_not_eligible_and_is_marked():
 
 def test_a_day_with_unknown_sat_eligibility_is_marked_in_the_same_way():
     """DEV-27."""
-    f1, _ = build([sat_day(eligible=False, is_indeterminate=True, SAT_elig_unknown_dex_ok=True)], [sbt_day()])
+    f1, _ = build([sat_day(eligible=False, is_indeterminate=True, SAT_elig_unknown_dex_off=True)], [sbt_day()])
     assert (f1["SAT_eligible"].item(), f1["SAT_elig_unknown"].item(), f1["SAT_delivered_primary"].item()) == (0, 1, 0)
-    assert (f1["SAT_elig_unknown_dex_ok"].item(), f1["SAT_elig_unknown_5h"].item(), f1["SBT_elig_unknown"].item()) == (1, 0, 0)
+    assert (f1["SAT_elig_unknown_dex_off"].item(), f1["SAT_elig_unknown_5h"].item(), f1["SBT_elig_unknown"].item()) == (1, 0, 0)
 
 
 def test_each_sensitivity_definition_has_its_own_days():
@@ -133,7 +133,7 @@ def test_each_sensitivity_definition_has_its_own_days():
     assert f1["SAT_eligible_5h"].to_list() == [1, 1] and f1["SAT_delivered_primary_5h"].to_list() == [1, 0]
     row = f2.row(0, named=True)
     assert (row["SAT_prop_final_primary"], row["SAT_prop_final_primary_5h"], row["SAT_prop_final_or_extubated"]) == (0, 0.5, 1)
-    assert (row["SBT_prop_final_2min"], row["SBT_prop_final_30min"], row["SAT_prop_final_dex_ok"]) == (1, 0.5, 0)
+    assert (row["SBT_prop_final_2min"], row["SBT_prop_final_30min"], row["SAT_prop_final_dex_off"]) == (1, 0.5, 0)
 
 
 def test_flowsheet_documented():
@@ -379,4 +379,4 @@ def test_window_contract_cannot_silently_drift():
 def test_only_a_sedative_may_keep_running_in_the_sensitivity():
     from helper.params import validate
     with pytest.raises(ValueError, match="may_keep_running"):
-        validate(P.replace(sensitivity__may_keep_running=["fentanyl"]))
+        validate(P.replace(sat__may_keep_running=["fentanyl"]))

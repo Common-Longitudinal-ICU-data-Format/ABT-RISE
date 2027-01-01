@@ -171,12 +171,12 @@ stopifnot(identical(in_a_week$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L, 0L)), identi
 
 # A definition with other eligible days leaves out its own unknown days. The other trial keeps those of its primary definition.
 only_day <- function(day) as.integer(1:10 == day)
-marks <- data.frame(day = 1:10, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_ok = only_day(3),
+marks <- data.frame(day = 1:10, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_off = only_day(3),
                     SAT_elig_unknown_5h = only_day(4), SBT_elig_unknown_5h = only_day(5), SBT_elig_unknown_missing_ok = only_day(6),
                     SAT_elig_unknown_sedative = only_day(7), SAT_elig_unknown_paralytic_24h = only_day(8),
                     SBT_elig_unknown_paralytic_24h = only_day(9), SBT_elig_unknown_night_peep5 = only_day(10))
 left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:10, known_days(marks, unknown_marks(label))$day))
-stopifnot(identical(left_out[names(UNKNOWN_DAYS)], list(S3_dex_ok_SAT = 2:3, S5_5h_eligible = 4:5, S6_sedative_only_SAT = c(2L, 7L), S7_missing_ok_SBT = c(1L, 6L),
+stopifnot(identical(left_out[names(UNKNOWN_DAYS)], list(S3_dex_off_SAT = 2:3, S5_5h_eligible = 4:5, S6_sedative_only_SAT = c(2L, 7L), S7_missing_ok_SBT = c(1L, 6L),
                                                                S9_paralytic_24h = 8:9, S11_night_peep5_SBT = c(1L, 10L))),
           all(vapply(left_out[!names(left_out) %in% names(UNKNOWN_DAYS)], identical, TRUE, 1:2)))
 # Section 4.7 takes only the definitions that are counted over 28 days.

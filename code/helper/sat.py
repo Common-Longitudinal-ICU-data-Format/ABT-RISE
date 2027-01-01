@@ -3,8 +3,9 @@
 Crosswalk: P26, P27, 1.8, 1.10, 1.11, 1.23-1.25 and fixes C6, C8. Polars in, polars out.
 The wide table carries doses and device forward, so every row shows what is running then.
 
-Drugs (DEV-17): the sedatives are propofol, lorazepam, midazolam, ketamine and dexmedetomidine. All of
-them must stop for an SAT. The opioids are fentanyl, morphine and hydromorphone.
+Drugs (DEV-17, D-78): the sedatives are propofol, lorazepam, midazolam, ketamine and dexmedetomidine. All but
+dexmedetomidine must stop for an SAT: a patient on it can be woken, so it may keep running, and alone it does
+not make a day eligible. The opioids are fentanyl, morphine and hydromorphone.
 
 Why, in clinical terms (each number has its reason and source beside it in config/abtrise_params.yaml):
   - An SAT stops the sedative infusions until the patient wakes (Kress 2000, PMID 10816184). The ABC trial
@@ -38,13 +39,22 @@ def on_imv(p: Params) -> pl.Expr:
     return (pl.col("device_category") == p("imv.imv_device")).fill_null(False)
 
 
+def drugs_of(p: Params, *groups: str) -> list[str]:
+    """The drugs of these medication groups that an SAT is about.
+
+    A sedative that may keep running (sat.may_keep_running: dexmedetomidine) is not one of them: it need not
+    stop, and alone it does not make a day eligible (D-78).
+    """
+    may_run = p("sat.may_keep_running")
+    return [drug for group in groups for drug in p(f"medications.{group}") if drug not in may_run]
+
+
 def running(p: Params, *groups: str) -> pl.Expr:
     """Is a drug of these medication groups running? A dose above 0, charted or carried.
 
     Not running: every drug is stopped, was never charted, or lapsed (wide.carry_forward).
     """
-    drugs = [drug for group in groups for drug in p(f"medications.{group}")]
-    return pl.any_horizontal(pl.col(drugs) > 0).fill_null(False)
+    return pl.any_horizontal(pl.col(drugs_of(p, *groups)) > 0).fill_null(False)
 
 
 def lapsed(drug: str) -> pl.Expr:
@@ -93,7 +103,7 @@ def charted_stops(wide: pl.DataFrame, p: Params, *groups: str) -> pl.DataFrame:
     from a charted stop, because a lapsed dose is null (trial_contract.limit_carry).
     ran_until: until when the stopped drug was known to run. This is the stop itself, or an earlier lapse.
     """
-    drugs = [drug for group in groups for drug in p(f"medications.{group}")]
+    drugs = drugs_of(p, *groups)
     time = pl.col("recorded_dttm")
 
     def ran_until(drug):
@@ -243,8 +253,7 @@ def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame
                             pl.col("is_indeterminate").alias(f"SAT_elig_unknown_{name}"),
                             pl.col("SAT_primary_delivery").alias(delivered))
 
-    must_stop = [drug for drug in p("medications.sedatives") if drug not in p("sensitivity.may_keep_running")]
-    dex_ok = rerun_rules("dex_ok", "SAT_delivered_dex_ok", medications__sedatives=must_stop)
+    dex_off = rerun_rules("dex_off", "SAT_delivered_dex_off", sat__may_keep_running=[])   # every sedative must stop
     shorter = rerun_rules("5h", "SAT_delivered_primary_5h", sat__eligibility_hours=p("sensitivity.eligibility_hours"))
     paralytic_24h = rerun_rules("paralytic_24h", "SAT_delivered_primary_paralytic_24h",
                                 paralytics_off_after(wide, p("sensitivity.paralytic_off_hours"), p))
@@ -255,7 +264,7 @@ def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame
         (pl.col("is_indeterminate") & pl.col("sedative_ran")).alias("SAT_elig_unknown_sedative"),
         pl.when(eligible_with_sedative).then("SAT_modified_delivery").alias("SAT_delivered_modified_sedative"),
         pl.when("is_eligible").then(delivered_or_extubated.cast(pl.Int8)).alias("SAT_delivered_or_extubated"))
-    out = dex_ok
+    out = dex_off
     for other in (shorter, paralytic_24h, same_days):
         out = out.join(other, on=DAY, validate="1:1")
     return out

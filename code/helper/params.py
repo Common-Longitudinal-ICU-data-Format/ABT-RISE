@@ -102,9 +102,9 @@ def validate(p: Params) -> None:
         unknown = set(p(key)) - set(agents)
         if unknown:
             problems.append(f"{key}: {sorted(unknown)} not in any medication group")
-    not_sedatives = set(p("sensitivity.may_keep_running")) - set(p("medications.sedatives"))
+    not_sedatives = set(p("sat.may_keep_running")) - set(p("medications.sedatives"))
     if not_sedatives:
-        problems.append(f"sensitivity.may_keep_running: {sorted(not_sedatives)} not in medications.sedatives")
+        problems.append(f"sat.may_keep_running: {sorted(not_sedatives)} not in medications.sedatives")
     no_unit = set(p("medications.nee_weights")) - set(p("medications.preferred_units"))
     if no_unit:
         problems.append(f"medications: NEE agents without a preferred unit: {sorted(no_unit)}")
