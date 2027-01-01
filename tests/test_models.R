@@ -6,6 +6,15 @@ suppressPackageStartupMessages({
 source("code/helper/plan.R")
 source("code/helper/models.R")
 source("code/helper/imputation.R")
+
+# ---- how many processes at once -----------------------------------------------------------
+# One core stays free, and each process needs 2 GB. What the system does not say sets no limit; nothing known is 1.
+stopifnot(cores_for(16, 64) == 15, cores_for(16, 8) == 4, cores_for(2, 64) == 1, cores_for(1, 64) == 1,
+          cores_for(NA, 16) == 8, cores_for(12, NA) == 11, cores_for(NA, NA) == 1, cores_for(8, 1) == 1,
+          cores_to_use("6", windows = FALSE) == 6, cores_to_use("0", windows = FALSE) == 1,
+          cores_to_use("16", windows = TRUE) == 1, cores_to_use("", windows = TRUE) == 1,
+          cores_to_use("many", windows = FALSE) == cores_to_use("", windows = FALSE), N_CORES >= 1,
+          is.na(memory_gb()) || memory_gb() > 0.5)
 SPEC_VERSION <- "test"
 near <- function(a, b, tolerance = 1e-6) isTRUE(all.equal(unname(a), unname(b), tolerance = tolerance))
 set.seed(20261231)

@@ -102,6 +102,7 @@ impute_covariates <- function(hosp, days) {
       left_join(select(patients[[i]], hospitalization_id, all_of(from_patient)), by = "hospitalization_id")
     fill_gaps(copy_time_zero(d), DAY_TARGETS, DAY_PREDICTORS, 1, IMPUTATION_SEED + i)[[1]]
   })
-  cat("Imputed copies of the covariates:", copies, if (copies == 1) "(nothing is missing)", "\n\n")
+  cat("Imputed copies of the covariates:", copies, if (copies == 1) "(nothing is missing)", "\n")
+  cat("Copies fitted at the same time:", min(N_CORES, copies), "(code/helper/models.R; ABTRISE_CORES sets it)\n\n")
   list(patients = patients, days = filled_days)
 }

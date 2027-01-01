@@ -554,10 +554,34 @@ fit_copy <- function(kind, model, data) {
   c(result, copy[c("finite", "unknown", "n_certain")], list(messages = unname(messages)))
 }
 
-# The copies are independent, so they run at the same time: on up to 8 cores, or on as many as the environment
-# variable ABTRISE_CORES names. Each core holds its own copy of the data. Windows cannot fork: one after the other there.
-N_CORES <- if (.Platform$OS.type == "windows") 1 else
-  max(1, suppressWarnings(as.integer(Sys.getenv("ABTRISE_CORES", as.character(min(8, parallel::detectCores() - 1))))), na.rm = TRUE)
+# The copies are independent, so they run at the same time. How many at once follows from the machine:
+#   - its physical cores, less one for the system. A second thread on the same core adds little to a model fit;
+#   - its memory: each process fits its own copy, and 2 GB for each is a judgment, not a measurement.
+# The environment variable ABTRISE_CORES overrides both. Windows cannot fork: one after the other there.
+GB_PER_PROCESS <- 2
+
+# Memory of the machine in GB, or NA when the system does not say.
+memory_gb <- function() {
+  bytes <- tryCatch(switch(Sys.info()[["sysname"]],
+    Linux  = 1024 * as.numeric(gsub("\\D", "", grep("^MemTotal", readLines("/proc/meminfo"), value = TRUE))),
+    Darwin = as.numeric(system2("sysctl", c("-n", "hw.memsize"), stdout = TRUE)),
+    NA_real_), error = function(e) NA_real_)
+  bytes / 1024^3
+}
+
+cores_for <- function(cores, gb) {
+  limits <- c(cores - 1, floor(gb / GB_PER_PROCESS))
+  if (all(is.na(limits))) 1 else max(1, min(limits, na.rm = TRUE))
+}
+
+cores_to_use <- function(asked = Sys.getenv("ABTRISE_CORES"), windows = .Platform$OS.type == "windows") {
+  if (windows) return(1)
+  asked <- suppressWarnings(as.integer(asked))
+  if (!is.na(asked)) return(max(1, asked))
+  physical <- parallel::detectCores(logical = FALSE)
+  cores_for(if (is.na(physical)) parallel::detectCores() else physical, memory_gb())
+}
+N_CORES <- cores_to_use()
 in_parallel <- function(copies, one) {
   results <- parallel::mclapply(copies, one, mc.cores = min(N_CORES, length(copies)))
   lapply(results, function(r) if (is.list(r)) r else list(messages = "not fitted: the process of this copy ended early"))

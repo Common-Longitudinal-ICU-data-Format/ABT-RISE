@@ -282,7 +282,7 @@ The script runs seven steps and stops at the first one that fails:
 
 A complete run ends with `Passed: 7 / 7`. The console output is also saved as `run_log_<date>_<time>.log` in the project folder.
 
-**Run time.** The R step fills gaps in covariates 20 times and fits most models 20 times. macOS and Linux use up to 8 cores, Windows uses one. A machine with more cores and enough memory can use them: set `ABTRISE_CORES` before the run, for example `ABTRISE_CORES=16 ./run_all.sh`. Each core holds its own copy of the data. A large site should plan for hours, and longer on Windows.
+**Run time.** The R step fills gaps in covariates 20 times and fits most models 20 times. On macOS and Linux the script chooses how many of these fits run at the same time from the machine: its physical cores less one, and at most one for every 2 GB of memory. It prints the number at the start. To set it yourself, for example on a shared server, set `ABTRISE_CORES` before the run: `ABTRISE_CORES=4 ./run_all.sh`. Windows uses one. A large site should plan for hours, and longer on Windows.
 
 **macOS, Linux and Windows.** The code runs on all three. The automated tests run the Python code on all three, and the R code on Linux.
 
