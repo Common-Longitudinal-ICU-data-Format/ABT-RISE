@@ -1,0 +1,5 @@
+# Shell scripts need Unix line endings on every computer
+*.sh text eol=lf
+*.ps1 text
+uv.lock linguist-generated
+renv.lock linguist-generated

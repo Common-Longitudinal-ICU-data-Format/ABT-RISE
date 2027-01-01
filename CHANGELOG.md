@@ -1,0 +1,22 @@
+# Changelog
+
+The version is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). It changes when a definition changes. **Pool only results that were made with the same version.**
+
+| Version | Last commit | What it holds |
+|---|---|---|
+| `2026-12-31-rules-2` | `main` | **The study version.** Dexmedetomidine must stop for an SAT. Eligibility is unknown when a paralytic ends without a charted stop. Three groups for waking up. Files of another version are refused |
+| `2026-12-31-rules` | `24a6605` | The team's rules document of 2026-12-23: 6 hours in a row for both trials, extubation in the ICU, hospice as death |
+| `2026-12-31` | `6862ba3` | The R scripts follow analysis plan v8, with imputation and time-zero covariates |
+| `2026-12-30` | `fefe083` | Ventilator-free days from the final liberation. An infusion without a newer entry lapses |
+| `2026-12-08` | `0882f68` | The rework of the Python code for analysis plan v8 |
+| none | `bea70ce` | The first pipeline, on `main` until 2026-12-31 |
+
+The reasons are in [changes-python.md](docs/changes-python.md), [changes-r.md](docs/changes-r.md) and the [decision log](docs/DECISION_LOG.md).
+
+## Repository, 2026-12-31
+
+No definition changed. One number in the output was wrong and is corrected: `pearson_r` in the `A6_*_ccc_results.csv` files repeated the CCC. **Do not use this column of earlier runs.**
+
+- `main` holds the study version. The earlier `main` and the study branch had separate histories. They are now joined, so every earlier commit and its author is kept.
+- `renv.lock` fixes the versions of the R packages.
+- Every pull request runs the Python and R tests.

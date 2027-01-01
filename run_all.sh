@@ -8,7 +8,7 @@
 # Usage:  chmod +x run_all.sh && ./run_all.sh
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$PROJECT_ROOT"
+cd "$PROJECT_ROOT" || exit 1
 
 LOG_FILE="$PROJECT_ROOT/run_log_$(date +%Y%m%d_%H%M).log"
 
@@ -39,11 +39,6 @@ if ! command -v Rscript >/dev/null 2>&1; then
   R_AVAILABLE=0
 fi
 
-if command -v quarto >/dev/null 2>&1; then
-  echo "Detected: quarto ($(quarto --version 2>/dev/null | head -1))"
-else
-  echo "Detected: quarto (not installed)"
-fi
 if [ "$R_AVAILABLE" -eq 1 ]; then
   echo "Detected: Rscript ($(Rscript --version 2>&1 | head -1))"
 else
@@ -54,7 +49,10 @@ echo
 
 # ── sync python deps ──────────────────────────────────────────────────────
 echo "Syncing Python dependencies with uv..."
-uv sync
+if ! uv sync; then
+  echo "ERROR: uv sync failed, so no step was run."
+  exit 1
+fi
 echo
 
 # ── run steps ─────────────────────────────────────────────────────────────
@@ -70,6 +68,12 @@ run_step() {
   STEP=$((STEP + 1))
   local name="$1"; shift
   echo "[$STEP/$TOTAL] $name"
+  # Every step reads the files of the steps before it. After a failure those can be of an earlier run.
+  if [ "$FAILED" -gt 0 ]; then
+    echo "  SKIPPED: an earlier step failed"
+    echo
+    return
+  fi
   if "$@"; then
     echo "  PASS: $name"
     PASSED=$((PASSED + 1))
@@ -96,9 +100,9 @@ else
   echo
   echo "  Run the R analysis from RStudio instead:"
   echo
-  echo "    1. Open RStudio."
-  echo "    2. Open this file:  code/ABTRISE_run_all.R"
-  echo "    3. Click Source (or press Cmd/Ctrl + Shift + Enter)."
+  echo "    1. Start a new R session in RStudio."
+  echo "    2. Run:  setwd(\"$PROJECT_ROOT\")"
+  echo "    3. Run:  source(\"code/ABTRISE_run_all.R\")"
   echo
   echo "  That single source() will run all four analysis scripts in order:"
   echo "    - code/ABTRISE_01_setup_c.R          (auto-sourced by the next three)"
@@ -109,8 +113,8 @@ else
   echo "  First-time R setup (paste into the RStudio console):"
   echo "    install.packages(c(\"here\",\"jsonlite\",\"arrow\",\"dplyr\",\"tidyr\",\"stringr\","
   echo "                       \"ggplot2\",\"patchwork\",\"readr\",\"lme4\",\"glmmTMB\","
-  echo "                       \"survival\",\"tidycmprsk\",\"epiR\",\"blandr\",\"splines\","
-  echo "                       \"broom\",\"broom.mixed\",\"purrr\",\"scales\",\"forcats\"))"
+  echo "                       \"survival\",\"tidycmprsk\",\"epiR\",\"blandr\",\"mice\",\"sandwich\","
+  echo "                       \"broom\",\"broom.mixed\",\"purrr\",\"scales\",\"forcats\",\"flextable\"))"
   echo
   FAILED=$((FAILED + 1))
 fi
