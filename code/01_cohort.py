@@ -19,8 +19,8 @@ def _():
     from helper import cohort as rules
     from helper import cohort_tables as tables
     from helper.comorbidity import calculate_cci
-    from helper import consort
-    from helper.elements import AUDIT_SCHEMA, columns_at_site, names_at_site, site_wall_clock, standardize, with_missing_columns
+    from helper import consort, versions
+    from helper.elements import AUDIT_SCHEMA, columns_at_site, names_at_site, site_wall_clock, standardize, with_missing_columns, without_nan
     from helper.params import ROOT, all_medications, load_params, load_site_config
 
     P = load_params()
@@ -61,6 +61,7 @@ def _():
         standardize,
         tables,
         with_missing_columns,
+        without_nan,
     )
 
 
@@ -102,9 +103,9 @@ def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, pl, rules, standardi
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_source, rules, site_wall_clock):
+def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_source, rules, site_wall_clock, without_nan):
     # Ventilation episodes, intubation and extubation (P5-P8, P30)
-    resp_source.write_parquet(CLIF_COHORT / "clif_respiratory_support.parquet")
+    without_nan(resp_source).write_parquet(CLIF_COHORT / "clif_respiratory_support.parquet")
     resp.write_parquet(PHI / "resp_waterfall_cohort.parquet")
     site_wall_clock(
         episodes.join(index_episode.select("hospitalization_id", "imv_episode_num", pl.lit(True).alias("is_index_episode")),
@@ -130,13 +131,13 @@ def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_sour
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, rules, site_wall_clock, standardize):
+def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, rules, site_wall_clock, standardize, without_nan):
     # Vitals (P9, IN6)
     _wanted = P("vitals.wide_categories") + [P("vitals.weight_category"), P("vitals.height_category")]
     _table = clifpy.Vitals.from_file(
         columns=columns_at_site("vitals", cfg, P),
         filters={"hospitalization_id": cohort_ids, "vital_category": names_at_site("vitals", _wanted, cfg, P)}, **SOURCE)
-    _table.data.write_parquet(CLIF_COHORT / "clif_vitals.parquet")
+    without_nan(_table.data).write_parquet(CLIF_COHORT / "clif_vitals.parquet")
     if "vitals" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     vitals = standardize(_table.data, "vitals", P, audit, _wanted)
@@ -147,13 +148,13 @@ def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_si
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, site_wall_clock, standardize):
+def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, site_wall_clock, standardize, without_nan):
     # SOFA labs (IN9)
     _wanted = P("labs.wide_categories")
     _table = clifpy.Labs.from_file(
         columns=columns_at_site("labs", cfg, P),
         filters={"hospitalization_id": cohort_ids, "lab_category": names_at_site("labs", _wanted, cfg, P)}, **SOURCE)
-    _table.data.write_parquet(CLIF_COHORT / "clif_labs.parquet")
+    without_nan(_table.data).write_parquet(CLIF_COHORT / "clif_labs.parquet")
     if "labs" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     _labs = standardize(_table.data, "labs", P, audit, _wanted)
@@ -184,6 +185,7 @@ def _(
     standardize,
     tables,
     vitals,
+    without_nan,
 ):
     # Continuous medications in common units (P10, P11, C9)
     _wanted = all_medications(P)
@@ -191,7 +193,7 @@ def _(
         columns=columns_at_site("medication_admin_continuous", cfg, P),
         filters={"hospitalization_id": cohort_ids,
                  "med_category": names_at_site("medication_admin_continuous", _wanted, cfg, P)}, **SOURCE)
-    _table.data.write_parquet(CLIF_COHORT / "clif_medication_admin_continuous.parquet")
+    without_nan(_table.data).write_parquet(CLIF_COHORT / "clif_medication_admin_continuous.parquet")
     if "medication_admin_continuous" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     # Weights (P9): this hospitalization, and the other hospitalizations of the same patients
@@ -241,6 +243,7 @@ def _(
     standardize,
     tables,
     with_missing_columns,
+    without_nan,
 ):
     # SAT / SBT flowsheets, RASS and GCS (P12, C5)
     _wanted = P("assessments.flowsheet_categories") + P("assessments.score_categories")
@@ -250,7 +253,7 @@ def _(
                  "assessment_category": names_at_site("patient_assessments", _wanted, cfg, P)}, **SOURCE)
     _charted = standardize(_table.data, "patient_assessments", P, audit, _wanted)
     # Source rows for SOFA. A column that the site does not have is added empty, because SOFA asks for it.
-    with_missing_columns(_table.data, "patient_assessments", P).write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
+    with_missing_columns(without_nan(_table.data), "patient_assessments", P).write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
     tables.charting_matrix(_charted, P, SITE).write_csv(SHARE / f"flowsheet_charting_matrix_{SITE}.csv")
     tables.flowsheet_names(_charted, P).write_csv(SHARE / "sat_sbt_assessment_category_name_counts.csv")
     _assessments = tables.read_flowsheets(_charted, P, SITE)
@@ -315,8 +318,8 @@ def _(
     # Keep absolute instants for elapsed endpoints across daylight-saving changes.
     # The study day and medication files still use the local wall clock.
     _times = ["admission_dttm", "intubation_time", "imv_outcome_time", "discharge_dttm", "death_dttm"]
-    site_wall_clock(cohort).hstack(cohort.select(pl.col(_times).name.suffix("_instant"))).write_parquet(
-        PHI / "cohort.parquet")
+    _with_instants = site_wall_clock(cohort).hstack(cohort.select(pl.col(_times).name.suffix("_instant")))
+    versions.write(_with_instants, PHI / "cohort.parquet", P)
     print(f"cohort.parquet: {cohort.height:,} rows x {cohort.width} columns")
     print(
         f"CCI scored: {cohort['cci_score'].len() - cohort['cci_score'].null_count():,}; "

@@ -101,14 +101,15 @@ The unit is the hospitalization. The rules apply in this order. `consort_cohort_
 | Term | Rule |
 |---|---|
 | Ventilator day | The followed ventilation covers at least 5 hours of the night, 22:00 to 05:00, and is still on at 05:00. Outcomes of the day are counted from 05:00 to 05:00 the next morning. |
-| SAT-eligible | For 6 hours in a row in that night: ventilated, on a continuous sedative or opioid, and no paralytic. Dexmedetomidine alone does not make a day eligible. |
-| SAT delivered, primary | After the 6 hours are complete, all sedatives and opioids are stopped and stay off for at least 30 minutes on the ventilator. Ketamine must be off. Dexmedetomidine may keep running. |
+| SAT-eligible | For 6 hours in a row in that night: ventilated, on a continuous sedative or opioid, and no paralytic. When the entries of a paralytic end without a charted stop, eligibility is "unknown". |
+| SAT delivered, primary | After the 6 hours are complete, all sedatives and opioids are stopped and stay off for at least 30 minutes on the ventilator. Ketamine and dexmedetomidine must be off too. |
 | SAT delivered, modified | The same, but opioids may keep running. |
 | SBT-eligible | For 6 hours in a row in that night: ventilated, no paralytic, FiO2 at most 0.5, PEEP at most 8, SpO2 at least 88% and vasopressor dose at most 0.2 mcg/kg/min of norepinephrine equivalents. Also at least 60 unbroken minutes of full support before the 6 hours are complete, and not already on low support at that moment. |
 | SBT initiation, primary | After the 6 hours are complete, a switch to low support that lasts at least 2 minutes, right after at least 60 unbroken minutes of full support. Results for 5 and 30 minutes are reported beside it. |
 | Full support | A controlled mode, or pressure support above 8. |
 | Low support | Pressure support at most 8 with PEEP at most 8, CPAP at most 8, or a T-piece. The pressure support/CPAP mode with no pressure support charted counts as CPAP, unless pressure support above 8 is charted next in the same stretch. |
-| Not charted | FiO2, PEEP or SpO2 never charted: SBT eligibility is "unknown", and the day is not eligible. |
+| Not known | FiO2, PEEP or SpO2 never charted, a vasopressor at an unknown dose, or a paralytic whose entries ended without a charted stop: SBT eligibility is "unknown". An unknown day is a third group: it is left out of the eligible days, and is not reported as ineligible. |
+| Awakening | Within 4 hours after the first primary SAT of a day: awake on the ventilator (RASS 0 or higher), extubated before waking up was charted, or not awake. |
 | Survival and ventilator-free days at 28 days | Counted from intubation. A discharge to hospice within 28 days counts as a death. |
 
 Every threshold and list is in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). **Do not change this file at a site.** All sites must use the same values, and each run records them.

@@ -83,29 +83,28 @@ def doses(meds: pl.DataFrame, p: Params) -> pl.DataFrame:
         *(dose(n) for n in all_medications(p)), *(unconverted(n) for n in p("medications.nee_weights")))
 
 
-GROUPS = ("medications.sedatives", "medications.allowed_during_sat", "medications.opioids", "medications.paralytics", "medications.nee_weights")
+GROUPS = ("medications.sedatives", "medications.opioids", "medications.paralytics", "medications.nee_weights")
 
 
 def entry_gaps(doses: pl.DataFrame, p: Params) -> pl.DataFrame:
     """How long a running dose goes without a newer entry, per medication group. Counts and shares only.
 
-    A gap runs from an entry with a dose above 0 to the next entry of the same drug. The table
+    A gap runs from an entry with a dose above 0, converted or not, to the next entry of the same drug. The table
     shows whether medications.carry_hours suits the charting of this site (DEV-18): the share of
     gaps longer than 6, 12 and 24 hours is the share of running doses that would lapse.
+    n_without_next counts the running doses that were the last entry of their drug: no stop was charted.
     """
     time = pl.col("recorded_dttm")
-    hours_to_next = (time.shift(-1).over(ID) - time).dt.total_seconds() / 3600
+    hours_to_next = (time.shift(-1).over(ID) - time).dt.total_microseconds() / 3_600_000_000
     rows = []
     for group in GROUPS:
-        if not p(group):
-            continue
         gaps = pl.concat([
             doses.filter(pl.col(drug).is_not_null()).sort(KEY)
-            .select(pl.col(drug).alias("dose"), hours_to_next.alias("hours"))
-            .filter(pl.col("dose") > 0, pl.col("hours").is_not_null())
+            .select(pl.col(drug).alias("dose"), hours_to_next.alias("hours")).filter(pl.col("dose") != 0)
             for drug in p(group)])["hours"]
+        without_next, gaps = gaps.null_count(), gaps.drop_nulls()
         rows.append({
-            "medication_group": group.removeprefix("medications."), "n_gaps": gaps.len(),
+            "medication_group": group.removeprefix("medications."), "n_without_next": without_next, "n_gaps": gaps.len(),
             "median_hours": gaps.median(), "p95_hours": gaps.quantile(0.95), "p99_hours": gaps.quantile(0.99),
             **{f"share_over_{limit}h": (gaps > limit).mean() for limit in (6, 12, 24)}})
     return pl.DataFrame(rows).with_columns(pl.col(pl.Float64).round(3))

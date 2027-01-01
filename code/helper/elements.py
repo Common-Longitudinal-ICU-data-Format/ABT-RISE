@@ -7,6 +7,7 @@ on a column that is not in the file), and what the loaded values should be calle
 from pathlib import Path
 
 import polars as pl
+import polars.selectors as cs
 
 from helper.localtime import LAST_YEAR, wall_clock
 from helper.params import Params
@@ -89,6 +90,11 @@ def with_missing_columns(df: pl.DataFrame, table: str, p: Params) -> pl.DataFram
     return df.with_columns(pl.lit(None, kind(c)).alias(c) for c in spec["required"] + spec["optional"] if c not in df.columns)
 
 
+def without_nan(df: pl.DataFrame) -> pl.DataFrame:
+    """A value that is not a number (NaN) is no value. In polars it is larger than any number, so it would count."""
+    return df.with_columns(cs.float().fill_nan(None))
+
+
 def standardize(df: pl.DataFrame, table: str, p: Params, audit: list, wanted: list[str] = ()) -> pl.DataFrame:
     """Add missing optional columns as null, apply the vocabulary, and log availability."""
     spec = p("clif_tables")[table]
@@ -96,6 +102,7 @@ def standardize(df: pl.DataFrame, table: str, p: Params, audit: list, wanted: li
     df = with_missing_columns(df, table, p)
     df = df.with_columns(_standard(c, p).alias(c) for c in df.columns if c in STANDARD_COLUMNS)
     df = df.with_columns(pl.col(pl.Datetime).dt.cast_time_unit("us"))
+    df = without_nan(df)
 
     for c in spec["required"] + spec["optional"]:
         n = df.height - df[c].null_count()

@@ -190,11 +190,12 @@ df_dt <- df_pp %>%
 
 imputed <- impute_covariates(df_patients, df_dt)
 
-# The daily models use the days on which SBT eligibility is known (code/helper/plan.R). Their number is reported.
+# The daily models use the days on which the eligibility for both trials is known (code/helper/plan.R). Their number is reported.
 model_days <- each_copy(imputed$days, known_days)
 unknown_days <- df_dt %>%
   group_by(hospital_id = as.character(hospital_id)) %>%
-  summarise(n_days = n(), n_days_left_out = sum(SBT_elig_unknown == 1), .groups = "drop") %>%
+  summarise(n_days = n(), n_SAT_unknown = sum(SAT_elig_unknown == 1), n_SBT_unknown = sum(SBT_elig_unknown == 1),
+            n_days_left_out = sum(SAT_elig_unknown == 1 | SBT_elig_unknown == 1), .groups = "drop") %>%
   mutate(pct_left_out = round(100 * n_days_left_out / n_days, 1))
 
 # Analysis 5: patients whose LOS (at least one day) and vital status at discharge are known.
@@ -207,7 +208,7 @@ cat("============================================================\n\n")
 
 cat("Discrete-time dataset:", nrow(df_dt), "person-day rows,", n_distinct(df_dt$hospitalization_id), "hospitalizations,",
     sum(df_dt$extub_live, na.rm = TRUE), "extubation events\n")
-cat("Days left out of the daily models, SBT eligibility not known:", sum(unknown_days$n_days_left_out), "\n")
+cat("Days left out of the daily models, SAT or SBT eligibility not known:", sum(unknown_days$n_days_left_out), "\n")
 cat("Fine-Gray events:\n")
 print(table(df_patients$event_fg, useNA = "always"))
 
@@ -239,7 +240,7 @@ export_png(
 
 a3_alternatives <- bind_rows(lapply(names(DAY_ALTERNATIVES), function(label) {
   exposures <- DAY_ALTERNATIVES[[label]]
-  days <- each_copy(imputed$days, function(d) known_days(d, unknown_mark(label)))
+  days <- each_copy(imputed$days, function(d) known_days(d, unknown_marks(label)))
   fit_discrete_time(paste0("A3_", label), days, exposures) %>%
     exposure_rows(sensitivity = paste0("3", label), sat_exposure = exposures[1], sbt_exposure = exposures[2], analysis = "A3") %>%
     select(-est_label)

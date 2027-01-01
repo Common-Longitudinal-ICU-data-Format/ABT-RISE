@@ -7,12 +7,12 @@ import polars as pl
 
 from helper import consort
 from helper.params import Params
-from helper.sat import on_imv, running
+from helper.sat import no_paralytic, on_imv, running
 from helper.trial_contract import follows_full_support
 from helper.trials import DAY, ID, any_in_night, held_in_night, minutes, night_eligibility, spells
 
 NOT_ELIGIBLE = {
-    "unknown": "Not known: FiO2, PEEP or SpO2 never charted, or a vasopressor dose without a usable unit",
+    "unknown": "Not known: FiO2, PEEP or SpO2 never charted, a vasopressor dose without a usable unit, or a paralytic without a charted stop",
     "paralytic": "Paralytic during the night",
     "resp_unstable": "FiO2, PEEP and SpO2 not within the limits long enough",
     "hemo_unstable": "Vasopressor dose (NEE) not within the limit long enough",
@@ -104,7 +104,7 @@ def eligible_state(p: Params) -> pl.Expr:
 
     Null when nothing fails but a value is not known.
     """
-    return pl.all_horizontal(on_imv(p), ~running(p, "paralytics"), *conditions(p).values())
+    return pl.all_horizontal(on_imv(p), no_paralytic(p), *conditions(p).values())
 
 
 # -- day flags ---------------------------------------------------------------------

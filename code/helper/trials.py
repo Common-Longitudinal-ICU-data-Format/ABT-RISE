@@ -5,7 +5,7 @@ Crosswalk: P32, P34, P36-P41, 1.14-1.18. Polars in, polars out.
 import polars as pl
 
 from helper.cohort import linked_death
-from helper.params import Params, all_sedatives
+from helper.params import Params
 
 ID, DAY = "hospitalization_id", "hosp_id_icu_day"
 TIME = pl.col("recorded_dttm")
@@ -121,7 +121,7 @@ def prior_day(wide: pl.DataFrame, p: Params) -> pl.DataFrame:
     vaso_prior: a vasopressor was running at any charted row of that day, the same rule as for the
     sedatives.
     """
-    sedatives, opioids = all_sedatives(p), p("medications.opioids")
+    sedatives, opioids = p("medications.sedatives"), p("medications.opioids")
 
     def given(drugs):
         return pl.any_horizontal(pl.col(drugs) > 0).fill_null(False).any()

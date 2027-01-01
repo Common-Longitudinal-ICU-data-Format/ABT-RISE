@@ -4,7 +4,7 @@
 
 Rebuild from step 01. Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
 
-Compare the same index hospitalization, IMV start, confirmed IMV runs and discharge with Compass v10. Compare File 2 `VFD_28` to Compass `vfd28`, and `VFD_28_deaths_only` to Compass `vfd28_hospice_free`. Compass can link encounters and include multiple episodes. Its native day screens and IMV preprocessing differ. Use its ABT-RISE study mode for SAT/SBT comparison on the step 02 timeline. Compare eligibility times, indeterminate days, both awakening indicators and the 2- and 5-minute breathing indicators. The signature rules are DEV-10 to DEV-26 in the [decision log](DECISION_LOG.md); `code/helper/trial_contract.py` holds the ones both projects share and is identical in Compass. Only eligible days enter each delivery denominator.
+Compare the same index hospitalization, IMV start, confirmed IMV runs and discharge with Compass v10. Compare File 2 `VFD_28` to Compass `vfd28`, and `VFD_28_deaths_only` to Compass `vfd28_hospice_free`. Compass can link encounters and include multiple episodes. Its native day screens and IMV preprocessing differ. Use its ABT-RISE study mode for SAT/SBT comparison on the step 02 timeline. Compare eligibility times, indeterminate days, both awakening indicators and the 2- and 5-minute breathing indicators. The signature rules are DEV-10 to DEV-28 in the [decision log](DECISION_LOG.md); `code/helper/trial_contract.py` holds the ones both projects share and is identical in Compass. Only eligible days enter each delivery denominator.
 
 ## Endpoint
 
@@ -42,9 +42,9 @@ S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D
 |---|---|---|---|
 | S1 | SAT: sedatives off, opioids not considered | `SAT_delivered_modified` | A2 to A5 |
 | S2 | SBT of 5 minutes | `SBT_delivered_5min` | A2 to A5 |
-| S3 | SAT: every sedative off, also dexmedetomidine, which the primary SAT allows | `SAT_delivered_all_off` | A2 to A5 |
+| S3 | SAT: dexmedetomidine may keep running, and does not make a day eligible on its own | `SAT_delivered_dex_ok` | A2 to A5 |
 | S4 | SBT of 30 minutes | `SBT_delivered_30min` | A2 to A5 |
-| S5 | 5 hours of eligibility instead of 6, both trials | `SAT_delivered_primary_5h`, `SBT_delivered_2min_5h` | A2 to A5 |
+| S5 | 5 hours of eligibility instead of 6, both trials. A trial can then start from 03:00 on, not 04:00 | `SAT_delivered_primary_5h`, `SBT_delivered_2min_5h` | A2 to A5 |
 | S6 | S1 on days with a sedative running in the night | `SAT_delivered_modified_sedative` | A2 to A5 |
 | S7 | A setting that was never charted passes, as in the Excel | `SBT_delivered_2min_missing_ok` | A2 to A5 |
 | S8 | SAT: an extubation within 30 minutes after the stop counts as delivered | `SAT_delivered_or_extubated` | A4 and A5 only |
@@ -53,11 +53,11 @@ In Analysis 3 the discrete-time model runs S1 to S7. The Cox and Fine–Gray mod
 
 S8 has no daily model: the extubation would be part of the exposure and the outcome at once.
 
-An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). Such a day is not eligible. The discrete-time and Cox models leave it out, because "no trial" would be a guess. `A3_days_left_out.csv` gives the number per hospital. S5 and S7 have other eligible days, so they leave out their own unknown days (`SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`).
+An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6 and S7 have other eligible days, so they leave out their own unknown days (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`).
 
 ### Which flowsheet days count
 
-Analysis 2 and the hospital agreement of Analysis 6 use only hospital-years in which at least 10% of the hospitalizations have the trial charted (D-61). A hospitalization without a hospital belongs to no hospital-year and is left out, unless the site names no hospital at all. `flowsheet_documented_years.csv` gives the years and hospitalizations that stay. The awakening summary uses only interruptions with a charted RASS. The follow-up of `RASS0_event` stops at the end of the first ventilation, because a RASS after the extubation does not show that the interruption woke a ventilated patient.
+Analysis 2 and the hospital agreement of Analysis 6 use only hospital-years in which at least 10% of the hospitalizations have the trial charted (D-61). A hospitalization without a hospital belongs to no hospital-year and is left out, unless the site names no hospital at all. `flowsheet_documented_years.csv` gives the years and hospitalizations that stay. The awakening summary uses only interruptions with a charted RASS. A RASS after the end of the first ventilation does not count, because it does not show that the interruption woke a ventilated patient. Patients extubated within 4 hours before waking up was charted are a group of their own (`awakening_group`, DEV-28).
 
 Covariates of the plan's models: age, sex, Charlson score and type of the index ICU (medical is the reference) in all of A3 to A5. The day-level models add the values of the prior day. Fine–Gray, A4 and A5 add the values at time zero, the calendar day of the intubation: SOFA, FiO2, PEEP, any vasopressor and any sedation. A vasopressor counts when it was running at any charted row of the day (`vaso_prior`), as sedation does, because the daily median `NEE_prior` is 0 after a short course. Averages over the whole ventilation can be changed by the trials themselves, so they moved to a sensitivity (`A345_episode_means_sensitivity_coefs.csv`).
 

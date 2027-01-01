@@ -143,7 +143,7 @@ for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2026-12-31-rules"
+SPEC_VERSION <- "2026-12-31-rules-2"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -202,10 +202,18 @@ theme_abtrise <- function(base_size = 11) {
 
 cat("-- Section 1: Loading data files\n")
 
+# Step 05 writes into each file the version of the definitions it was made with.
+read_analysis_file <- function(name) {
+  file <- read_parquet(file.path(data_dir, name), as_data_frame = FALSE)
+  if (!identical(file$metadata$definitions_version, SPEC_VERSION))
+    stop(name, " was not made with definitions version ", SPEC_VERSION, ": run steps 01 to 05 again")
+  collect(file)
+}
+
 #PP: one row per patient, per day
-df_pp_raw   <- read_parquet(file.path(data_dir, "file1_person_period.parquet"))
+df_pp_raw   <- read_analysis_file("file1_person_period.parquet")
 #hosp: one row per patient (current hospitalization)
-df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.parquet"))
+df_hosp_raw <- read_analysis_file("file2_hospitalization_level.parquet")
 
 # Step 05 ships two 28-day endpoints (docs/outcomes.md):
 #   linked       death within 28 days of intubation (sources combined, D-49).
@@ -215,8 +223,6 @@ df_hosp_raw <- read_parquet(file.path(data_dir, "file2_hospitalization_level.par
 # _deaths_only do not count it: they are the sensitivity, and the deaths of Analysis 3.
 # The plan's models use the linked endpoint. Its count model (A4 Part 2) needs whole
 # days, so VFD_28 is the number of complete ventilator-free days.
-if (!all(c("died_or_hospice", "days_to_death_linked", "death_28d_linked_deaths_only", "VFD_28_linked_deaths_only") %in% names(df_hosp_raw)))
-  stop("File 2 was made by an older version: run steps 01 to 05 again")
 df_hosp_raw <- df_hosp_raw %>%
   rename(death_28d_disposition             = death_28d,
          VFD_28_disposition                = VFD_28,
@@ -225,9 +231,6 @@ df_hosp_raw <- df_hosp_raw %>%
   mutate(death_28d          = death_28d_linked,
          VFD_28             = floor(VFD_28_linked),
          VFD_28_deaths_only = floor(VFD_28_linked_deaths_only))
-
-if (!all(c("extubation_day", "died_today", "vaso_prior", "sat_delivery_count", "SBT_elig_unknown", "RASS_charted") %in% names(df_pp_raw)))
-  stop("File 1 was made by an older version: run steps 01 to 05 again")
 
 cat("File 1 (person-period):   ", nrow(df_pp_raw), "rows,",
     n_distinct(df_pp_raw$hospitalization_id), "hospitalizations\n")
@@ -1019,7 +1022,9 @@ delivery_rates <- df_pp %>%
     rate_SBT_2min          = round(n_SBT_2min / n_SBT_eligible * 100, 1),
     rate_SBT_5min          = round(n_SBT_5min / n_SBT_eligible * 100, 1),
     rate_SBT_30min         = round(n_SBT_30min / n_SBT_eligible * 100, 1),
-    n_SBT_elig_unknown     = sum(SBT_elig_unknown),      # a setting was never charted: not eligible, and not in the daily models of A3
+    # Eligibility is not known: counted as not eligible, and not in the daily models of A3.
+    n_SAT_elig_unknown     = sum(SAT_elig_unknown),
+    n_SBT_elig_unknown     = sum(SBT_elig_unknown),
     SBT_2min_to_5min_ratio = round(rate_SBT_2min / rate_SBT_5min, 2),
     .groups = "drop"
   )
@@ -1852,7 +1857,7 @@ export_png(fig_delivery, "diagnostics", "fig_delivery_rates.png")
 
 # --- 2.12 Awakening after the first primary SAT interruption of a day (descriptive) --
 
-if (any(!is.na(df_pp$awakening_4h))) {
+if (any(!is.na(df_pp$awakening_group))) {
   export_csv(awakening_summary(df_pp), "diagnostics", "SAT_awakening_summary.csv")
   export_csv(interruption_times(df_pp), "diagnostics", "SAT_interruption_times.csv")
 } else {

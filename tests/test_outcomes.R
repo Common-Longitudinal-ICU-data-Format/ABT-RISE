@@ -137,17 +137,19 @@ nobody_died <- daily_incidence(filter(coded, event_fg != "died"))
 stopifnot(nrow(nobody_died) == 58, all(nobody_died$estimate[nobody_died$outcome == "died"] == 0))
 
 # ---- awakening after an SAT ----------------------------------------------------------
-# Four interruptions: awake after 2 h and 6 h, died after 3 h, follow-up ended after 5 h.
+# Four interruptions: awake after 2 h and 6 h, died after 3 h, extubated first after 3.5 h.
 sat_days <- data.frame(hospital_id = c("A", "A", "B", "B", "B"), RASS_charted = 1, awakening_4h = c(1, 0, 0, 0, NA),
-                       time_to_RASS0_h = c(2, 6, 3, 5, NA), RASS0_event = c(1, 1, 2, 0, NA),
+                       awakening_group = c("awake", "not awake", "not awake", "extubated first", NA),
+                       time_to_RASS0_h = c(2, 6, 3, 3.5, NA), RASS0_event = c(1, 1, 2, 0, NA),
                        time_to_reinit_h = c(1, 1, 3, 5, NA), reinit_event = c(1, 1, 2, 0, NA))
 awake <- awakening_summary(sat_days)
-stopifnot(awake$n_interruptions == c(4, 2, 2), awake$pct_awake_4h == c(25, 50, 0))
+stopifnot(awake$n_interruptions == c(4, 2, 2), awake$pct_awake_4h == c(25, 50, 0), awake$n_extubated_first == c(1, 0, 1),
+          awake$pct_extubated_first == c(25, 0, 50), awake$n_not_awake == c(2, 1, 1), awake$pct_not_awake == c(50, 50, 50))
 times <- interruption_times(sat_days)
 rass <- times[times$measure == "RASS >= 0", ]
 stopifnot(rass$n_interruptions[1] == 4, rass$n_reached[1] == 2, rass$median_hours[1] == 4,
           abs(rass$cumulative_incidence[rass$hours == 4] - .25) < 1e-3,
-          abs(rass$cumulative_incidence[rass$hours == 24] - .75) < 1e-3)     # the one censored at 5 h may still wake up
+          abs(rass$cumulative_incidence[rass$hours == 24] - .75) < 1e-3)     # the one censored at 3.5 h may still wake up
 
 # Without a charted RASS the patient cannot be seen to wake up. A restart of the drug is still seen.
 no_rass <- mutate(sat_days, RASS_charted = c(1, 0, 1, 1, 1))
@@ -156,15 +158,19 @@ stopifnot(awakening_summary(no_rass)$n_interruptions == c(3, 1, 2),
 
 # The third patient died 12 h after the extubation: a death on the day of the extubation. The fifth died on the ventilator.
 days <- data.frame(hospitalization_id = c(1, 1, 3, 3, 5, 5), vent_day = c(4, 5, 5, 6, 9, 10), extubation_day = c(0, 1, 1, 0, 0, 0),
-                   died_today = c(0, 0, 0, 0, 0, 1), SBT_elig_unknown = c(0, 0, 1, 0, 0, 0))
+                   died_today = c(0, 0, 0, 0, 0, 1), SAT_elig_unknown = c(0, 0, 0, 1, 0, 0), SBT_elig_unknown = c(0, 0, 1, 0, 0, 0))
 days <- day_events(days, coded)
 stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L)), identical(days$died_today, c(0L, 0L, 1L, 0L, 0L, 1L)),
-          nrow(known_days(days)) == 5)
+          nrow(known_days(days)) == 4)
 
-# S5 and S7 leave out their own unknown days, and the rest leave out those of the primary definition.
-marks <- data.frame(day = 1:3, SBT_elig_unknown = c(1, 0, 0), SBT_elig_unknown_5h = c(0, 1, 0), SBT_elig_unknown_missing_ok = c(0, 0, 1))
-left_out <- sapply(names(DAY_ALTERNATIVES), function(label) setdiff(1:3, known_days(marks, unknown_mark(label))$day))
-stopifnot(left_out[["S5_5h_eligible"]] == 2, left_out[["S7_missing_ok_SBT"]] == 3, left_out[!names(left_out) %in% names(UNKNOWN_DAYS)] == 1)
+# A definition with other eligible days leaves out its own unknown days. The other trial keeps those of its primary definition.
+only_day <- function(day) as.integer(1:7 == day)
+marks <- data.frame(day = 1:7, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_ok = only_day(3),
+                    SAT_elig_unknown_5h = only_day(4), SBT_elig_unknown_5h = only_day(5), SBT_elig_unknown_missing_ok = only_day(6),
+                    SAT_elig_unknown_sedative = only_day(7))
+left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:7, known_days(marks, unknown_marks(label))$day))
+stopifnot(identical(left_out[names(UNKNOWN_DAYS)], list(S3_dex_ok_SAT = 2:3, S5_5h_eligible = 4:5, S6_sedative_only_SAT = c(2L, 7L), S7_missing_ok_SBT = c(1L, 6L))),
+          all(vapply(left_out[!names(left_out) %in% names(UNKNOWN_DAYS)], identical, TRUE, 1:2)))
 # Section 4.7 takes only the definitions that are counted over 28 days.
 with_28d <- c("SAT_prop_final_primary_28d", "SAT_prop_final_modified_28d", "SBT_prop_final_2min_28d", "SBT_prop_final_5min_28d", "SBT_prop_final_30min")
 stopifnot(identical(names(counted_over_28d(EPISODE_ALTERNATIVES, as.data.frame(as.list(setNames(1:5, with_28d))))), c("S1_modified_SAT", "S2_5min_SBT")))

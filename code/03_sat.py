@@ -9,20 +9,20 @@ def _():
     # Step 03: which ventilator days are SAT-eligible, and on which of them an SAT was delivered.
     #   1. Ventilator day: from step 01 (cohort_days.parquet).
     #   2. Eligible: on IMV, on a sedative or opioid, no paralytic, for sat.eligibility_hours in a
-    #      row inside the night window. The moment this is reached is eligible_time.
+    #      row inside the night window. The moment this is reached is eligible_time. Not known when
+    #      the entries of a paralytic ended without a charted stop.
     #   3. Delivered: the drugs stop at or after eligible_time and stay off for sat.delivery_off_min on IMV.
-    #      Dexmedetomidine may keep running (medications.allowed_during_sat).
     #   4. The same with other settings, for the sensitivity analyses (docs/outcomes.md).
     # Rules are in helper/sat.py and helper/trials.py, numbers in config/abtrise_params.yaml.
     import json
 
     import polars as pl
 
-    from helper import consort, reports, trials
+    from helper import consort, reports, trials, versions
     from helper import cohort as cohort_rules
     from helper import sat as rules
     from helper.localtime import instant
-    from helper.params import ROOT, all_sedatives, load_params, load_site_config
+    from helper.params import ROOT, load_params, load_site_config
     from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
@@ -34,7 +34,6 @@ def _():
         PHI,
         SHARE,
         SITE,
-        all_sedatives,
         cfg,
         cohort_rules,
         consort,
@@ -44,12 +43,14 @@ def _():
         reports,
         rules,
         trials,
+        versions,
         worst_sofa,
     )
 
 
 @app.cell
-def _(P, PHI, all_sedatives, pl):
+def _(P, PHI, pl, versions):
+    versions.require_current(P, PHI / "cohort.parquet", PHI / "wide_dataset.parquet")
     cohort = pl.read_parquet(PHI / "cohort.parquet")
     icu_days = (
         pl.read_parquet(PHI / "cohort_days.parquet")
@@ -62,7 +63,7 @@ def _(P, PHI, all_sedatives, pl):
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
                  "gcs_total", "fio2_set", "peep_set", "nee_unconverted", "expiry_row"]
-        + all_sedatives(P) + P("medications.opioids") + P("medications.paralytics"))
+        + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics"))
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])
@@ -74,7 +75,8 @@ def _(P, PHI, all_sedatives, pl):
 def _(P, icu_days, rules, wide):
     # Eligibility (P26, 1.8)
     eligible = rules.eligibility(wide, icu_days, P)
-    print(f"SAT-eligible days: {eligible['is_eligible'].sum():,}; on opioids only: {eligible['opioid_only'].sum():,}")
+    print(f"SAT-eligible days: {eligible['is_eligible'].sum():,}; on opioids only: {eligible['opioid_only'].sum():,}; "
+          f"not known: {eligible['is_indeterminate'].sum():,}")
     return (eligible,)
 
 
@@ -97,7 +99,7 @@ def _(P, assessments, cohort, eligible, icu_days, pl, rules, trials, wide):
 
 
 @app.cell
-def _(BATCH_SIZE, P, PHI, cfg, instant, pl, sat, trials, wide, worst_sofa):
+def _(BATCH_SIZE, P, PHI, cfg, instant, pl, sat, trials, versions, wide, worst_sofa):
     # Prior calendar day (P35-P41): SOFA from clifpy, the rest from the wide table
     _midnight = pl.col("icu_day_date").cast(pl.Datetime("us"))
     _tz = cfg["timezone"]
@@ -120,7 +122,7 @@ def _(BATCH_SIZE, P, PHI, cfg, instant, pl, sat, trials, wide, worst_sofa):
     # C11: R reads the day-level file from output_phi/analysis
     for _folder in (PHI / "sat_standard", PHI / "analysis" / "sat_standard"):
         _folder.mkdir(parents=True, exist_ok=True)
-        sat_days.write_parquet(_folder / "sat_day_level.parquet")
+        versions.write(sat_days, _folder / "sat_day_level.parquet", P)
     print(f"sat_day_level.parquet: {sat_days.height:,} rows x {sat_days.width} columns")
     return (sat_days,)
 
@@ -141,7 +143,8 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
 
     _vent = sat_days.filter("is_vent_day")
     _table, _raw = reports.table1(_vent, cohort, {
-        "Overall": pl.lit(True), "SAT Eligible": pl.col("is_eligible"), "SAT Ineligible": ~pl.col("is_eligible")})
+        "Overall": pl.lit(True), "SAT Eligible": pl.col("is_eligible"),
+        "SAT Ineligible": ~pl.col("is_eligible") & ~pl.col("is_indeterminate"), "SAT Eligibility unknown": pl.col("is_indeterminate")})
     _table.write_csv(SHARE / "sat_standard" / "table1.csv")
     with open(SHARE / "sat_standard" / "table1.json", "w", encoding="utf-8") as _f:
         json.dump({"site": SITE, "groups": _raw}, _f, indent=2)

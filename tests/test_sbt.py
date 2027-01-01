@@ -85,11 +85,22 @@ def test_every_controlled_mode_is_eligible(mode):
     ({**AC, "nee_unconverted": True, "peep_set": 8.1}, "resp_unstable"),   # a value that fails settles it
     ({**AC, "rocuronium": 5.0}, "paralytic"),
     ({**AC, "rocuronium": 5.0, "peep_set": 12.0}, "paralytic"),    # first reason in the listed order
+    ({**AC, "rocuronium": 0.0}, None),                             # a charted stop
 ])
 def test_limits(state, reason):
     out = result(*night(state))
     assert (out["is_eligible"], out["eligibility_failure_reason"]) == (reason is None, reason)
     assert out["is_indeterminate"] == (reason == "unknown")
+
+
+def test_a_paralytic_whose_entries_ended_makes_the_day_unknown():
+    """DEV-27. Also in the sensitivity in which a setting that was never charted passes."""
+    lapsed = [("1 20:00", {**AC, "rocuronium": 5.0}), ("1 21:00", AC), ("2 05:30", AC)]
+    for p in (P, P.replace(sbt__missing_values_pass=True)):
+        out = result(*lapsed, p=p)
+        assert (out["is_eligible"], out["is_indeterminate"], out["eligibility_failure_reason"]) == (False, True, "unknown")
+    unstable = [(when, {**state, "peep_set": 12.0}) for when, state in lapsed]
+    assert result(*unstable)["eligibility_failure_reason"] == "resp_unstable"
 
 
 def test_a_value_never_charted_passes_only_in_the_sensitivity():

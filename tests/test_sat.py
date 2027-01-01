@@ -1,6 +1,6 @@
 """SAT rules on small made-up patients. No site data is read."""
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -12,7 +12,7 @@ from helper import sat as rules  # noqa: E402
 from helper.params import load_params  # noqa: E402
 
 P = load_params()
-DRUGS = P("medications.sedatives") + P("medications.allowed_during_sat") + P("medications.opioids") + P("medications.paralytics")
+DRUGS = P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")
 WHEN = pl.Datetime("us")
 
 
@@ -87,6 +87,30 @@ def test_a_lapsed_dose_no_longer_counts_as_running():
     out = result(NIGHT[0], ("2 01:00", "imv", LAPSED), NIGHT[1])
     assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "too_short")
     assert out["SAT_primary_delivery"] is None
+
+
+ROCURONIUM = {"rocuronium": 5.0}
+
+
+@pytest.mark.parametrize("rows, reason, unknown", [
+    ([("1 20:00", ROCURONIUM), ("1 22:00", LAPSED)], "unknown", True),      # the entries ended: still running?
+    ([("1 20:00", ROCURONIUM), ("1 23:30", LAPSED)], "paralytic", False),   # it ran for too much of the night
+    ([("1 20:00", ROCURONIUM), ("1 22:00", {"rocuronium": 0.0})], None, False),   # a charted stop
+    ([("1 20:00", ROCURONIUM), ("1 21:00", LAPSED), ("1 22:00", {"rocuronium": 0.0})], None, False),   # the stop was charted late
+    ([("1 20:00", ROCURONIUM), ("1 21:00", LAPSED), ("1 22:00", {"rocuronium": 0.0, "vecuronium": 1.0})], "paralytic", False),
+    ([("1 20:00", LAPSED)], None, False),                                   # never on a paralytic
+])
+def test_a_paralytic_whose_entries_ended_makes_the_day_unknown(rows, reason, unknown):
+    """DEV-27. Without a charted stop nobody can say that the patient was no longer paralysed."""
+    out = result(*((when, "imv", {**PROP, **paralytic}) for when, paralytic in rows), ("2 05:30", "imv", {**PROP, **rows[-1][1]}))
+    assert (out["is_eligible"], out["is_indeterminate"], out["eligibility_failure_reason"]) == (reason is None, unknown, reason)
+    assert out["eligible_time"] == (t("2 04:00") if reason is None else None) and "possible_time" not in out
+
+
+def test_an_unknown_paralytic_does_not_hide_what_is_known():
+    """Without a sedative or an opioid the day is not eligible, whatever the paralytic did."""
+    out = result(("1 20:00", "imv", ROCURONIUM), ("1 21:00", "imv", LAPSED), ("2 05:30", "imv", LAPSED))
+    assert (out["is_indeterminate"], out["eligibility_failure_reason"]) == (False, "no_sedation")
 
 
 def test_opioid_only_days_are_eligible_and_flagged():
@@ -175,17 +199,20 @@ def propofol_stops_while(other_drug):
     return [("1 21:00", "imv", both), ("2 05:30", "imv", both), ("2 09:00", "imv", other_only), ("2 12:00", "imv", other_only)]
 
 
-@pytest.mark.parametrize("still_running, delivered", [("ketamine", 0), ("midazolam", 0), ("dexmedetomidine", 1)])
-def test_only_dexmedetomidine_may_keep_running(still_running, delivered):
-    """Rule 1, DEV-17."""
+@pytest.mark.parametrize("still_running", ["ketamine", "midazolam", "lorazepam", "dexmedetomidine"])
+def test_every_sedative_must_stop(still_running):
+    """DEV-17."""
     out = result(*propofol_stops_while(still_running))
-    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (delivered, delivered)
+    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 0)
 
 
-def test_dexmedetomidine_alone_does_not_make_a_day_eligible():
-    dex = {"dexmedetomidine": 0.7}
-    out = result(("1 21:00", "imv", dex), ("2 05:30", "imv", dex))
-    assert (out["is_eligible"], out["eligibility_failure_reason"]) == (False, "no_sedation")
+DEX, DEX_OFF = {"dexmedetomidine": 0.7}, {"dexmedetomidine": 0.0}
+
+
+def test_dexmedetomidine_alone_makes_a_day_eligible():
+    out = result(("1 21:00", "imv", DEX), ("2 09:00", "imv", DEX_OFF), ("2 12:00", "imv", DEX_OFF))
+    assert (out["is_eligible"], out["opioid_only"]) == (True, False)
+    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (1, 1)
 
 
 # -- sensitivity definitions -------------------------------------------------------
@@ -195,12 +222,20 @@ def other_definitions(*rows, extubated=None, episode_end=None):
     return rules.sensitivities(wide, rules.delivery(wide, rules.eligibility(wide, days, P), P), days, P).row(0, named=True)
 
 
-def test_all_sedatives_off_includes_dexmedetomidine():
-    dex = {"dexmedetomidine": 0.7}
+def test_dexmedetomidine_may_keep_running_in_the_sensitivity():
+    """There it is no sedative: it need not stop, and alone it does not make a day eligible."""
     out = other_definitions(*propofol_stops_while("dexmedetomidine"))
-    assert (out["SAT_eligible_all_off"], out["SAT_delivered_all_off"]) == (True, 0)
-    out = other_definitions(("1 21:00", "imv", dex), ("2 09:00", "imv", {"dexmedetomidine": 0.0}), ("2 12:00", "imv", {}))
-    assert (out["SAT_eligible_all_off"], out["SAT_delivered_all_off"]) == (True, 1)
+    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (True, 1)
+    out = other_definitions(*propofol_stops_while("ketamine"))
+    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (True, 0)
+    out = other_definitions(("1 21:00", "imv", DEX), ("2 09:00", "imv", DEX_OFF), ("2 12:00", "imv", DEX_OFF))
+    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (False, None)
+
+
+def test_each_sensitivity_has_its_own_unknown_days():
+    """Rocuronium lapses at 21:30. Propofol runs from 23:30: 5.5 hours of the night. Dexmedetomidine ran before."""
+    out = other_definitions(("1 20:00", "imv", {**DEX, **ROCURONIUM}), ("1 21:30", "imv", DEX), ("1 23:30", "imv", PROP), ("2 05:30", "imv", PROP))
+    assert (out["SAT_elig_unknown_5h"], out["SAT_elig_unknown_dex_ok"]) == (True, False)
 
 
 def test_five_hours_instead_of_six():
@@ -214,6 +249,14 @@ def test_the_modified_sat_on_days_with_a_sedative():
     sedative, opioid = other_definitions(*NIGHT, *off), other_definitions(("1 21:00", "imv", FENT), *off)
     assert (sedative["SAT_eligible_sedative"], sedative["SAT_delivered_modified_sedative"]) == (True, 1)
     assert (opioid["SAT_eligible_sedative"], opioid["SAT_delivered_modified_sedative"]) == (False, None)
+
+
+@pytest.mark.parametrize("drug, not_known", [(PROP, True), (FENT, False)])
+def test_a_day_without_a_sedative_is_known_not_to_count_in_the_sedative_sensitivity(drug, not_known):
+    """A paralytic lapsed before the night, so the primary SAT day is not known."""
+    rows = ("1 20:00", "imv", {**drug, "rocuronium": 5.0}), ("1 21:00", "imv", drug), ("2 05:30", "imv", drug)
+    assert result(*rows)["is_indeterminate"]
+    assert other_definitions(*rows)["SAT_elig_unknown_sedative"] is not_known
 
 
 @pytest.mark.parametrize("rows, extubated, delivered", [
@@ -301,11 +344,11 @@ def test_modified_includes_every_primary_day():
 
 # -- awakening -------------------------------------------------------------------
 def wake(rass, *, episode_end="2 20:00", outcome="extubated", rows=()):
-    """Sedation stops at 09:00; rass is a list of (time, score)."""
+    """Sedation stops at 09:00; rass is a list of (time, score), the time as text or a datetime."""
     wide = wide_table(*NIGHT, ("2 09:00", "imv", OFF), *(rows or [("2 20:00", "imv", OFF)]))
     days = day_table(episode_end).with_columns(
         pl.lit(1).alias("SAT_primary_delivery"), pl.lit(t("2 09:00"), WHEN).alias("SAT_primary_delivery_time"))
-    scores = pl.DataFrame([("H1", t(a), "rass", float(b)) for a, b in rass], orient="row", schema={
+    scores = pl.DataFrame([("H1", t(a) if isinstance(a, str) else a, "rass", float(b)) for a, b in rass], orient="row", schema={
         "hospitalization_id": pl.Utf8, "recorded_dttm": WHEN, "assessment_category": pl.Utf8, "numerical_value": pl.Float64})
     cohort = pl.DataFrame({"hospitalization_id": ["H1"], "imv_outcome": [outcome]})
     return rules.awakening(wide, days, scores, cohort, P).row(0, named=True)
@@ -314,11 +357,35 @@ def wake(rass, *, episode_end="2 20:00", outcome="extubated", rows=()):
 def test_awake_within_four_hours():
     out = wake([("2 08:00", 0), ("2 09:00", 0), ("2 10:00", -2), ("2 13:00", 0)])
     assert (out["awakening_4h"], out["RASS0_event"], out["time_to_RASS0_h"]) == (1, 1, 4.0)
+    assert out["awakening_group"] == "awake"
 
 
 def test_awake_later_than_four_hours():
     out = wake([("2 13:30", 1)])
     assert (out["awakening_4h"], out["RASS0_event"], out["time_to_RASS0_h"]) == (0, 1, 4.5)
+    assert out["awakening_group"] == "not awake"
+
+
+@pytest.mark.parametrize("rass, end, outcome, group", [
+    ([("2 10:00", 0)], "2 11:00", "extubated", "awake"),
+    ([("2 11:00", 0)], "2 11:00", "extubated", "awake"),                 # charted at the extubation itself
+    ([("2 11:30", 0)], "2 11:00", "extubated", "extubated first"),       # the chart cannot show that the patient woke up before
+    ([("2 10:00", -2)], "2 13:00", "extubated", "extubated first"),
+    ([("2 13:00:01", 0)], "2 20:00", "extubated", "not awake"),          # a second too late
+    ([("2 10:00", -2)], "2 13:01", "extubated", "not awake"),            # still ventilated after 4 hours
+    ([("2 11:30", 0)], "2 11:00", "tracheostomy", "not awake"),          # only an extubation is its own group
+    ([], "2 11:00", "died on ventilator", "not awake"),
+])
+def test_three_groups_four_hours_after_the_stop(rass, end, outcome, group):
+    """DEV-28. Awake on the ventilator, extubated before waking up was charted, or not awake."""
+    out = wake(rass, episode_end=end, outcome=outcome)
+    assert (out["awakening_group"], out["awakening_4h"]) == (group, int(group == "awake"))
+
+
+def test_half_a_second_after_four_hours_is_later_than_four_hours():
+    """The time and the group say the same, also in the report that counts the patients awake by 4 hours."""
+    late = wake([(t("2 13:00") + timedelta(milliseconds=500), 0)])
+    assert late["awakening_group"] == "not awake" and late["time_to_RASS0_h"] > 4
 
 
 def test_follow_up_ends_at_extubation():
@@ -334,7 +401,9 @@ def test_only_death_on_the_ventilator_is_a_competing_event(outcome, event):
 
 
 def test_a_patient_without_any_charted_rass_is_marked():
-    assert (wake([("2 08:00", -3)])["RASS_charted"], wake([])["RASS_charted"]) == (1, 0)
+    """A RASS after the extubation says nothing about the interruption, so it does not count."""
+    after = wake([("2 11:30", 0)], episode_end="2 11:00")
+    assert (wake([("2 08:00", -3)])["RASS_charted"], wake([])["RASS_charted"], after["RASS_charted"]) == (1, 0, 0)
 
 
 def test_time_to_restart():

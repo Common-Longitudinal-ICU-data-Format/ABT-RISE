@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
 from helper import analysis_files as rules  # noqa: E402
-from helper.params import all_sedatives, load_params  # noqa: E402
+from helper.params import load_params  # noqa: E402
 
 P = load_params()
 INTUBATION = datetime(2020, 1, 1, 12)
@@ -28,7 +28,7 @@ def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=N
            "eligible_time": INTUBATION + timedelta(days=day-1) if eligible and vent else None,
            "SAT_primary_delivery_time": INTUBATION if primary else None,
            "SAT_modified_delivery_time": INTUBATION if modified else None,
-           "is_eligible": eligible if vent else None, "SAT_primary_delivery": primary, "SAT_modified_delivery": modified,
+           "is_eligible": eligible if vent else None, "is_indeterminate": False, "SAT_primary_delivery": primary, "SAT_modified_delivery": modified,
            "sat_ground_truth": 0, "sat_delivery_pass_fail_count": 0, "sat_delivery_count": 0, "sat_screen_done": 0,
            "outcome": outcome, "extubation_day": outcome == 2, "died_today": outcome == 3,
            "nee_prior_mean": None, "nee_prior_max": None, **other_definitions("SAT"),
@@ -117,6 +117,13 @@ def test_a_day_with_unknown_sbt_eligibility_is_not_eligible_and_is_marked():
     assert (f1["SBT_eligible"].item(), f1["SBT_elig_unknown"].item(), f1["SBT_delivered_2min"].item()) == (0, 1, 0)
 
 
+def test_a_day_with_unknown_sat_eligibility_is_marked_in_the_same_way():
+    """DEV-27."""
+    f1, _ = build([sat_day(eligible=False, is_indeterminate=True, SAT_elig_unknown_dex_ok=True)], [sbt_day()])
+    assert (f1["SAT_eligible"].item(), f1["SAT_elig_unknown"].item(), f1["SAT_delivered_primary"].item()) == (0, 1, 0)
+    assert (f1["SAT_elig_unknown_dex_ok"].item(), f1["SAT_elig_unknown_5h"].item(), f1["SBT_elig_unknown"].item()) == (1, 0, 0)
+
+
 def test_each_sensitivity_definition_has_its_own_days():
     """Two days: eligible in the main definition on the second only, and in the 5-hour definition on both."""
     sat = [sat_day(day=1, eligible=False, SAT_eligible_5h=True, SAT_delivered_primary_5h=1),
@@ -125,7 +132,7 @@ def test_each_sensitivity_definition_has_its_own_days():
     assert f1["SAT_eligible_5h"].to_list() == [1, 1] and f1["SAT_delivered_primary_5h"].to_list() == [1, 0]
     row = f2.row(0, named=True)
     assert (row["SAT_prop_final_primary"], row["SAT_prop_final_primary_5h"], row["SAT_prop_final_or_extubated"]) == (0, 0.5, 1)
-    assert (row["SBT_prop_final_2min"], row["SBT_prop_final_30min"], row["SAT_prop_final_all_off"]) == (1, 0.5, 0)
+    assert (row["SBT_prop_final_2min"], row["SBT_prop_final_30min"], row["SAT_prop_final_dex_ok"]) == (1, 0.5, 0)
 
 
 def test_flowsheet_documented():
@@ -294,7 +301,7 @@ def test_cohort_columns_renamed():
 # -- first 24 hours -------------------------------------------------------------------------
 def test_first_hours_window():
     """2.19: from intubation up to, but not including, 24 h later."""
-    drugs = [*all_sedatives(P), *P("medications.opioids"), "max_paralytics"]
+    drugs = [*P("medications.sedatives"), *P("medications.opioids"), "max_paralytics"]
 
     def row(hours, fio2, nee=None, paralytic=None, unknown=False):
         return {"hospitalization_id": "H1", "recorded_dttm": INTUBATION + timedelta(hours=hours), "fio2_set": fio2,
@@ -353,3 +360,9 @@ def test_window_contract_cannot_silently_drift():
         validate(P.replace(analysis_files__vfd_days=60))
     with pytest.raises(ValueError, match="48-hour minimum"):
         validate(P.replace(analysis_files__minimum_free_hours=24))
+
+
+def test_only_a_sedative_may_keep_running_in_the_sensitivity():
+    from helper.params import validate
+    with pytest.raises(ValueError, match="may_keep_running"):
+        validate(P.replace(sensitivity__may_keep_running=["fentanyl"]))

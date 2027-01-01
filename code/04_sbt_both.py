@@ -21,7 +21,7 @@ def _():
     import polars as pl
 
     from helper import cohort as cohort_rules
-    from helper import consort, reports, trials
+    from helper import consort, reports, trials, versions
     from helper import sbt as rules
     from helper.params import ROOT, load_params, load_site_config
 
@@ -40,11 +40,13 @@ def _():
         reports,
         rules,
         trials,
+        versions,
     )
 
 
 @app.cell
-def _(P, PHI, pl):
+def _(P, PHI, pl, versions):
+    versions.require_current(P, PHI / "cohort.parquet", PHI / "wide_dataset.parquet", PHI / "sat_standard" / "sat_day_level.parquet")
     cohort = pl.read_parquet(PHI / "cohort.parquet")
     icu_days = (
         pl.read_parquet(PHI / "cohort_days.parquet")
@@ -66,7 +68,7 @@ def _(P, PHI, pl):
 
 
 @app.cell
-def _(P, PHI, assessments, icu_days, pl, rules, trials, wide):
+def _(P, PHI, assessments, icu_days, pl, rules, trials, versions, wide):
     # Eligibility (P28, P29, 1.9), delivery (P31, 1.12, 1.13), flowsheet label (P32, 1.14, 1.16, 1.17)
     _delivered = rules.delivery(wide, rules.eligibility(wide, icu_days, P), P)
     # Outcome and prior-day columns (P34-P41) are the same for both trials: taken from step 03
@@ -84,7 +86,7 @@ def _(P, PHI, assessments, icu_days, pl, rules, trials, wide):
     # C11: R reads the day-level file from output_phi/analysis
     for _folder in (PHI / "sbt_both_stabilities", PHI / "analysis" / "sbt_both_stabilities"):
         _folder.mkdir(parents=True, exist_ok=True)
-        sbt_days.write_parquet(_folder / "sbt_day_level.parquet")
+        versions.write(sbt_days, _folder / "sbt_day_level.parquet", P)
     print(f"sbt_day_level.parquet: {sbt_days.height:,} rows x {sbt_days.width} columns")
     print(f"SBT-eligible days: {sbt_days['is_eligible'].sum():,}; not known: {sbt_days['is_indeterminate'].sum():,}")
     for _flag in (*rules.DELIVERY, "sbt_ground_truth"):
@@ -116,7 +118,8 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
 
     _vent = sbt_days.filter("is_vent_day")
     _table, _raw = reports.table1(_vent, cohort, {
-        "Overall": pl.lit(True), "SBT Eligible": pl.col("is_eligible"), "SBT Ineligible": ~pl.col("is_eligible")})
+        "Overall": pl.lit(True), "SBT Eligible": pl.col("is_eligible"),
+        "SBT Ineligible": ~pl.col("is_eligible") & ~pl.col("is_indeterminate"), "SBT Eligibility unknown": pl.col("is_indeterminate")})
     _table.write_csv(_out / "table1.csv")
     with open(_out / "table1.json", "w", encoding="utf-8") as _f:
         json.dump({"site": SITE, "groups": _raw}, _f, indent=2)

@@ -50,10 +50,11 @@ day_events <- function(days, hosp) {
     )
 }
 
-# Days on which SBT eligibility is known (rule 11, DEV-25). On the others a setting was never charted, so "not delivered"
-# would be a guess. The daily models of Analysis 3 leave them out. A sensitivity with other eligible days has its own mark,
-# for example SBT_elig_unknown_5h.
-known_days <- function(days, unknown = "SBT_elig_unknown") filter(days, .data[[unknown]] == 0)
+# Days on which the eligibility for both trials is known (rule 11, DEV-25, DEV-27). On the others a setting was never charted,
+# or the entries of a paralytic ended without a charted stop, so "not delivered" would be a guess. The daily models of
+# Analysis 3 leave them out. A sensitivity with other eligible days has its own marks (UNKNOWN_DAYS).
+PRIMARY_UNKNOWN <- c("SAT_elig_unknown", "SBT_elig_unknown")
+known_days <- function(days, marks = PRIMARY_UNKNOWN) filter(days, if_all(all_of(marks), function(unknown) unknown == 0))
 
 # Cumulative incidence of live extubation and of death on each day (Aalen-Johansen, not adjusted).
 # Whole days only: an individual event time never leaves the site.
@@ -83,12 +84,18 @@ daily_incidence <- function(d) cumulative_incidence(d$time_fg, d$event_fg, 0:FOL
 # ---- awakening after an SAT (descriptive) -------------------------------------------
 # File 1 has one interruption per primary SAT day: the first. Events: 1 = reached, 2 = died first,
 # 0 = follow-up ended. An interruption is the unit, so the standard errors are not reported.
+# Within 4 hours each patient is in one of three groups: awake on the ventilator, extubated before waking up was charted,
+# or not awake (DEV-28).
 # Without a charted RASS nobody can be seen to wake up, so RASS needs RASS_charted = 1 (D-61).
 
 awakening_summary <- function(days) {
-  days <- filter(days, !is.na(awakening_4h), RASS_charted == 1)
-  count_awake <- function(d) summarise(d, n_interruptions = n(), n_awake_4h = sum(awakening_4h),
-                                       pct_awake_4h = round(100 * mean(awakening_4h), 1), .groups = "drop")
+  days <- filter(days, !is.na(awakening_group), RASS_charted == 1)
+  percent <- function(group) round(100 * mean(group), 1)
+  count_awake <- function(d) summarise(d, n_interruptions = n(),
+    n_awake_4h        = sum(awakening_group == "awake"),           pct_awake_4h        = percent(awakening_group == "awake"),
+    n_extubated_first = sum(awakening_group == "extubated first"), pct_extubated_first = percent(awakening_group == "extubated first"),
+    n_not_awake       = sum(awakening_group == "not awake"),       pct_not_awake       = percent(awakening_group == "not awake"),
+    .groups = "drop")
   bind_rows(mutate(count_awake(days), hospital_id = "all"),
             mutate(count_awake(group_by(days, hospital_id)), hospital_id = as.character(hospital_id))) %>%
     mutate(sat_definition = "primary", .before = 1) %>% relocate(hospital_id, .after = sat_definition)
@@ -196,7 +203,7 @@ compare_groups <- function(data, received, variables) {
 # S5 changes both trials; in the rest the other trial keeps its primary definition.
 DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT_delivered_2min"),
                          S2_5min_SBT          = c("SAT_delivered_primary", "SBT_delivered_5min"),
-                         S3_all_drugs_off_SAT = c("SAT_delivered_all_off", "SBT_delivered_2min"),
+                         S3_dex_ok_SAT        = c("SAT_delivered_dex_ok", "SBT_delivered_2min"),
                          S4_30min_SBT         = c("SAT_delivered_primary", "SBT_delivered_30min"),
                          S5_5h_eligible       = c("SAT_delivered_primary_5h", "SBT_delivered_2min_5h"),
                          S6_sedative_only_SAT = c("SAT_delivered_modified_sedative", "SBT_delivered_2min"),
@@ -205,9 +212,12 @@ DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT
 EPISODE_ALTERNATIVES <- c(lapply(DAY_ALTERNATIVES, function(exposures) sub("_delivered_", "_prop_final_", exposures)),
                           list(S8_SAT_or_extubated = c("SAT_prop_final_or_extubated", "SBT_prop_final_2min")))
 
-# S5 and S7 have other eligible days, and so other days on which eligibility is not known.
-UNKNOWN_DAYS <- c(S5_5h_eligible = "SBT_elig_unknown_5h", S7_missing_ok_SBT = "SBT_elig_unknown_missing_ok")
-unknown_mark <- function(label) if (label %in% names(UNKNOWN_DAYS)) UNKNOWN_DAYS[[label]] else "SBT_elig_unknown"
+# S3, S5, S6 and S7 have other eligible days, and so other days on which eligibility is not known.
+UNKNOWN_DAYS <- list(S3_dex_ok_SAT        = c("SAT_elig_unknown_dex_ok", "SBT_elig_unknown"),
+                     S5_5h_eligible       = c("SAT_elig_unknown_5h", "SBT_elig_unknown_5h"),
+                     S6_sedative_only_SAT = c("SAT_elig_unknown_sedative", "SBT_elig_unknown"),
+                     S7_missing_ok_SBT    = c("SAT_elig_unknown", "SBT_elig_unknown_missing_ok"))
+unknown_marks <- function(label) if (label %in% names(UNKNOWN_DAYS)) UNKNOWN_DAYS[[label]] else PRIMARY_UNKNOWN
 
 # The definitions of which step 05 also counts the trials over the first 28 days.
 counted_over_28d <- function(alternatives, hosp)

@@ -14,26 +14,27 @@ def _():
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
-    from helper.params import ROOT, all_sedatives, load_params, load_site_config
+    from helper import versions
+    from helper.params import ROOT, load_params, load_site_config
     from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return BATCH_SIZE, P, PHI, SHARE, SITE, all_sedatives, cfg, cohort_rules, pl, rules, worst_sofa
+    return BATCH_SIZE, P, PHI, SHARE, SITE, cfg, cohort_rules, pl, rules, versions, worst_sofa
 
 
 @app.cell
-def _(P, PHI, all_sedatives, pl):
-    cohort = pl.read_parquet(PHI / "cohort.parquet")
-    sat_days = pl.read_parquet(PHI / "sat_standard" / "sat_day_level.parquet")
-    sbt_days = pl.read_parquet(PHI / "sbt_both_stabilities" / "sbt_day_level.parquet")
+def _(P, PHI, pl, versions):
+    _sat, _sbt = PHI / "sat_standard" / "sat_day_level.parquet", PHI / "sbt_both_stabilities" / "sbt_day_level.parquet"
+    versions.require_current(P, PHI / "cohort.parquet", PHI / "wide_dataset.parquet", _sat, _sbt)
+    cohort, sat_days, sbt_days = pl.read_parquet(PHI / "cohort.parquet"), pl.read_parquet(_sat), pl.read_parquet(_sbt)
     if set(sat_days["hosp_id_icu_day"]) != set(sbt_days["hosp_id_icu_day"]):
         raise ValueError("sat_day_level.parquet and sbt_day_level.parquet hold different days: run steps 03 and 04 again")
     wide = pl.read_parquet(
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "fio2_set", "peep_set", "nee", "nee_unconverted", "max_paralytics", "expiry_row"]
-        + all_sedatives(P) + P("medications.opioids")).filter(~pl.col("expiry_row"))
+        + P("medications.sedatives") + P("medications.opioids")).filter(~pl.col("expiry_row"))
     print(f"Cohort: {cohort.height:,} hospitalizations; ventilator days: {sat_days['is_vent_day'].sum():,}")
     return cohort, sat_days, sbt_days, wide
 
@@ -74,14 +75,14 @@ def _(P, PHI, cohort, cohort_rules, pl, rules):
 
 
 @app.cell
-def _(P, PHI, cohort, first, outcome, pl, rules, sat_days, sbt_days):
+def _(P, PHI, cohort, first, outcome, pl, rules, sat_days, sbt_days, versions):
     file1 = rules.file1(sat_days, sbt_days, cohort, P)
     file2 = rules.file2(file1, cohort, sat_days, sbt_days, first, outcome, P)
     assert file1.select(pl.struct("hospitalization_id", "vent_day").is_unique().all()).item(), "one row per ventilator day"
     assert file2["hospitalization_id"].is_unique().all() and file2.height == cohort.height, "one row per hospitalization"
     assert file1.height == sat_days["is_vent_day"].sum(), "every ventilator day is in File 1"
-    file1.write_parquet(PHI / "analysis" / "file1_person_period.parquet")
-    file2.write_parquet(PHI / "analysis" / "file2_hospitalization_level.parquet")
+    versions.write(file1, PHI / "analysis" / "file1_person_period.parquet", P)
+    versions.write(file2, PHI / "analysis" / "file2_hospitalization_level.parquet", P)
     print(f"File 1: {file1.height:,} rows x {file1.width} columns, {file1['hospitalization_id'].n_unique():,} hospitalizations")
     print(f"File 2: {file2.height:,} rows x {file2.width} columns, {(file2['n_vent_days'] > 0).sum():,} with ventilator days")
     return file1, file2

@@ -35,7 +35,7 @@ Contents: [summary](#1-summary) · [pipeline map](#2-map-of-the-pipeline) · [wh
 
 | Id | Change | Kind | Log |
 |---|---|---|---|
-| A1 | Ketamine and dexmedetomidine count as sedatives (part B changes this again) | definition | DEV-17 |
+| A1 | Ketamine and dexmedetomidine count as sedatives | definition | DEV-17 |
 | A2 | A running dose is carried 12 hours, then it lapses | definition | DEV-18 |
 | A3 | An SAT needs a charted stop; a lapse is never a stop | definition | DEV-18, D-26 |
 | A4 | Eligible days without a sedative at night are marked `opioid_only` | definition | DEV-17 |
@@ -60,11 +60,11 @@ Contents: [summary](#1-summary) · [pipeline map](#2-map-of-the-pipeline) · [wh
 
 ### Part B: this follow-up
 
-R, V and S are the numbers of the work list for this follow-up.
+R, V and S are the numbers of the work list for this follow-up. P1 and P2 are decisions of the PI of 2026-12-31.
 
 | Id | Change | Kind | Log |
 |---|---|---|---|
-| R1 | Dexmedetomidine may run on during an SAT; ketamine must stop (replaces part of A1) | definition | DEV-17 |
+| R1 | Dexmedetomidine must stop for an SAT, as in A1; "may run" is a new sensitivity | definition (added) | DEV-17 |
 | R2 | The 12-hour carry stays | no change | DEV-18 |
 | R3 | SBT eligibility needs 60 unbroken minutes of full support, and no low support when the hours are complete | definition | DEV-13, DEV-22 |
 | R4 | PS/CPAP mode without a charted pressure support counts as CPAP | definition | DEV-10, D-33 |
@@ -84,6 +84,8 @@ R, V and S are the numbers of the work list for this follow-up.
 | V8 | "No" in a delivery pass/fail field means not delivered | definition | DEV-26 |
 | V11 | `no_6h_window` means only that the hours were not reached | definition | none |
 | S | Sensitivity versions of the SAT | definition (added) | D-57 |
+| P1 | A paralytic whose entries ended without a charted stop: the day is unknown, not eligible | definition | DEV-27 |
+| P2 | Three groups for waking up within 4 hours after an SAT | definition | DEV-28 |
 
 ## 2. Map of the pipeline
 
@@ -103,7 +105,7 @@ New modules since `0882f68`: `comorbidity.py`, `localtime.py`, `sofa.py` and `tr
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2026-12-31-rules`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2026-12-31-rules-2`: never pool results of two versions.
 
 - Step 01 now reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
 - Part B changes step 01 again: cohort (R13), ventilator days (R6), devices (V2), limits (V6) and Charlson (V7).
@@ -149,13 +151,16 @@ Part B:
 | `SBT_delivered_30min` | 0/1 | Low support for at least 30 minutes | new, R5 |
 | `SBT_elig_unknown` | 0/1 | Not eligible, but would be if the values that are not known were good | new, R11 |
 | `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok` | 0/1 | The same for the two sensitivities with other eligible days. A day can be certain with 5 hours and unknown with 6. | new, R11 |
-| `SAT_eligible_all_off`, `SAT_delivered_all_off` | 0/1 | The rule of A1: dexmedetomidine must stop too | new, R1 |
+| `SAT_elig_unknown`, `SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative` | 0/1 | Not eligible, but would be if no paralytic had run after its entries ended | new, P1 |
+| `SAT_eligible_dex_ok`, `SAT_delivered_dex_ok` | 0/1 | Dexmedetomidine may keep running, and does not make a day eligible | new, R1 |
 | `SAT_eligible_5h`, `SAT_delivered_primary_5h`, `SBT_eligible_5h`, `SBT_delivered_2min_5h` | 0/1 | 5 hours in a row instead of 6 | new, R9 |
 | `SBT_eligible_missing_ok`, `SBT_delivered_2min_missing_ok` | 0/1 | The Excel rule: a value never charted passes | new, R11 |
 | `SAT_eligible_sedative`, `SAT_delivered_modified_sedative` | 0/1 | Only eligible days with a sedative in the night (`opioid_only` is false) | new, S |
 | `SAT_delivered_or_extubated` | 0/1 | Primary SAT, or extubated within 30 minutes after all drugs stopped | new, S |
 | `NEE_prior_mean`, `NEE_prior_max` | number | Mean and maximum NEE of the day before | new, V5 |
-| `RASS_charted` | 0/1 | The patient has at least one charted RASS. Filled with the other awakening columns. | new, D-61 |
+| `RASS_charted` | 0/1 | The patient has at least one charted RASS until the end of the first ventilation. Filled with the other awakening columns. | new, D-61 |
+| `awakening_group` | text | `awake`, `extubated first` or `not awake`, 4 hours after the interruption | new, P2 |
+| `awakening_4h` | 0/1 | 1 for `awake` only. A RASS after the extubation no longer counts. | values, P2 |
 | `flowsheet_SAT`, `flowsheet_SBT`, `sat_delivery_count`, `sbt_delivery_count` | 0/1, integer | "No" in the pass/fail field no longer counts as delivered | values, V8 |
 
 ### File 2, one row per hospitalization
@@ -195,14 +200,14 @@ Part B:
 | `died_or_hospice` | 0/1 | Death in hospital, or discharge to hospice at any time of the stay | new, R10 |
 | `death_28d`, `VFD_28`, `vfd_incomplete`, `death_28d_linked`, `VFD_28_linked` | as now | Discharge to hospice within 28 days counts as a death on that date | values, R10 |
 | `death_28d_deaths_only`, `VFD_28_deaths_only`, `death_28d_linked_deaths_only`, `VFD_28_linked_deaths_only` | as the column without the suffix | The same outcome when hospice is a live discharge | new, R10 |
-| `SAT_prop_final_all_off`, `SAT_prop_final_primary_5h`, `SAT_prop_final_modified_sedative`, `SAT_prop_final_or_extubated` | 0 to 1 | Proportion for each SAT sensitivity, over its own eligible days | new, R1, R9, S |
+| `SAT_prop_final_dex_ok`, `SAT_prop_final_primary_5h`, `SAT_prop_final_modified_sedative`, `SAT_prop_final_or_extubated` | 0 to 1 | Proportion for each SAT sensitivity, over its own eligible days | new, R1, R9, S |
 | `SBT_prop_final_30min`, `SBT_prop_final_2min_5h`, `SBT_prop_final_2min_missing_ok` | 0 to 1 | The same for the SBT | new, R5, R9, R11 |
 
 The new definitions have no proportion before each day, no landmark column and no 28-day column. `days_to_death_linked` stays the time of the death itself. It is empty for a patient sent to hospice without a recorded death, also when `death_28d_linked` is 1.
 
 ### Day files of steps 03 and 04
 
-New columns: `opioid_only` (SAT, A4) and `is_indeterminate` (SBT, A5). New reason codes: `lapsed` for an SAT that was not delivered (A3), and `unknown` for an SBT day that is not eligible (A5). Part B adds the column and reason `already_low_support` (R3), the three `SBT_delivery_30min` columns (R5) and `died_today` (R6).
+New columns: `opioid_only` (SAT, A4) and `is_indeterminate` (SBT, A5, and SAT, P1). New reason codes: `lapsed` for an SAT that was not delivered (A3), and `unknown` for a day that is not eligible (A5, P1). Part B adds the column and reason `already_low_support` (R3), the three `SBT_delivery_30min` columns (R5) and `died_today` (R6).
 
 ## 5. One made-up patient
 
@@ -244,16 +249,16 @@ The search for a trial and the outcome window have different ends. The search en
 
 - **Before:** the sedatives were propofol, lorazepam and midazolam. The two other drugs were not read.
 - **Now:** all five are sedatives. A patient on any of them can be eligible, and all must be off for an SAT.
-- **Why:** PI decision of 2026-12-30 (DEV-17). The trials interrupted the sedative infusions (Kress 2000, Girard 2008), and an EHR definition checked against charts counts both drugs as sedatives (King 2026). **Part B replaces this for dexmedetomidine (R1).**
+- **Why:** PI decision of 2026-12-30 (DEV-17). The trials interrupted the sedative infusions (Kress 2000, Girard 2008), and an EHR definition checked against charts counts both drugs as sedatives (King 2026). The PI confirmed it on 2026-12-31 (R1).
 - **Where:** `sat.py`: `running`, `eligible_state`, `delivery`. `params.py`: `all_medications`.
-- **Switch:** take the two drugs out of `medications.sedatives`. To let one run on during an SAT, move it to `medications.allowed_during_sat`. A drug cannot be in both lists.
+- **Switch:** take the two drugs out of `medications.sedatives`.
 - **Columns:** all SAT columns, `sedation_prior`, `sedation_mean`, `sedation_24h`. These last three follow the same list.
-- **Test:** `test_sat.py`: `test_every_continuous_sedative_must_stop`, `test_a_patient_on_dexmedetomidine_alone_is_eligible`. `test_analysis_files.py`: `test_sedation_prior_follows_the_sedative_list`.
+- **Test:** `test_sat.py`: `test_every_sedative_must_stop`, `test_dexmedetomidine_alone_makes_a_day_eligible`. `test_analysis_files.py`: `test_sedation_prior_follows_the_sedative_list`.
 
 ### A2. A running dose is carried 12 hours
 
 - **Before:** a dose was carried forward without a limit until the next entry.
-- **Now:** a running dose holds for 12 hours. Without a newer entry it is then empty (null) and no longer counts as running. A charted stop is 0 and holds until the next entry. This applies to every continuous drug, also paralytics and vasopressors.
+- **Now:** a running dose holds for 12 hours. Without a newer entry it is then empty (null) and no longer counts as running. A charted stop is 0 and holds until the next entry. This applies to every continuous drug, also vasopressors. After the lapse of a paralytic, eligibility is not known (P1).
 - **Why:** PI decision of 2026-12-30 (DEV-18). Stops are often not charted (King 2026), so an old dose kept running on every later night. 12 hours covers charting once per shift. It is a practical choice: no published standard was found.
 - **Where:** `trial_contract.py`: `limit_carry`. `wide.py`: `carry_forward`. The added rows have `expiry_row` = true in the wide table.
 - **Switch:** a very large `medications.carry_hours`. The old setting `wide.forward_fill_medications` is gone.
@@ -452,7 +457,7 @@ The search for a trial and the outcome window have different ends. The search en
 ### A21. How long doses go without a newer entry
 
 - **Before:** no such table.
-- **Now:** step 02 writes `dose_entry_gaps.csv`: per drug group, the median gap and the share of gaps over 6, 12 and 24 hours.
+- **Now:** step 02 writes `dose_entry_gaps.csv`: per drug group, the median gap, the share of gaps over 6, 12 and 24 hours, and the number of running doses that were the last entry of their drug (`n_without_next`).
 - **Why:** each site can check whether 12 hours suits its charting (DEV-18).
 - **Where:** `wide.py`: `entry_gaps`.
 - **Switch:** not needed.
@@ -481,21 +486,20 @@ Sources: the rules document, team meetings, and the Excel. The table in section 
 
 Part A names the tests of commit `2e8538f`. Part B renamed or replaced some of them.
 
-### R1. Dexmedetomidine may run on during an SAT
+### R1. Dexmedetomidine must stop, and "may run" is a sensitivity
 
-- **Before:** all five sedatives had to be off (A1).
-- **Now:** ketamine must be off. Dexmedetomidine may keep running, and it does not make a day eligible on its own.
-- **Why:** rules document. **This differs from the PI decision of 2026-12-30**, by which both drugs had to stop. The papers under A1 do not support letting dexmedetomidine run on. They support stopping ketamine and the stricter `all_off` version. The PI still has to say which rule is primary (section 8).
-- **Where:** the two lists in the YAML. `sat.py`: `sensitivities` runs the old rule again as `all_off`.
-- **Switch:** move dexmedetomidine from `medications.allowed_during_sat` back to `medications.sedatives`.
-- **Columns:** all SAT columns, and the new `SAT_eligible_all_off` and `SAT_delivered_all_off`.
-- **Covariates:** `sedation_prior`, `sedation_mean` and `sedation_24h` still count dexmedetomidine. Steps 03 and 05, `prior_day`, `file1` and `first_hours` read both lists through `all_sedatives` in `params.py` (new). Without it, `first_hours` stopped on the missing dexmedetomidine column. The synthetic pipeline run found this, the unit tests did not.
-- **Test:** `test_sat.py`: `test_only_dexmedetomidine_may_keep_running`, `test_dexmedetomidine_alone_does_not_make_a_day_eligible`, `test_all_sedatives_off_includes_dexmedetomidine`.
+- **Before and now:** the rule of A1. All five sedatives must be off for an SAT, and dexmedetomidine alone makes a day eligible.
+- **New:** the sensitivity `dex_ok`, the rule of the rules document: dexmedetomidine may keep running, and it does not make a day eligible on its own.
+- **Why:** PI decision of 2026-12-30, confirmed on 2026-12-31 (DEV-17). In the ABC and PILOT trials an SAT meant stopping all sedatives and the analgesics used for sedation (Alkhateeb 2023). The large dexmedetomidine trials also used daily sedation stops (Jakob 2012). Some newer protocols let it run, but only as a helper (Boncyk 2024). **The rules document of 2026-12-23 says the opposite, so the study team needs to know.**
+- **Where:** `medications.sedatives` in the YAML. `sat.py`: `sensitivities` runs the same functions without the drugs of `sensitivity.may_keep_running`.
+- **Switch:** none needed. Both versions are in File 1.
+- **Columns:** new `SAT_eligible_dex_ok`, `SAT_elig_unknown_dex_ok` and `SAT_delivered_dex_ok`.
+- **Test:** `test_sat.py`: `test_every_sedative_must_stop`, `test_dexmedetomidine_alone_makes_a_day_eligible`, `test_dexmedetomidine_may_keep_running_in_the_sensitivity`.
 
 ### R2. The 12-hour carry stays
 
 - **Before and now:** the same as A2. A lapse is never a stop.
-- **Why:** the rules document proposes 6 hours until one site has answered. The PI kept 12 hours on 2026-12-30 (DEV-18).
+- **Why:** the rules document proposes 6 hours until one site has answered. The PI kept 12 hours on 2026-12-30 and 2026-12-31 (DEV-18). A cohort of four children's hospitals used limits of 12, 24, 24 and 72 hours, by the charting of each center (Smith 2026). No study was found that compares 6 with 12 hours.
 - **Where:** `medications.carry_hours`.
 - **Switch:** set it to 6 to see the effect.
 - **Columns:** none.
@@ -576,8 +580,8 @@ Done in part A: see A11. Nothing to review except the hospice rule (R10).
 ### R11. A value never charted is unknown
 
 - **Before:** FiO2, PEEP or SpO2 that was not charted passed the check, as the Excel says.
-- **Now:** the check is unknown and the day is not eligible. "Never charted" means: no value at that time, also not one carried forward. A value outside its limit still fails, whatever the others are.
-- **Two possible times:** a value that is first charted during the night can move the time at which the 6 hours are complete. Suppose SpO2 is first charted at midnight. The hours are known to be complete at 05:00, but if SpO2 was good before midnight they were complete at 04:00. A trial at 04:30 is then too early, or it is delivered. The day is unknown. So the two checks of R3 (an hour of full support, not on low support already) run at both times. Before the review they ran at one time only, and such a day counted as a certain failure.
+- **Now:** the check is unknown, and the day is left out of the eligible days. "Never charted" means: no value at that time, also not one carried forward. A value outside its limit still fails, whatever the others are.
+- **Two possible times:** a value that is first charted during the night can move the time at which the 6 hours are complete. Suppose SpO2 is first charted at 23:00. The hours are known to be complete at 05:00, but if SpO2 was good before 23:00 they were complete at 04:00. A trial that runs from 04:30 past 05:00 is then under way too early, or it is delivered. The day is unknown. So the two checks of R3 (an hour of full support, not on low support already) run at both times. Before the review they ran at one time only, and such a day counted as a certain failure. Times between the two are not tried.
 - **Why:** rules document. It overrides the Excel.
 - **Where:** `sbt.py`: `respiratory_stable`, `eligibility`, `started_from_full_support`.
 - **Switch:** `sbt.missing_values_pass: true`.
@@ -600,8 +604,8 @@ Labels only, no value changes. In Python (`reports.py`: `TABLE1`, `table1`) the 
 
 ### R14. Start of the search for a trial
 
-- **Before and now:** from the eligible time on. With R9 this is 04:00 at the earliest.
-- **Why:** the Excel (D-30). 05:00 was named as an alternative, so this is still open (section 8).
+- **Before and now:** from the eligible time on. With R9 this is 04:00 at the earliest. In the sensitivity with 5 hours it is 03:00.
+- **Why:** the Excel (D-30), and PI decision of 2026-12-31 to keep it. 05:00 was named as an alternative.
 - **Where:** `in_search` in `sat.py` (new, taken out of `interruptions`), `delivery` in `sbt.py`.
 - **Switch:** none.
 - **Columns:** none.
@@ -678,12 +682,35 @@ Labels only, no value changes. In Python (`reports.py`: `TABLE1`, `table1`) the 
 - **Columns:** `SAT_eligible_sedative`, `SAT_delivered_modified_sedative`, `SAT_delivered_or_extubated`, and their proportions in File 2.
 - **Test:** `test_sat.py`: `test_the_modified_sat_on_days_with_a_sedative`, `test_extubated_soon_after_the_stop`. `test_analysis_files.py`: `test_each_sensitivity_definition_has_its_own_days`.
 
+### P1. A paralytic without a charted stop makes the day unknown
+
+- **Before:** 12 hours after its last entry a paralytic counted as off. A patient who was still paralysed could count as eligible for an SAT or an SBT.
+- **Now:** eligibility is then not known, until the next entry of that drug. The day is left out of the eligible days and gets the reason `unknown`, unless something else fails. A charted stop ends the doubt, and one that is charted late counts from that time.
+- **Why:** PI decision of 2026-12-31 (DEV-27), after a review by Codex. It is the logic of A5 and R11.
+- **Look at this first at a new site:** where no stop is charted for a paralytic, all later days of that patient are unknown. The flow diagrams count them.
+- **Where:** `sat.py`: `no_paralytic` (new), used in `eligible_state` of `sat.py` and `sbt.py`. `sat.py`: `eligibility` now uses `night_eligibility`, like the SBT. The shared file `trial_contract.py` did not change.
+- **Switch:** none.
+- **Columns:** new `SAT_elig_unknown`, `SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h` and `SAT_elig_unknown_sedative`. The last one is 0 on a night without a sedative: that day cannot count in this sensitivity, whatever the paralytic did. `SBT_elig_unknown` and its two siblings now cover the paralytic too. New `is_indeterminate` in the SAT day file. R leaves a day out of the daily models of Analysis 3 when either trial is unknown.
+- **Test:** `test_wide.py`: `test_a_paralytic_without_a_charted_stop_is_not_known_after_twelve_hours`. `test_sat.py` and `test_sbt.py`: `test_a_paralytic_whose_entries_ended_makes_the_day_unknown`. `test_sat.py`: `test_a_day_without_a_sedative_is_known_not_to_count_in_the_sedative_sensitivity`.
+
+### P2. Three groups for waking up
+
+- **Before:** `awakening_4h` was 1 for a RASS of 0 or higher within 4 hours after the interruption, also when it was charted after the extubation.
+- **Now:** `awakening_group` is `awake` (on the ventilator), `extubated first` (before waking up was charted) or `not awake`. `awakening_4h` is 1 for `awake` only.
+- **Why:** PI decision of 2026-12-31 (DEV-28). A RASS after the extubation cannot show that the patient woke up before it, and "not awake" would be wrong for a patient who did well. Descriptive tables only.
+- **Where:** `sat.py`: `awakening`.
+- **Switch:** none.
+- **Columns:** new `awakening_group`, and the values of `awakening_4h`.
+- **Test:** `test_sat.py`: `test_three_groups_four_hours_after_the_stop`.
+
 ### Small changes outside the work list
 
-- `awakening` in `sat.py` adds `RASS_charted`. Without any charted RASS, "not awake" only means that nobody wrote it down. R summarizes awakening only for patients with a charted RASS (D-61).
+- `awakening` in `sat.py` adds `RASS_charted`. Without any RASS charted until the end of the first ventilation, "not awake" only means that nobody wrote it down. R summarizes awakening only for patients with a charted RASS (D-61).
+- `versions.py` (new): steps 01 to 05 write the version of the definitions into `cohort`, `wide_dataset`, the two day files, File 1 and File 2. Each step, and R, refuses a file of another version. Before, a step that was not run again could mix two sets of rules. Test: `test_versions.py`.
+- `without_nan` in `elements.py` reads a value that is not a number (NaN) as missing, also in the source files for SOFA. In polars a NaN is larger than any number, so it read as a running dose or an awake patient. Test: `test_elements.py`: `test_a_value_that_is_not_a_number_is_no_value`.
+- Table 1 of steps 03 and 04 has a column for the days with unknown eligibility. They were among the ineligible days.
 - `with_missing_columns` in `elements.py` adds columns that a site does not have, now also to the copy of the assessments that SOFA reads. Robustness.
-- `validate` in `params.py` refuses other values of `sensitivity.eligibility_hours` and unknown table names in `cleaning.clifpy_outlier_tables`. Robustness.
-- `entry_gaps` in `wide.py` has a row for `medications.allowed_during_sat` and skips a drug group that is empty. Without this, dexmedetomidine would be missing from `dose_entry_gaps.csv` (A21).
+- `validate` in `params.py` refuses a drug in `sensitivity.may_keep_running` that is not a sedative, other values of `sensitivity.eligibility_hours` and unknown table names in `cleaning.clifpy_outlier_tables`. Robustness.
 - `charting_matrix` in `cohort_tables.py` lists a charted flowsheet value only when at least 10 hospitalizations have it (`assessments.list_value_from_hospitalizations`). The others are added up. This table is shared, and a text typed for one patient could identify that patient (D-58). Test: `test_cohort.py`: `test_a_flowsheet_value_of_a_few_patients_is_not_listed`.
 - `pyproject.toml`: only the description changed. `run_all.sh` and `run_all.ps1`: only the instructions for R changed.
 
@@ -694,14 +721,16 @@ Two errors of commit `2e8538f` with a recorded death time are corrected in part 
 
 ## 8. Open points
 
-For the PI. The code already makes a choice in both cases.
+The PI decided three earlier points on 2026-12-31: dexmedetomidine must stop (R1), the search for a trial starts when the 6 hours are complete, 04:00 at the earliest (R14), and a dose is carried 12 hours (R2).
 
-1. **Dexmedetomidine during an SAT (R1).** The primary rule lets it run on (rules document, 2026-12-23). The PI decision of 2026-12-30 was that it must stop. That rule is now the sensitivity `all_off`. The PI confirms which one is primary (DEV-17).
-2. **Start of the trial search (R14).** The code starts when the 6 hours are complete, 04:00 at the earliest, as the Excel says. The alternative is 05:00. It needs a code change.
+For the PI:
+
+1. **How long a paralytic stays unknown (P1).** The code waits for the next entry of the drug, however long that takes. A limit would keep more days in, but no study gives one. Two independent reviews advise a limit of 24 hours after the last entry: one as the main rule, the other as a sensitivity beside the present rule. The number of unknown days at each site shows whether it matters.
+2. **The rules document.** Its rule 1 says that dexmedetomidine may keep running. It needs the decision of 2026-12-31.
 
 For the study team and the sites:
 
-3. **Carry of a dose (R2).** The code uses 12 hours, as the PI decided. The rules document proposes 6 hours until one site has answered. `dose_entry_gaps.csv` of each site is the evidence.
+3. **Carry of a dose (R2).** `dose_entry_gaps.csv` of each site shows whether 12 hours suits its charting.
 4. **T-piece (A8).** Each site must check how it charts a T-piece. As a device it also ends the ventilation after 30 minutes (D-34).
 5. **Trach collar in the first 24 hours (V2).** It still excludes the patient, also without a charted tracheostomy. A T-piece trial charted as a trach collar on the first day therefore removes the patient (DEV-24).
 6. **Site data.** The rules of part B have not run on site data. Look at the flow diagrams and at the number of unknown SBT days first.
@@ -710,15 +739,18 @@ About the code:
 
 7. **No test for the limits (V6).** No unit test covers the removal of impossible values in `01_cohort.py`.
 8. **Clock change.** The windows of the trials (landmark and 28 days) use elapsed time (D-51). `FiO2_24h`, `PEEP_24h`, `vaso_24h`, `sedation_24h` and `hours_to_first_SBT_elig` use the local clock. They can be one hour off when the clock changes inside the window.
-9. **Awakening after an extubation.** `awakening_4h` can use a RASS that was charted after the extubation. `RASS0_event` cannot. The study team decides whether both should stop at the extubation.
-10. **File name.** `dose_entry_gaps.csv` has no site name. Rename it before files of several sites go into one folder.
+9. **File name.** `dose_entry_gaps.csv` has no site name. Rename it before files of several sites go into one folder.
 
 ## 9. References
 
 Only for rules that are in the code. The references for the outcomes and the models are in [changes-r.md](changes-r.md).
 
+- Alkhateeb T, et al. Comparison of SAT and SBT conduct during the ABC trial and PILOT trial. J Intensive Care Med. 2023. [doi:10.1177/08850666231213337](https://doi.org/10.1177/08850666231213337). For R1 and P2.
+- Boncyk C, et al. Inhaled sedation versus propofol in respiratory failure in the ICU (INSPiRE-ICU1): protocol. BMJ Open. 2024. [doi:10.1136/bmjopen-2024-086946](https://doi.org/10.1136/bmjopen-2024-086946). For R1.
 - Fernandez MM, et al. Reconnection to mechanical ventilation for 1 h after a successful spontaneous breathing trial. Intensive Care Med. 2017. [doi:10.1007/s00134-017-4911-0](https://doi.org/10.1007/s00134-017-4911-0). For A6, by analogy only.
-- Girard TD, et al. Awakening and Breathing Controlled trial. Lancet. 2008. [doi:10.1016/S0140-6736(08)60105-1](https://doi.org/10.1016/S0140-6736%2808%2960105-1). For A1 and `all_off`.
-- King AJ, et al. An electronic phenotype series for measuring adherence to the Wake Up and Breathe protocol. Preprint, 2026. [PMC13345512](https://pmc.ncbi.nlm.nih.gov/articles/PMC13345512/). For A1, `all_off`, A2 and R6.
-- Kress JP, et al. Daily interruption of sedative infusions. N Engl J Med. 2000. [doi:10.1056/nejm200005183422002](https://doi.org/10.1056/nejm200005183422002). For A1 and `all_off`.
+- Girard TD, et al. Awakening and Breathing Controlled trial. Lancet. 2008. [doi:10.1016/S0140-6736(08)60105-1](https://doi.org/10.1016/S0140-6736%2808%2960105-1). For A1 and R1.
+- Jakob SM, et al. Dexmedetomidine vs midazolam or propofol for sedation during prolonged mechanical ventilation: two randomized controlled trials. JAMA. 2012. [doi:10.1001/jama.2012.304](https://doi.org/10.1001/jama.2012.304). For R1.
+- King AJ, et al. An electronic phenotype series for measuring adherence to the Wake Up and Breathe protocol. Preprint, 2026. [PMC13345512](https://pmc.ncbi.nlm.nih.gov/articles/PMC13345512/). For A1, R1, A2 and R6.
+- Kress JP, et al. Daily interruption of sedative infusions. N Engl J Med. 2000. [doi:10.1056/nejm200005183422002](https://doi.org/10.1056/nejm200005183422002). For A1 and R1.
 - Shinkins B, et al. Diagnostic accuracy studies: how to report and analyse inconclusive test results. BMJ. 2013. [doi:10.1136/bmj.f2778](https://doi.org/10.1136/bmj.f2778). For A5 and R11.
+- Smith TM, et al. Adherence to sedative weaning opportunities and length of stay for critically ill children. JAMA Netw Open. 2026. [doi:10.1001/jamanetworkopen.2026.29399](https://doi.org/10.1001/jamanetworkopen.2026.29399). For R2.

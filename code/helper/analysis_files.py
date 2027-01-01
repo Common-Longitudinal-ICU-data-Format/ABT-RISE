@@ -8,7 +8,7 @@ import polars as pl
 
 from helper.cohort import death_before_discharge, linked_death
 from helper.localtime import instant
-from helper.params import Params, all_sedatives
+from helper.params import Params
 from helper.trials import DAY, ID
 
 
@@ -38,7 +38,7 @@ PLAN = [
 # Sensitivity definitions (docs/outcomes.md). The day files hold the last six under their File 1 names.
 SENSITIVITY = [
     Definition("SBT", "30min", "SBT_delivery_30min", "SBT_eligible"),
-    Definition("SAT", "all_off", "SAT_delivered_all_off", "SAT_eligible_all_off"),
+    Definition("SAT", "dex_ok", "SAT_delivered_dex_ok", "SAT_eligible_dex_ok"),
     Definition("SAT", "primary_5h", "SAT_delivered_primary_5h", "SAT_eligible_5h"),
     Definition("SAT", "modified_sedative", "SAT_delivered_modified_sedative", "SAT_eligible_sedative"),
     Definition("SAT", "or_extubated", "SAT_delivered_or_extubated", "SAT_eligible"),
@@ -47,7 +47,7 @@ SENSITIVITY = [
 ]
 DEFINITIONS = PLAN + SENSITIVITY
 OTHER_ELIGIBLE = sorted({d.eligible for d in SENSITIVITY} - {d.eligible for d in PLAN})
-OTHER_UNKNOWN = ["SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok"]
+OTHER_UNKNOWN = ["SAT_elig_unknown_dex_ok", "SAT_elig_unknown_5h", "SAT_elig_unknown_sedative", "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok"]
 AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb"]
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]
 PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "peep_prior", "NEE_prior": "nee_prior",
@@ -55,7 +55,7 @@ PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "
 MEANS = {"SOFA_mean": "SOFA_prior", "FiO2_mean": "FiO2_prior", "PEEP_mean": "PEEP_prior", "NEE_mean": "NEE_prior",
          "NEE_unknown_mean": "NEE_unknown_prior", "vaso_mean": "vaso_prior",
          "sedation_mean": "sedation_prior", **{f"{a}_mean": f"{a}_prior_flag" for a in AGENTS}}
-AWAKENING = ["RASS_charted", "awakening_4h", "time_to_RASS0_h", "RASS0_event", "time_to_reinit_h", "reinit_event"]
+AWAKENING = ["RASS_charted", "awakening_group", "awakening_4h", "time_to_RASS0_h", "RASS0_event", "time_to_reinit_h", "reinit_event"]
 HOSPITAL = ["hospital_id", "hospital_type", "location_type"]
 
 
@@ -67,13 +67,13 @@ def _given(*columns: str) -> pl.Expr:
 def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
     """1.1-1.26 from the step 03 and 04 day files: ventilator days only.
 
-    Delivery flags are 0 on days that are not eligible (the day files hold null there). A day on which SBT
-    eligibility is not known is not eligible, and SBT_elig_unknown marks it (rule 11). The sensitivities with
-    other eligible days have their own mark.
+    Delivery flags are 0 on days that are not eligible (the day files hold null there). A day on which
+    eligibility is not known is not eligible, and SAT_elig_unknown or SBT_elig_unknown marks it (rule 11, DEV-27).
+    The sensitivities with other eligible days have their own mark.
     The awakening columns stay null on days without a primary SAT (1.23-1.25).
     """
     trial = {"sat": sat, "sbt": sbt}
-    from_sbt = [d.day_flag for d in DEFINITIONS if d.trial == "SBT"] + [c for c in OTHER_ELIGIBLE if c.startswith("SBT")] + OTHER_UNKNOWN
+    from_sbt = [d.day_flag for d in DEFINITIONS if d.trial == "SBT"] + [c for c in OTHER_ELIGIBLE + OTHER_UNKNOWN if c.startswith("SBT")]
     days = (
         sat.filter("is_vent_day")
         .join(sbt.select(DAY, pl.col("is_eligible").alias("_sbt_eligible"), pl.col("is_indeterminate").alias("_sbt_unknown"),
@@ -86,6 +86,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
         *HOSPITAL, ID, "vent_start_date", "vent_day", "icu_day", "icu_day_date", "imv_episode_num",
         pl.col("is_eligible").cast(pl.Int8).alias("SAT_eligible"),
         pl.col("_sbt_eligible").cast(pl.Int8).alias("SBT_eligible"),
+        pl.col("is_indeterminate").cast(pl.Int8).alias("SAT_elig_unknown"),
         pl.col("_sbt_unknown").cast(pl.Int8).alias("SBT_elig_unknown"),
         *(pl.col(name).cast(pl.Int8) for name in OTHER_ELIGIBLE + OTHER_UNKNOWN),
         *(pl.col(d.day_flag).fill_null(0).cast(pl.Int8).alias(d.delivered) for d in DEFINITIONS),
@@ -104,7 +105,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
         pl.col("nee_unknown_prior").fill_null(False).cast(pl.Int8).alias("NEE_unknown_prior"),
         # A vasopressor at any charted row of the day before.
         _given("vaso_prior").alias("vaso_prior"),
-        _given(*(f"{drug}_prior" for drug in all_sedatives(p)), "opioid_prior", "nmb_prior").alias("sedation_prior"),
+        _given(*(f"{drug}_prior" for drug in p("medications.sedatives")), "opioid_prior", "nmb_prior").alias("sedation_prior"),
         *(_given(f"{a}_prior").alias(f"{a}_prior_flag") for a in AGENTS),
         *AWAKENING,
     ).sort(ID, "vent_day")
@@ -124,7 +125,7 @@ def first_hours(wide: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataF
     Only rows of the wide table count; it starts at the intubation or before.
     """
     hours = p("analysis_files.first_hours")
-    drugs = all_sedatives(p) + p("medications.opioids") + ["max_paralytics"]
+    drugs = p("medications.sedatives") + p("medications.opioids") + ["max_paralytics"]
     start = pl.col("intubation_time")
     return (
         wide.join(cohort.select(ID, "intubation_time").drop_nulls(), on=ID)

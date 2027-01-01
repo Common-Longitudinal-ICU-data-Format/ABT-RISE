@@ -5,7 +5,7 @@ from pathlib import Path
 import polars as pl
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
-from helper.elements import standardize  # noqa: E402
+from helper.elements import standardize, without_nan  # noqa: E402
 from helper.params import load_params  # noqa: E402
 
 
@@ -54,3 +54,10 @@ def test_standardize_preserves_demographic_display_categories():
     )
 
     assert patient["sex_category"].to_list() == ["Male"]
+
+
+def test_a_value_that_is_not_a_number_is_no_value():
+    """In polars a NaN is larger than any number: it would read as a running dose, or as a patient who is awake."""
+    assert without_nan(pl.DataFrame({"a": [float("nan"), 1.5], "b": ["x", "y"]})).rows() == [(None, "x"), (1.5, "y")]
+    rows = pl.DataFrame({"hospitalization_id": ["H1", "H1"], "assessment_category": ["rass", "rass"], "numerical_value": [float("nan"), -2.0]})
+    assert standardize(rows, "patient_assessments", P, [])["numerical_value"].to_list() == [None, -2.0]

@@ -86,6 +86,9 @@ def validate(p: Params) -> None:
         unknown = set(p(key)) - set(agents)
         if unknown:
             problems.append(f"{key}: {sorted(unknown)} not in any medication group")
+    not_sedatives = set(p("sensitivity.may_keep_running")) - set(p("medications.sedatives"))
+    if not_sedatives:
+        problems.append(f"sensitivity.may_keep_running: {sorted(not_sedatives)} not in medications.sedatives")
     no_unit = set(p("medications.nee_weights")) - set(p("medications.preferred_units"))
     if no_unit:
         problems.append(f"medications: NEE agents without a preferred unit: {sorted(no_unit)}")
@@ -93,13 +96,8 @@ def validate(p: Params) -> None:
         raise ValueError("Invalid parameters:\n  - " + "\n  - ".join(problems))
 
 
-def all_sedatives(p: Params) -> list[str]:
-    """Every sedative of the covariates: also those that may keep running during an SAT."""
-    return p("medications.sedatives") + p("medications.allowed_during_sat")
-
-
 def all_medications(p: Params) -> list[str]:
-    return p("medications.vasoactives") + p("medications.paralytics") + p("medications.opioids") + all_sedatives(p)
+    return p("medications.vasoactives") + p("medications.paralytics") + p("medications.opioids") + p("medications.sedatives")
 
 
 def load_params(path: Path = PARAMS_PATH) -> Params:

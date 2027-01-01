@@ -13,17 +13,19 @@ def _():
     # Rules are in helper/wide.py, lists and switches in config/abtrise_params.yaml.
     import polars as pl
 
+    from helper import versions
     from helper import wide as rules
     from helper.elements import site_wall_clock
     from helper.params import ROOT, load_params
 
     P = load_params()
     PHI = ROOT / "output_phi"
+    versions.require_current(P, PHI / "cohort.parquet")
     cohort = pl.read_parquet(
         PHI / "cohort.parquet",
         columns=["hospitalization_id", "first_icu_start", "first_icu_end", "intubation_time", "imv_outcome_time"])
     print(f"Cohort: {cohort.height:,} hospitalizations")
-    return P, PHI, ROOT, cohort, pl, rules, site_wall_clock
+    return P, PHI, ROOT, cohort, pl, rules, site_wall_clock, versions
 
 
 @app.cell
@@ -86,7 +88,7 @@ def _(P, PHI, cohort, pl, rules):
 
 
 @app.cell
-def _(P, PHI, cohort, flowsheets, labs, meds, pl, resp, rules, scores, vitals):
+def _(P, PHI, cohort, flowsheets, labs, meds, pl, resp, rules, scores, versions, vitals):
     # Join on the charted time, then carry forward, then sum up the doses (P16-P19)
     _sources = [resp, vitals, labs, meds, scores, flowsheets]
     _wide = pl.concat([s.select(rules.KEY) for s in _sources]).unique()
@@ -107,7 +109,7 @@ def _(P, PHI, cohort, flowsheets, labs, meds, pl, resp, rules, scores, vitals):
     )
     assert not wide.select(rules.KEY).is_duplicated().any(), "one row per hospitalization and time"
     assert wide["hosp_id_icu_day"].null_count() == 0, "every row must fall on a day of step 01"
-    wide.write_parquet(PHI / "wide_dataset.parquet")
+    versions.write(wide, PHI / "wide_dataset.parquet", P)
 
     print(f"wide_dataset.parquet: {wide.height:,} rows x {wide.width} columns")
     print(f"Ventilator days with data: {wide.filter('is_vent_day')['hosp_id_icu_day'].n_unique():,}")

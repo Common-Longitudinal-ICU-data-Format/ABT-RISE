@@ -3,17 +3,17 @@
 Crosswalk: P26, P27, 1.8, 1.10, 1.11, 1.23-1.25 and fixes C6, C8. Polars in, polars out.
 The wide table carries doses and device forward, so every row shows what is running then.
 
-Drugs (rule 1, DEV-17): the sedatives are propofol, lorazepam, midazolam and ketamine. All of them must
-stop for an SAT. Dexmedetomidine may keep running, and does not make a day eligible on its own. The
-opioids are fentanyl, morphine and hydromorphone.
+Drugs (DEV-17): the sedatives are propofol, lorazepam, midazolam, ketamine and dexmedetomidine. All of
+them must stop for an SAT. The opioids are fentanyl, morphine and hydromorphone.
 """
 import polars as pl
 
 from helper import consort
 from helper.params import Params
-from helper.trials import DAY, ID, any_in_night, held_in_night, minutes, spells
+from helper.trials import DAY, ID, any_in_night, minutes, night_eligibility, spells
 
 NOT_ELIGIBLE = {
+    "unknown": "Not known: the entries of a paralytic ended without a charted stop",
     "paralytic": "Paralytic during the night",
     "no_sedation": "No continuous sedative or opioid during the night",
     "too_short": "Conditions did not hold long enough without a break",
@@ -37,6 +37,19 @@ def running(p: Params, *groups: str) -> pl.Expr:
     """
     drugs = [drug for group in groups for drug in p(f"medications.{group}")]
     return pl.any_horizontal(pl.col(drugs) > 0).fill_null(False)
+
+
+def no_paralytic(p: Params) -> pl.Expr:
+    """True when no paralytic runs, false while one does, and null when that is not known (DEV-27).
+
+    Not known: the last dose of a paralytic was above 0 and has lapsed, without a charted stop. That
+    lasts until the next entry of the drug.
+    """
+    def lapsed(drug):
+        return pl.col(drug).is_null() & (pl.col(drug).forward_fill().over(ID) > 0)
+
+    not_known = pl.any_horizontal(lapsed(drug) for drug in p("medications.paralytics")).fill_null(False)
+    return pl.when(running(p, "paralytics")).then(False).when(~not_known).then(True)
 
 
 def charted_stops(wide: pl.DataFrame, p: Params, *groups: str) -> pl.DataFrame:
@@ -63,36 +76,37 @@ def charted_stops(wide: pl.DataFrame, p: Params, *groups: str) -> pl.DataFrame:
 
 
 def eligible_state(p: Params) -> pl.Expr:
-    """1.8: on IMV, on a continuous sedative or opioid, not on a paralytic."""
-    return on_imv(p) & running(p, *SEDATION) & ~running(p, "paralytics")
+    """1.8: on IMV, on a continuous sedative or opioid, not on a paralytic. Null when only the paralytic is not known."""
+    return pl.all_horizontal(on_imv(p), running(p, *SEDATION), no_paralytic(p))
 
 
 def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """P26, 1.8. Adds eligible_time, is_eligible, the night flags and the first reason.
+    """P26, 1.8. Adds eligible_time, is_eligible, is_indeterminate, the night flags and the first reason.
 
+    An indeterminate day would be eligible if no paralytic had run after its entries ended.
     opioid_only: an eligible day on which no sedative ran in the night. Its opioid may be given
     for pain, so these days are also reported on their own. It describes the night only: a sedative
     that starts later and is then stopped can still make a modified SAT (D-26).
     """
-    held = held_in_night(spells(wide, eligible_state(p)), days, p("sat.eligibility_hours"))
+    out = night_eligibility(wide, days, eligible_state(p), p("sat.eligibility_hours"))
     night = any_in_night(wide, days, has_paralytics=running(p, "paralytics"),
-                         _sedation=running(p, *SEDATION), _sedative=running(p, "sedatives"))
+                         _sedation=running(p, *SEDATION), sedative_ran=running(p, "sedatives"))
     why = (
         pl.when(~pl.col("is_vent_day")).then(pl.lit("not_vent_day"))
         .when("is_eligible").then(None)
+        .when("is_indeterminate").then(pl.lit("unknown"))
         .when("has_paralytics").then(pl.lit("paralytic"))
         .when("no_sedation").then(pl.lit("no_sedation"))
         .otherwise(pl.lit("too_short"))
     )
     return (
-        days.join(held, on=DAY, how="left").join(night, on=DAY, how="left")
-        .with_columns(pl.col("eligible_time").is_not_null().alias("is_eligible"),
-                      (~pl.col("_sedation")).alias("no_sedation"))
-        .with_columns((pl.col("is_eligible") & ~pl.col("_sedative")).alias("opioid_only"),
+        out.join(night, on=DAY, how="left")
+        .with_columns((~pl.col("_sedation")).alias("no_sedation"),
+                      (pl.col("is_eligible") & ~pl.col("sedative_ran")).alias("opioid_only"),
                       # the Excel name (3.1): the conditions never held for the hours of the YAML
-                      pl.when("is_vent_day").then(~pl.col("is_eligible")).alias("no_6h_window"),
-                      why.alias("eligibility_failure_reason"))
-        .drop("_sedation", "_sedative")
+                      pl.when("is_vent_day").then(~pl.col("is_eligible") & ~pl.col("is_indeterminate")).alias("no_6h_window"))
+        .with_columns(why.alias("eligibility_failure_reason"))
+        .drop("_sedation", "possible_time")
     )
 
 
@@ -189,41 +203,49 @@ def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame
     `days` holds the main definitions of `icu_days`. Two sensitivities apply the same rules with one
     setting changed, and two read the days that are eligible in the main definitions in another way.
     """
-    def with_settings(eligible, delivered, **changes):
+    def with_settings(name, delivered, **changes):
         changed = p.replace(**changes)
         rerun = delivery(wide, eligibility(wide, icu_days, changed), changed)
-        return rerun.select(DAY, pl.col("is_eligible").alias(eligible), pl.col("SAT_primary_delivery").alias(delivered))
+        return rerun.select(DAY, pl.col("is_eligible").alias(f"SAT_eligible_{name}"),
+                            pl.col("is_indeterminate").alias(f"SAT_elig_unknown_{name}"),
+                            pl.col("SAT_primary_delivery").alias(delivered))
 
-    all_off = with_settings("SAT_eligible_all_off", "SAT_delivered_all_off", medications__allowed_during_sat=[],
-                            medications__sedatives=p("medications.sedatives") + p("medications.allowed_during_sat"))
-    shorter = with_settings("SAT_eligible_5h", "SAT_delivered_primary_5h",
-                            sat__eligibility_hours=p("sensitivity.eligibility_hours"))
-    sedative_ran = pl.col("is_eligible") & ~pl.col("opioid_only")
+    must_stop = [drug for drug in p("medications.sedatives") if drug not in p("sensitivity.may_keep_running")]
+    dex_ok = with_settings("dex_ok", "SAT_delivered_dex_ok", medications__sedatives=must_stop)
+    shorter = with_settings("5h", "SAT_delivered_primary_5h", sat__eligibility_hours=p("sensitivity.eligibility_hours"))
+    eligible_with_sedative = pl.col("is_eligible") & pl.col("sedative_ran")
     delivered_or_extubated = (pl.col("SAT_primary_delivery") == 1) | extubated_after_stop(wide, days, p)
     same_days = days.select(
-        DAY, sedative_ran.alias("SAT_eligible_sedative"),
-        pl.when(sedative_ran).then("SAT_modified_delivery").alias("SAT_delivered_modified_sedative"),
+        DAY, eligible_with_sedative.alias("SAT_eligible_sedative"),
+        (pl.col("is_indeterminate") & pl.col("sedative_ran")).alias("SAT_elig_unknown_sedative"),
+        pl.when(eligible_with_sedative).then("SAT_modified_delivery").alias("SAT_delivered_modified_sedative"),
         pl.when("is_eligible").then(delivered_or_extubated.cast(pl.Int8)).alias("SAT_delivered_or_extubated"))
-    return all_off.join(shorter, on=DAY, validate="1:1").join(same_days, on=DAY, validate="1:1")
+    return dex_ok.join(shorter, on=DAY, validate="1:1").join(same_days, on=DAY, validate="1:1")
 
 
 def awakening(wide: pl.DataFrame, days: pl.DataFrame, assessments: pl.DataFrame, cohort: pl.DataFrame,
               p: Params) -> pl.DataFrame:
     """1.23-1.25, from the first primary interruption of the day (the anchor).
 
-    RASS is taken as charted, never carried forward (C8). Follow-up of the two times ends at the
-    outcome of the first ICU ventilation (step 01), because after an extubation the RASS no longer
-    tells whether the interruption woke a ventilated patient. Events: 1 = reached, 2 = died on the
+    RASS is taken as charted, never carried forward (C8). Follow-up ends at the outcome of the first
+    ICU ventilation (step 01), because after an extubation the RASS no longer tells whether the
+    interruption woke a ventilated patient. Events of the two times: 1 = reached, 2 = died on the
     ventilator first, 0 = any other outcome first. RASS_charted: the patient has at least one charted
-    RASS. Without one, "not awake" only means that nobody wrote it down.
+    RASS until that end. Without one, "not awake" only means that nobody wrote it down.
+
+    awakening_group describes the first awakening.window_hours (DEV-28): "awake" on the ventilator,
+    "extubated first" when the extubation came before a charted awakening, or "not awake".
+    awakening_4h is 1 for "awake" only.
     """
     anchored = (
         days.filter(pl.col("SAT_primary_delivery") == 1)
         .select(ID, DAY, pl.col("episode_end").alias("_end"), pl.col("SAT_primary_delivery_time").alias("_anchor"))
-        .join(cohort.select(ID, (pl.col("imv_outcome") == "died on ventilator").alias("_died")), on=ID, how="left")
+        .join(cohort.select(ID, (pl.col("imv_outcome") == "died on ventilator").alias("_died"),
+                            (pl.col("imv_outcome") == "extubated").alias("_extubated")), on=ID, how="left")
     )
     rass = assessments.filter(pl.col("assessment_category") == "rass", pl.col("numerical_value").is_not_null())
     awake = rass.filter(pl.col("numerical_value") >= p("awakening.rass_min"))
+    with_rass = anchored.join(rass, on=ID).filter(pl.col("recorded_dttm") <= pl.col("_end"))[ID].implode()
     restart = spells(wide, running(p, *SEDATION))
 
     def first_after(events, time, name):
@@ -231,19 +253,25 @@ def awakening(wide: pl.DataFrame, days: pl.DataFrame, assessments: pl.DataFrame,
                 .filter(pl.col(name) > pl.col("_anchor")).group_by(DAY).agg(pl.col(name).min()))
 
     def hours(end):
-        return (end - pl.col("_anchor")).dt.total_seconds() / 3600
+        return (end - pl.col("_anchor")).dt.total_microseconds() / 3_600_000_000
 
+    def in_window(time):
+        return pl.col(time) <= pl.col("_anchor") + pl.duration(hours=p("awakening.window_hours"))
+
+    group = (pl.when(in_window("_awake") & (pl.col("_awake") <= pl.col("_end"))).then(pl.lit("awake"))
+             .when(in_window("_end") & pl.col("_extubated")).then(pl.lit("extubated first"))
+             .otherwise(pl.lit("not awake")))
     out = (anchored.join(first_after(awake, "recorded_dttm", "_awake"), on=DAY, how="left")
            .join(first_after(restart, "start", "_restart"), on=DAY, how="left")
-           .with_columns((hours(pl.col("_awake")) <= p("awakening.window_hours")).fill_null(False)
-                         .cast(pl.Int8).alias("awakening_4h"),
-                         pl.col(ID).is_in(rass[ID].unique().implode()).cast(pl.Int8).alias("RASS_charted")))
+           .with_columns(group.alias("awakening_group"),
+                         pl.col(ID).is_in(with_rass).cast(pl.Int8).alias("RASS_charted"))
+           .with_columns((pl.col("awakening_group") == "awake").cast(pl.Int8).alias("awakening_4h")))
     for event, time, flag in (("_awake", "time_to_RASS0_h", "RASS0_event"), ("_restart", "time_to_reinit_h", "reinit_event")):
         reached = (pl.col(event) <= pl.col("_end")).fill_null(False)
         out = out.with_columns(
             hours(pl.when(reached).then(event).otherwise("_end")).alias(time),
             pl.when(reached).then(1).when("_died").then(2).otherwise(0).cast(pl.Int8).alias(flag))
-    return out.select(DAY, "RASS_charted", "awakening_4h", "time_to_RASS0_h", "RASS0_event", "time_to_reinit_h", "reinit_event")
+    return out.select(DAY, "RASS_charted", "awakening_group", "awakening_4h", "time_to_RASS0_h", "RASS0_event", "time_to_reinit_h", "reinit_event")
 
 
 def consort_nodes(days: pl.DataFrame, day_box, p: Params) -> list[dict]:
