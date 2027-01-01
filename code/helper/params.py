@@ -75,6 +75,8 @@ def validate(p: Params) -> None:
     for key in ("sat.eligibility_hours", "sbt.eligibility_hours", "sensitivity.eligibility_hours", "night_window.min_imv_hours"):
         if p(key) > window_hours:
             problems.append(f"{key} is longer than the night window ({window_hours} h)")
+    if not (p("sat.eligibility_in_a_row") and p("sbt.eligibility_in_a_row")):
+        problems.append("eligibility_in_a_row must be true for SAT and SBT: the sensitivity added_up is the other rule (D-81, D-82)")
     if p("sensitivity.eligibility_hours") != 5:
         problems.append("sensitivity.eligibility_hours: the columns are named *_5h, so it must be 5")
     if p("sensitivity.paralytic_off_hours") != 24 or p("medications.carry_hours") > 24:

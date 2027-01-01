@@ -67,7 +67,7 @@ The analysis plan v8 (SBTSAP_Analysis_Plan_v8.xlsx, 2026-12-08) decides the mode
 
 ### Sensitivity definitions of the trials
 
-S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57), S9 from a PI decision of 2026-12-31 (D-63), and S10 and S11 from the team meeting of 2026-11-18 and a PI decision of 2027-01-01 (D-67, D-72). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one thing changed.
+S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57), S9 from a PI decision of 2026-12-31 (D-63), S10 and S11 from the team meeting of 2026-11-18 and a PI decision of 2027-01-01 (D-67, D-72), and S12 from a PI decision of 2027-01-01 (D-82). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one thing changed.
 
 | Label | What changes | File 1 | Used in |
 |---|---|---|---|
@@ -82,8 +82,9 @@ S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D
 | S9 | A paralytic without a charted stop counts as off 24 hours after its last entry, both trials. Without this limit, eligibility stays unknown until the next entry | `SAT_delivered_primary_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | A2 to A5 |
 | S10 | A trial needs a PEEP of at most 5, also on CPAP, or a T-piece. The eligible days are those of the main rule, and a day whose only trial ran at a PEEP of 6 to 8 stays in, without a trial | `SBT_delivered_2min_trial_peep5` | A2 to A5 |
 | S11 | The night needs a PEEP of at most 5 in place of 8. The trial is that of the main rule | `SBT_delivered_2min_night_peep5` | A2 to A5 |
+| S12 | The six eligible hours of the night are added up. The main rule needs them in a row (D-81) | `SAT_delivered_primary_added_up`, `SBT_delivered_2min_added_up` | A2 to A5 |
 
-In Analysis 3 the discrete-time model runs S1 to S7 and S9 to S11. The Cox and Fine–Gray models use the primary definitions only.
+In Analysis 3 the discrete-time model runs S1 to S7 and S9 to S12. The Cox and Fine–Gray models use the primary definitions only.
 
 S8 has no model: the extubation would be part of the exposure and of the outcome at once, and it drives the ventilator-free days and the stay.
 

@@ -141,6 +141,9 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
 
     _rates = reports.hospital_rates(sat_days, cohort, _flags + ["sat_ground_truth"], SITE)
     _rates.write_csv(SHARE / "sat_standard" / f"sat_stats_{SITE}.csv")
+    # Days that are eligible with the hours added up and not with the hours in a row, and the reverse (D-82)
+    _switches = reports.eligibility_switches(sat_days, "SAT", SITE)
+    _switches.write_csv(SHARE / "sat_standard" / f"sat_eligibility_hours_{SITE}.csv")
     with pl.Config(tbl_rows=60, tbl_cols=12, fmt_str_lengths=50):
         print(_table)
         print(_rates)

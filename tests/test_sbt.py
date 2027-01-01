@@ -357,6 +357,20 @@ def test_the_sensitivity_definitions():
     assert (blank["SBT_eligible_5h"], blank["SBT_delivered_2min_5h"]) == (False, None)                   # one change at a time
 
 
+def test_the_hours_of_the_night_can_be_added_up():
+    """D-82: half an hour of a PEEP of 12 at 01:00 breaks six hours in a row (D-81), and not six hours added up."""
+    rows = [("1 21:00", AC), ("2 01:00", {**AC, "peep_set": 12.0}), ("2 01:30", AC), ("2 09:00", PS5), ("2 10:00", PS5)]
+    main = result(*rows)
+    assert (main["is_eligible"], main["eligibility_failure_reason"]) == (False, "resp_unstable")
+    added = result(*rows, p=P.replace(sbt__eligibility_in_a_row=False))
+    assert (added["is_eligible"], added["eligible_time"], added["SBT_delivery_2min_primary"]) == (True, t("2 04:30"), 1)
+    assert not added["resp_unstable"]
+    out = sensitivity(*tables(*rows)).row(0, named=True)
+    assert (out["SBT_eligible_added_up"], out["SBT_elig_unknown_added_up"], out["SBT_delivered_2min_added_up"]) == (True, False, 1)
+    longer = [rows[0], rows[1], ("2 02:01", AC), *rows[3:]]   # 61 minutes: 5 h 59 min are left
+    assert not result(*longer, p=P.replace(sbt__eligibility_in_a_row=False))["is_eligible"]
+
+
 @pytest.mark.parametrize("lapse, eligible", [("1 11:00", True), ("1 11:01", False)])
 def test_a_paralytic_counts_as_off_24_hours_after_its_last_entry_in_the_sensitivity(lapse, eligible):
     """It lapses 12 hours after the last entry. Off from 23:00 on leaves exactly 6 hours of the night."""

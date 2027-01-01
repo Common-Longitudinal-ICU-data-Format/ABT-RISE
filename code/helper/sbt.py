@@ -192,7 +192,8 @@ def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFra
     night (D-71). Null off ventilator days.
     """
     hours, vent_day, wide = p("sbt.eligibility_hours"), pl.when("is_vent_day"), read_blank_support(wide, p)
-    out = night_eligibility(wide, days, eligible_state(p), hours)
+    in_a_row = p("sbt.eligibility_in_a_row")
+    out = night_eligibility(wide, days, eligible_state(p), hours, in_a_row)
     out = out.with_columns(  # the Excel name (3.2): the conditions never held for the hours of the YAML
         vent_day.then(pl.coalesce("eligible_time", "possible_time").is_null()).alias("no_6h_window"),
         pl.lit(None, pl.Boolean).alias("already_low_support"))
@@ -200,7 +201,7 @@ def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFra
                                 mode_without_peep=in_mode(p, "sbt.modes_without_peep"),
                                 unreadable_mode=support_unknown(p)), on=DAY, how="left")
     for name, condition in conditions(p).items():
-        alone = held_in_night(spells(wide, condition.fill_null(True)), days, hours)
+        alone = held_in_night(spells(wide, condition.fill_null(True)), days, hours, in_a_row)
         out = out.with_columns(vent_day.then(~pl.col(DAY).is_in(alone[DAY].implode())).alias(name))
 
     if not p("sbt.mode_whole_time"):
@@ -279,10 +280,12 @@ def sensitivities(wide: pl.DataFrame, eligible: pl.DataFrame, icu_days: pl.DataF
     missing_ok = rerun_rules("missing_ok", sbt__missing_values_pass=True)
     paralytic_24h = rerun_rules("paralytic_24h", paralytics_off_after(wide, p("sensitivity.paralytic_off_hours"), p))
     night_peep5 = rerun_rules("night_peep5", sbt__peep_max=p("sensitivity.peep_max"))
+    added_up = rerun_rules("added_up", sbt__eligibility_in_a_row=False)   # D-82
     trial_peep5 = delivery(wide, eligible, stricter_trial(p)).select(
         DAY, pl.col("SBT_delivery_2min_primary").alias("SBT_delivered_2min_trial_peep5"))
     return (shorter.join(missing_ok, on=DAY, validate="1:1").join(paralytic_24h, on=DAY, validate="1:1")
-            .join(night_peep5, on=DAY, validate="1:1").join(trial_peep5, on=DAY, validate="1:1"))
+            .join(night_peep5, on=DAY, validate="1:1").join(added_up, on=DAY, validate="1:1")
+            .join(trial_peep5, on=DAY, validate="1:1"))
 
 
 def stricter_trial(p: Params) -> Params:

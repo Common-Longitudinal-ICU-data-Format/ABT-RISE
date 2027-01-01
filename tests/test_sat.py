@@ -247,6 +247,36 @@ def test_five_hours_instead_of_six():
     assert (out["SAT_eligible_5h"], out["SAT_delivered_primary_5h"]) == (True, 1)
 
 
+@pytest.mark.parametrize("breaks, eligible, reached", [
+    ([("2 01:00", "2 01:10")], True, "2 04:10"),                       # 10 minutes off: 6 h 50 min of the night
+    ([("2 00:00", "2 01:00")], True, "2 05:00"),                       # one hour off: exactly 6 hours
+    ([("2 00:00", "2 00:40"), ("2 03:00", "2 03:21")], False, None),   # 61 minutes off, in two pieces
+])
+def test_the_hours_of_the_night_can_be_added_up(breaks, eligible, reached):
+    """D-82: a break no longer restarts the clock. With the hours in a row (D-81) none of these days is eligible."""
+    rows = [NIGHT[0], *(row for off, on in breaks for row in ((off, "imv", OFF), (on, "imv", PROP))), NIGHT[1]]
+    assert not result(*rows)["is_eligible"]
+    out = result(*rows, p=P.replace(sat__eligibility_in_a_row=False))
+    assert (out["is_eligible"], out["eligible_time"]) == (eligible, t(reached) if reached else None)
+
+
+def test_the_sensitivity_with_the_hours_added_up():
+    out = other_definitions(NIGHT[0], ("2 01:00", "imv", OFF), ("2 01:10", "imv", PROP), NIGHT[1], ("2 09:00", "imv", OFF), ("2 12:00", "imv", OFF))
+    assert (out["SAT_eligible_added_up"], out["SAT_elig_unknown_added_up"], out["SAT_delivered_primary_added_up"]) == (True, False, 1)
+    assert (out["SAT_eligible_5h"], out["SAT_delivered_primary_5h"]) == (False, None)   # 5 hours in a row are not there either
+
+
+def test_days_that_switch_between_the_two_rules_are_counted():
+    """D-82: ventilator days by both rules, with the reason of the main rule."""
+    days = pl.DataFrame({"is_vent_day": [True, True, True, True, False], "is_eligible": [True, False, False, False, None],
+                         "SAT_eligible_added_up": [True, True, True, False, None],
+                         "eligibility_failure_reason": [None, "too_short", "too_short", "no_sedation", "not_vent_day"]})
+    out = reports.eligibility_switches(days, "SAT", "here")
+    found = {(r["eligible_in_a_row"], r["eligible_added_up"], r["reason_in_a_row"]): r["n_days"] for r in out.iter_rows(named=True)}
+    assert found == {(True, True, "eligible"): 1, (False, True, "too_short"): 2, (False, False, "no_sedation"): 1}
+    assert (out["site"].unique().to_list(), out["trial"].unique().to_list()) == (["here"], ["SAT"])
+
+
 @pytest.mark.parametrize("lapse, eligible, unknown", [
     ("1 10:00", True, False),    # last entry at 22:00 the evening before: off from 22:00 on, for all 7 hours of the night
     ("1 11:00", True, False),    # off from 23:00 on: exactly 6 hours

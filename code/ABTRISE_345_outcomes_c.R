@@ -35,7 +35,7 @@
 #
 # SENSITIVITIES:
 #   .S       other definitions of the trials: S1 and S2 of the plan, S3 to S7 of the rules document, S9 of the PI,
-#            S10 and S11 of the team and the PI (docs/outcomes.md). S8 has a rate and no model (D-76)
+#            S10 and S11 of the team and the PI, S12 of the PI (docs/outcomes.md). S8 has a rate and no model (D-76)
 #   3.C      other rules for the end of the first ventilation, each with one change (D-74)
 #   .D       deaths only: a discharge to hospice is not a death (Analyses 4 and 5)
 #   5.C      complete rows instead of imputed covariates

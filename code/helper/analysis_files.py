@@ -49,6 +49,7 @@ SENSITIVITY = [
     Definition("SAT", "dex_off", "SAT_delivered_dex_off", "SAT_eligible_dex_off"),
     Definition("SAT", "primary_5h", "SAT_delivered_primary_5h", "SAT_eligible_5h"),
     Definition("SAT", "primary_paralytic_24h", "SAT_delivered_primary_paralytic_24h", "SAT_eligible_paralytic_24h"),
+    Definition("SAT", "primary_added_up", "SAT_delivered_primary_added_up", "SAT_eligible_added_up"),
     Definition("SAT", "modified_sedative", "SAT_delivered_modified_sedative", "SAT_eligible_sedative"),
     Definition("SAT", "or_extubated", "SAT_delivered_or_extubated", "SAT_eligible"),
     Definition("SBT", "2min_5h", "SBT_delivered_2min_5h", "SBT_eligible_5h"),
@@ -56,11 +57,13 @@ SENSITIVITY = [
     Definition("SBT", "2min_paralytic_24h", "SBT_delivered_2min_paralytic_24h", "SBT_eligible_paralytic_24h"),
     Definition("SBT", "2min_trial_peep5", "SBT_delivered_2min_trial_peep5", "SBT_eligible"),   # the eligible days of the main rule (D-72)
     Definition("SBT", "2min_night_peep5", "SBT_delivered_2min_night_peep5", "SBT_eligible_night_peep5"),
+    Definition("SBT", "2min_added_up", "SBT_delivered_2min_added_up", "SBT_eligible_added_up"),
 ]
 DEFINITIONS = PLAN + SENSITIVITY
 OTHER_ELIGIBLE = sorted({d.eligible for d in SENSITIVITY} - {d.eligible for d in PLAN})
-OTHER_UNKNOWN = ["SAT_elig_unknown_dex_off", "SAT_elig_unknown_5h", "SAT_elig_unknown_paralytic_24h", "SAT_elig_unknown_sedative",
-                 "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h", "SBT_elig_unknown_night_peep5"]
+OTHER_UNKNOWN = ["SAT_elig_unknown_dex_off", "SAT_elig_unknown_5h", "SAT_elig_unknown_paralytic_24h", "SAT_elig_unknown_added_up",
+                 "SAT_elig_unknown_sedative", "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h",
+                 "SBT_elig_unknown_night_peep5", "SBT_elig_unknown_added_up"]
 AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb"]
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]
 PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "peep_prior", "NEE_prior": "nee_prior",

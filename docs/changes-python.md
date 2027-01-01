@@ -6,7 +6,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 
 - **Part A** is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
-- **Part C** holds the PI decisions of 2027-01-01 (log, D-69 to D-80), in pull request 9. They change the main SBT rule and the outcome of Analysis 3, so the definitions version is `2027-01-01-rules-6`.
+- **Part C** holds the PI decisions of 2027-01-01 (log, D-69 to D-82), in pull request 9. They change the main SBT rule and the outcome of Analysis 3, so the definitions version is `2027-01-01-rules-7`.
 
 How to review one change: read its row in the table, open the function named under "Where", then run the test.
 
@@ -109,6 +109,7 @@ R, V and S are the numbers of the work list for this follow-up. P1 to P3 are dec
 | C7 | S8 has a rate and no model | R only | D-76 |
 | C9 | Dexmedetomidine may keep running during an SAT. The sensitivity is the reverse | definition | D-78 |
 | C10 | A dose charted without /kg uses any weight of the patient, and the median weight of the site when there is none | definition | D-79, D-80 |
+| C11 | The six eligible hours must be in a row: final. A sensitivity adds them up, and two tables count the days that differ | definition (confirmed), sensitivity (added) | D-81, D-82 |
 | C8 | Each rule says why, with the PubMed ID of its source. The search for stretches no longer sorts the table on every call | comments, robustness | none |
 
 ## 2. Map of the pipeline
@@ -130,7 +131,7 @@ New modules since `0882f68`: `comorbidity.py`, `first_extubation.py` (part C), `
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-6`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-7`: never pool results of two versions.
 
 - Step 01 now reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
 - Part B changes step 01 again: cohort (R13), ventilator days (R6), devices (V2), limits (V6) and Charlson (V7).
@@ -186,6 +187,7 @@ Part B:
 | `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_paralytic_24h` | 0/1 | The days that are still unknown with that limit | new, P3 |
 | `SBT_delivered_2min_trial_peep5` | 0/1 | The SBT when the trial needs a PEEP of at most 5, on the eligible days of the main rule (`SBT_eligible`) | new, C4. Replaces the `*_peep5` columns of P7 |
 | `SBT_eligible_night_peep5`, `SBT_delivered_2min_night_peep5`, `SBT_elig_unknown_night_peep5` | 0/1 | The SBT when the night needs a PEEP of at most 5 | new, C4 |
+| `SAT_eligible_added_up`, `SAT_elig_unknown_added_up`, `SAT_delivered_primary_added_up`, `SBT_eligible_added_up`, `SBT_elig_unknown_added_up`, `SBT_delivered_2min_added_up` | 0/1 | Both trials when the six eligible hours of the night are added up | new, C11 |
 | `SBT_eligible`, `SBT_elig_unknown`, every `SBT_delivered_*` | as now | Other values: C1, C2 and C3 change the main rule | values, C1 to C3 |
 | `SAT_eligible_sedative`, `SAT_delivered_modified_sedative` | 0/1 | Only eligible days with a sedative in the night (`opioid_only` is false) | new, S |
 | `SAT_delivered_or_extubated` | 0/1 | Primary SAT, or extubated within 30 minutes after all drugs stopped | new, S |
@@ -236,6 +238,7 @@ Part B:
 | `SBT_prop_final_30min`, `SBT_prop_final_2min_5h`, `SBT_prop_final_2min_missing_ok` | 0 to 1 | The same for the SBT | new, R5, R9, R11 |
 | `SAT_prop_final_primary_paralytic_24h`, `SBT_prop_final_2min_paralytic_24h` | 0 to 1 | The same with the 24-hour limit for a paralytic | new, P3 |
 | `SBT_prop_final_2min_trial_peep5`, `SBT_prop_final_2min_night_peep5` | 0 to 1 | The same for the two PEEP sensitivities | new, C4. Replace `SBT_prop_final_2min_peep5` |
+| `SAT_prop_final_primary_added_up`, `SBT_prop_final_2min_added_up` | 0 to 1 | The same with the eligible hours added up | new, C11 |
 | `imv_outcome` | text | How the first ventilation ended, as step 01 found it: extubated, tracheostomy, died on ventilator, discharged on ventilator, end not charted | new, C5 |
 | `A3_ending` | text | The ending that Analysis 3 uses (C5) | new, C5 |
 | `A3_event`, `A3_time`, `A3_extubation_cancelled` | text, days, true/false | extubated, competing or censored; its time from the intubation; and whether the first extubation does not count | new, C5 |
@@ -944,6 +947,17 @@ Python still writes `SAT_delivered_or_extubated` and its proportion. R no longer
 - **Switch:** `medications.impute_missing_weight: false` gives no stand-in. `medications.weight_fallbacks` holds the order. `medications.weight_max_age_days` is gone.
 - **Columns:** none in the analysis files. `dose_conversion_counts_<site>.csv` has two more: `n_rows_median_weight` and `n_hospitalizations_median_weight`. Please look at them after a run: when they are not small, the screen should be run both ways.
 - **Test:** `test_cohort.py`: `test_weight_for_the_dose_conversion`, `test_a_patient_without_any_weight_gets_the_median_weight_of_the_cohort`.
+
+### C11. Six hours in a row, and the same hours added up
+
+- **Before:** the conditions had to hold for 6 hours in a row in the night. The notes of one meeting said "added up", and nothing in the code could answer how many days that would change.
+- **Now:** in a row is final, as the analysis plan and the rules document say (D-81). A new sensitivity, `added_up`, adds up the stretches of the night in which the conditions hold: 6 hours in all are enough (D-82). It is S12 in R.
+- **What differs:** the night is 7 hours, so both rules allow one hour that fails. In a row, that hour lies at the start or the end of the night. Added up, it can lie anywhere, so one stray value at 01:00 no longer fails the day.
+- **Why:** PI, 2027-01-01, before any result. No trial or guideline sets a night rule of either kind; the log has the sources.
+- **Where:** `trials.py`: `held_in_night` and `night_eligibility` take `in_a_row`. With the hours added up, `eligible_time` is the time at which their sum reaches 6 hours. `sat.py` and `sbt.py`: the sensitivity `added_up` runs the same rules with `eligibility_in_a_row` false. For the SBT the flags of one condition alone (`resp_unstable`, `hemo_unstable`) follow the same rule, and full support is checked before that `eligible_time`.
+- **Switch:** `sat.eligibility_in_a_row` and `sbt.eligibility_in_a_row`. They must be true: the run stops otherwise, because the sensitivity is the other rule.
+- **Columns:** File 1 has six more and File 2 two more (section 2). New tables `sat_eligibility_hours_<site>.csv` and `sbt_eligibility_hours_<site>.csv`: ventilator days by `eligible_in_a_row`, `eligible_added_up` and `reason_in_a_row`. On a day that switches, `too_short` means a break of the sedation or of the ventilation, and `resp_unstable` or `hemo_unstable` names the SBT condition that broke the hours.
+- **Test:** `test_sat.py`: `test_the_hours_of_the_night_can_be_added_up`, `test_the_sensitivity_with_the_hours_added_up`, `test_days_that_switch_between_the_two_rules_are_counted`. `test_sbt.py`: `test_the_hours_of_the_night_can_be_added_up`. `test_analysis_files.py`: `test_the_hours_added_up_have_their_columns_in_both_files`.
 
 ## 9. Open points
 

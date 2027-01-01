@@ -131,7 +131,7 @@ def eligibility(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFra
     for pain, so these days are also reported on their own. It describes the night only: a sedative
     that starts later and is then stopped can still make a modified SAT (D-26).
     """
-    out = night_eligibility(wide, days, eligible_state(p), p("sat.eligibility_hours"))
+    out = night_eligibility(wide, days, eligible_state(p), p("sat.eligibility_hours"), p("sat.eligibility_in_a_row"))
     night = any_in_night(wide, days, has_paralytics=running(p, "paralytics"),
                          _sedation=running(p, *SEDATION), sedative_ran=running(p, "sedatives"))
     why = (
@@ -257,6 +257,7 @@ def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame
     shorter = rerun_rules("5h", "SAT_delivered_primary_5h", sat__eligibility_hours=p("sensitivity.eligibility_hours"))
     paralytic_24h = rerun_rules("paralytic_24h", "SAT_delivered_primary_paralytic_24h",
                                 paralytics_off_after(wide, p("sensitivity.paralytic_off_hours"), p))
+    added_up = rerun_rules("added_up", "SAT_delivered_primary_added_up", sat__eligibility_in_a_row=False)   # D-82
     eligible_with_sedative = pl.col("is_eligible") & pl.col("sedative_ran")
     delivered_or_extubated = (pl.col("SAT_primary_delivery") == 1) | extubated_after_stop(wide, days, p)
     same_days = days.select(
@@ -265,7 +266,7 @@ def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame
         pl.when(eligible_with_sedative).then("SAT_modified_delivery").alias("SAT_delivered_modified_sedative"),
         pl.when("is_eligible").then(delivered_or_extubated.cast(pl.Int8)).alias("SAT_delivered_or_extubated"))
     out = dex_off
-    for other in (shorter, paralytic_24h, same_days):
+    for other in (shorter, paralytic_24h, added_up, same_days):
         out = out.join(other, on=DAY, validate="1:1")
     return out
 

@@ -22,6 +22,16 @@ def other_definitions(trial):
     return {**dict.fromkeys(flags), **dict.fromkeys(marks, False)}
 
 
+def test_the_hours_added_up_have_their_columns_in_both_files():
+    """D-82: S12, for both trials."""
+    sat = [sat_day(eligible=False, SAT_eligible_added_up=True, SAT_delivered_primary_added_up=1)]
+    sbt = [sbt_day(eligible=False, SBT_eligible_added_up=True, SBT_delivered_2min_added_up=0, SBT_elig_unknown_added_up=False)]
+    f1, f2 = build(sat, sbt)
+    assert (f1["SAT_eligible_added_up"].item(), f1["SBT_eligible_added_up"].item(), f1["SBT_elig_unknown_added_up"].item()) == (1, 1, 0)
+    row = f2.row(0, named=True)
+    assert (row["SAT_prop_final_primary_added_up"], row["SBT_prop_final_2min_added_up"]) == (1, 0)
+
+
 def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=None, outcome=0, **extra):
     row = {"hospitalization_id": hosp, "hosp_id_icu_day": f"{hosp}_{day}", "is_vent_day": vent,
            "vent_day": day if vent else None, "icu_day": day, "icu_day_date": date(2020, 1, day),

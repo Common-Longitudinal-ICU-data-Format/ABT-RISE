@@ -147,6 +147,7 @@ In `output_to_share/`, `<site>` is your `site_name`:
 | `dose_conversion_counts_<site>.csv`, `medication_units_<site>.csv`, `dose_entry_gaps_<site>.csv` | Medication checks |
 | `diagnosis_code_formats_<site>.csv`, `analysis_files_columns_<site>.csv` | Diagnosis formats, and how complete each analysis column is |
 | `before_eligibility_<site>.csv` | What happened before a patient was first eligible for an SAT or SBT |
+| `sat_eligibility_hours_<site>.csv`, `sbt_eligibility_hours_<site>.csv` | Ventilator days that are eligible with the six hours in a row, with the six hours added up, or with both |
 | `a3_endings_<site>.csv`, `a3_death_records_<site>.csv`, `a3_trials_followed_<site>.csv`, `a3_reintubation_<site>.csv` | How the first ventilation ended, the limits of the death records, what followed a trial, and reintubation after the first extubation (Analysis 3) |
 | `export_metadata_<site>.json` | Code version, settings and run time |
 | `sat_standard/`, `sbt_both_stabilities/` | Table 1, rates per hospital and agreement with the flowsheet. For the SBT also `sbt_rule_counts_<site>.csv`: the days that each rule for the modes and the PEEP moves |

@@ -39,26 +39,32 @@ def spells(wide: pl.DataFrame, condition: pl.Expr) -> pl.DataFrame:
                       rows.filter("_last").select(pl.col("_next").alias("end"))], how="horizontal")
 
 
-def held_in_night(held: pl.DataFrame, days: pl.DataFrame, hours: float) -> pl.DataFrame:
-    """First time in the night at which the condition had held for `hours`, per ventilator day."""
-    start, end = pl.max_horizontal("start", "night_start"), pl.min_horizontal("end", "night_end")
-    return (
-        days.filter("is_vent_day").select(ID, DAY, "night_start", "night_end").join(held, on=ID)
-        .filter(end - start >= minutes(60 * hours))
-        .group_by(DAY).agg((start.min() + minutes(60 * hours)).alias("eligible_time"))
-    )
+def held_in_night(held: pl.DataFrame, days: pl.DataFrame, hours: float, in_a_row: bool = True) -> pl.DataFrame:
+    """First time in the night at which the condition had held for `hours`, per ventilator day.
+
+    in_a_row (D-81): in one stretch, so a break restarts the clock. Otherwise the stretches of the night
+    are added up (D-82, the sensitivity added_up), and the time is that at which their sum reaches the hours.
+    """
+    start, end, needed = pl.max_horizontal("start", "night_start"), pl.min_horizontal("end", "night_end"), minutes(60 * hours)
+    in_night = days.filter("is_vent_day").select(ID, DAY, "night_start", "night_end").join(held, on=ID)
+    if in_a_row:
+        return in_night.filter(end - start >= needed).group_by(DAY).agg((start.min() + needed).alias("eligible_time"))
+    pieces = in_night.select(DAY, start.alias("start"), end.alias("end")).filter(pl.col("end") > pl.col("start")).sort(DAY, "start")
+    total = (pl.col("end") - pl.col("start")).cum_sum().over(DAY)
+    return (pieces.with_columns(total.alias("_total")).filter(pl.col("_total") >= needed)
+            .group_by(DAY, maintain_order=True).agg((pl.col("end") - (pl.col("_total") - needed)).first().alias("eligible_time")))
 
 
-def night_eligibility(wide: pl.DataFrame, days: pl.DataFrame, state: pl.Expr, hours: float) -> pl.DataFrame:
+def night_eligibility(wide: pl.DataFrame, days: pl.DataFrame, state: pl.Expr, hours: float, in_a_row: bool = True) -> pl.DataFrame:
     """Adds eligible_time, is_eligible and is_indeterminate from a row state that is true, false or null (not known).
 
-    Eligible: the state is known to hold for `hours` in a row inside the night, first at eligible_time.
+    Eligible: the state is known to hold for `hours` inside the night, in a row or added up, first at eligible_time.
     Indeterminate: not eligible, but it would be if every row that is not known held.
     Its hours would first be reached at possible_time.
     Otherwise the day is not eligible, whatever the missing values were.
     """
-    known = held_in_night(spells(wide, state.fill_null(False)), days, hours)
-    possible = held_in_night(spells(wide, state.fill_null(True)), days, hours).rename({"eligible_time": "possible_time"})
+    known = held_in_night(spells(wide, state.fill_null(False)), days, hours, in_a_row)
+    possible = held_in_night(spells(wide, state.fill_null(True)), days, hours, in_a_row).rename({"eligible_time": "possible_time"})
     eligible = pl.col("eligible_time").is_not_null()
     return days.join(known, on=DAY, how="left").join(possible, on=DAY, how="left").with_columns(
         eligible.alias("is_eligible"),

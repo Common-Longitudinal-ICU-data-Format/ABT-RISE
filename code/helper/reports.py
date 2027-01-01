@@ -124,6 +124,20 @@ def before_eligibility(days: pl.DataFrame, cohort: pl.DataFrame, trial: str) -> 
         pl.lit(trial.upper()).alias("trial"), "event", "hospitalizations")
 
 
+def eligibility_switches(days: pl.DataFrame, trial: str, site: str) -> pl.DataFrame:
+    """D-82. Ventilator days by whether they are eligible with the hours in a row and with the hours added up.
+
+    reason_in_a_row says why the day is not eligible in the main rule. On a day that switches, `too_short` means
+    a break of the sedation or of the ventilation, and for the SBT `resp_unstable` or `hemo_unstable` names the
+    condition that broke the hours. Counts only, for the shared folder.
+    """
+    groups = [pl.col("is_eligible").alias("eligible_in_a_row"), pl.col(f"{trial}_eligible_added_up").alias("eligible_added_up"),
+              pl.col("eligibility_failure_reason").fill_null("eligible").alias("reason_in_a_row")]
+    return (days.filter("is_vent_day").group_by(groups).agg(pl.len().alias("n_days"))
+            .select(pl.lit(site).alias("site"), pl.lit(trial).alias("trial"), pl.all())
+            .sort("eligible_in_a_row", "eligible_added_up", "reason_in_a_row", descending=[True, True, False]))
+
+
 def agreement(days: pl.DataFrame, flags: list[str], reference: str) -> pl.DataFrame:
     """Each delivery flag against the flowsheet label on eligible days. The R step adds the confidence intervals."""
     rows, sub = [], days.filter("is_eligible")

@@ -138,6 +138,9 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
 
     _counts = rules.rule_counts(sbt_days, SITE)
     _counts.write_csv(_out / f"sbt_rule_counts_{SITE}.csv")
+    # Days that are eligible with the hours added up and not with the hours in a row, and the reverse (D-82)
+    _switches = reports.eligibility_switches(sbt_days, "SBT", SITE)
+    _switches.write_csv(_out / f"sbt_eligibility_hours_{SITE}.csv")
     with pl.Config(tbl_rows=20, fmt_str_lengths=120):
         print(_counts)
 
