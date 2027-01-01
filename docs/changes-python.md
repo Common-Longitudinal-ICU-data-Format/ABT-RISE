@@ -54,13 +54,13 @@ Contents: [summary](#1-summary) · [pipeline map](#2-map-of-the-pipeline) · [wh
 | A17 | Flowsheet: screen done and number of deliveries per day | definition (added) | D-55 |
 | A18 | Mode name, discharge category and diagnosis format are matched in lower case | bug fix | none |
 | A19 | Local time is right on shifted dates; outcomes use elapsed time | bug fix | D-50, D-51 |
-| A20 | SOFA is calculated in batches | robustness | D-56 |
+| A20 | SOFA is calculated in batches, in its own step 02b | robustness | D-56 |
 | A21 | New shared table: how long doses go without a newer entry | robustness | DEV-18 |
 | A22 | The settings check refuses other VFD-28 limits | robustness | none |
 
 ### Part B: this follow-up
 
-R, V and S are the numbers of the work list for this follow-up. P1 and P2 are decisions of the PI of 2026-12-31.
+R, V and S are the numbers of the work list for this follow-up. P1 to P3 are decisions of the PI of 2026-12-31. P4 came from a check of what JHU needs.
 
 | Id | Change | Kind | Log |
 |---|---|---|---|
@@ -86,6 +86,8 @@ R, V and S are the numbers of the work list for this follow-up. P1 and P2 are de
 | S | Sensitivity versions of the SAT | definition (added) | D-57 |
 | P1 | A paralytic whose entries ended without a charted stop: the day is unknown, not eligible | definition | DEV-27 |
 | P2 | Three groups for waking up within 4 hours after an SAT | definition | DEV-28 |
+| P3 | Sensitivity: a paralytic without a charted stop counts as off 24 hours after its last entry | definition (added) | D-63 |
+| P4 | A row without its time is left out. Times in nanoseconds are tested in a full run | bug fix | D-64 |
 
 ## 2. Map of the pipeline
 
@@ -95,9 +97,10 @@ Every step is a marimo file with little logic. The rules are in `code/helper/`, 
 |---|---|---|---|---|
 | 01 `01_cohort.py` | The nine CLIF tables listed in `clif_tables` of the YAML | `cohort`, `cohort_days`, `imv_episodes`, `resp_waterfall_cohort`, `vitals_cohort`, `labs_cohort`, `meds_cohort`, `assessments_cohort`, and `clif_cohort/` for SOFA | Flow diagrams of cohort and ventilator days, audit and unit tables, `export_metadata` | `cohort.py`, `cohort_tables.py`, `elements.py`, `comorbidity.py`, `localtime.py` |
 | 02 `02_wide_dataset.py` | The files of step 01 | `wide_dataset`: one row per charted time, plus a row for a lapse that falls between charted times | `dose_entry_gaps.csv` | `wide.py`, `trial_contract.py` |
-| 03 `03_sat.py` | `cohort`, `cohort_days`, `wide_dataset`, `assessments_cohort`, `clif_cohort/` | `sat_standard/sat_day_level`: one row per calendar day | SAT flow diagram, Table 1, rates, agreement | `sat.py`, `trials.py`, `sofa.py` |
-| 04 `04_sbt_both.py` | As step 03, without `clif_cohort/`, plus the day file of step 03 | `sbt_both_stabilities/sbt_day_level` | The same for SBT | `sbt.py`, `trials.py`, `trial_contract.py` |
-| 05 `05_analysis_dataset.py` | `cohort`, both day files, `wide_dataset`, `resp_waterfall_cohort`, `clif_cohort/` | `analysis/file1_person_period`, `analysis/file2_hospitalization_level`, `analysis/imv_states` | `analysis_files_columns_<site>.csv` | `analysis_files.py`, `sofa.py` |
+| 02b `02b_sofa.py` | `cohort`, `cohort_days`, `clif_cohort/` | `sofa_days`, `sofa_first_hours` | nothing | `sofa.py` |
+| 03 `03_sat.py` | `cohort`, `cohort_days`, `wide_dataset`, `assessments_cohort`, `sofa_days` | `sat_standard/sat_day_level`: one row per calendar day | SAT flow diagram, Table 1, rates, agreement | `sat.py`, `trials.py` |
+| 04 `04_sbt_both.py` | As step 03, without `sofa_days`, plus the day file of step 03 | `sbt_both_stabilities/sbt_day_level` | The same for SBT | `sbt.py`, `trials.py`, `trial_contract.py` |
+| 05 `05_analysis_dataset.py` | `cohort`, both day files, `wide_dataset`, `resp_waterfall_cohort`, `sofa_first_hours` | `analysis/file1_person_period`, `analysis/file2_hospitalization_level`, `analysis/imv_states` | `analysis_files_columns_<site>.csv` | `analysis_files.py` |
 
 Private files are parquet. Steps 03 and 04 also put a copy of their day file under `output_phi/analysis/` for R.
 
@@ -105,13 +108,14 @@ New modules since `0882f68`: `comorbidity.py`, `localtime.py`, `sofa.py` and `tr
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2026-12-31-rules-2`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2026-12-31-rules-3`: never pool results of two versions.
 
 - Step 01 now reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
 - Part B changes step 01 again: cohort (R13), ventilator days (R6), devices (V2), limits (V6) and Charlson (V7).
 - Keep earlier results in another folder. Numbers from before and after are not comparable.
 - Sites with shifted dates (MIMIC) need this most: their summer nights were read one hour late (A19).
-- Low memory: set `sofa_batch_size` in `clif_config.json` below 10000. It is optional, and the template does not list it.
+- Step 02b is new. It calculates SOFA, which steps 03 and 05 then read. `run_all.sh` and `run_all.ps1` run it.
+- Low memory: set `sofa_batch_size` in `clif_config.json` below 10000, and go on from step 02b.
 
 After any code change, run `uv run python code/helper/sync_docs.py`. It refreshes the line numbers in the YAML and in the crosswalk, and a test fails when they are old.
 
@@ -155,6 +159,8 @@ Part B:
 | `SAT_eligible_dex_ok`, `SAT_delivered_dex_ok` | 0/1 | Dexmedetomidine may keep running, and does not make a day eligible | new, R1 |
 | `SAT_eligible_5h`, `SAT_delivered_primary_5h`, `SBT_eligible_5h`, `SBT_delivered_2min_5h` | 0/1 | 5 hours in a row instead of 6 | new, R9 |
 | `SBT_eligible_missing_ok`, `SBT_delivered_2min_missing_ok` | 0/1 | The Excel rule: a value never charted passes | new, R11 |
+| `SAT_eligible_paralytic_24h`, `SAT_delivered_primary_paralytic_24h`, `SBT_eligible_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | 0/1 | A paralytic without a charted stop counts as off 24 hours after its last entry | new, P3 |
+| `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_paralytic_24h` | 0/1 | The days that are still unknown with that limit | new, P3 |
 | `SAT_eligible_sedative`, `SAT_delivered_modified_sedative` | 0/1 | Only eligible days with a sedative in the night (`opioid_only` is false) | new, S |
 | `SAT_delivered_or_extubated` | 0/1 | Primary SAT, or extubated within 30 minutes after all drugs stopped | new, S |
 | `NEE_prior_mean`, `NEE_prior_max` | number | Mean and maximum NEE of the day before | new, V5 |
@@ -202,6 +208,7 @@ Part B:
 | `death_28d_deaths_only`, `VFD_28_deaths_only`, `death_28d_linked_deaths_only`, `VFD_28_linked_deaths_only` | as the column without the suffix | The same outcome when hospice is a live discharge | new, R10 |
 | `SAT_prop_final_dex_ok`, `SAT_prop_final_primary_5h`, `SAT_prop_final_modified_sedative`, `SAT_prop_final_or_extubated` | 0 to 1 | Proportion for each SAT sensitivity, over its own eligible days | new, R1, R9, S |
 | `SBT_prop_final_30min`, `SBT_prop_final_2min_5h`, `SBT_prop_final_2min_missing_ok` | 0 to 1 | The same for the SBT | new, R5, R9, R11 |
+| `SAT_prop_final_primary_paralytic_24h`, `SBT_prop_final_2min_paralytic_24h` | 0 to 1 | The same with the 24-hour limit for a paralytic | new, P3 |
 
 The new definitions have no proportion before each day, no landmark column and no 28-day column. `days_to_death_linked` stays the time of the death itself. It is empty for a patient sent to hospice without a recorded death, also when `death_28d_linked` is 1.
 
@@ -444,12 +451,12 @@ The search for a trial and the outcome window have different ends. The search en
 - **Columns:** at a site with shifted dates, almost all. Elsewhere only outcomes that span a clock change.
 - **Test:** `test_localtime.py`. `test_cohort.py`: `test_a_summer_night_is_the_same_on_shifted_dates`.
 
-### A20. SOFA in batches
+### A20. SOFA in batches, in its own step
 
-- **Before:** clifpy got all patients at once and could run out of memory.
-- **Now:** about 10,000 hospitalizations at a time, in batches of nearly equal size. The score is the same.
-- **Why:** memory at large sites (D-56).
-- **Where:** `sofa.py`: `worst_sofa`, used in steps 03 and 05.
+- **Before:** clifpy got all patients at once, inside steps 03 and 05, with the large tables of those steps still in memory. It could run out of memory.
+- **Now:** step 02b calculates SOFA, about 10,000 hospitalizations at a time, in batches of nearly equal size. It prints a line after each batch. Steps 03 and 05 read its two files, and stop when a file belongs to another cohort. The score is the same.
+- **Why:** memory at large sites (D-56). The batches and the step come from the branch `JHU_Hot_Fix`, which was made for the run at JHU.
+- **Where:** `02b_sofa.py` (new). `sofa.py`: `worst_sofa`, `read_sofa`.
 - **Switch:** a very large `sofa_batch_size` in `clif_config.json`.
 - **Columns:** none.
 - **Test:** `test_sofa.py`: `test_batches_are_even_and_give_the_result_of_one_run`.
@@ -703,10 +710,29 @@ Labels only, no value changes. In Python (`reports.py`: `TABLE1`, `table1`) the 
 - **Columns:** new `awakening_group`, and the values of `awakening_4h`.
 - **Test:** `test_sat.py`: `test_three_groups_four_hours_after_the_stop`.
 
+### P3. A 24-hour limit for a paralytic, as a sensitivity
+
+- **Before:** the main rule (P1) only. Eligibility stays unknown until the next entry of the drug, however long that takes.
+- **Now:** the main rule is the same. The new sensitivity `paralytic_24h` counts the drug as off 24 hours after its last entry, for SAT and SBT. Between 12 and 24 hours eligibility is unknown there too.
+- **Why:** PI decision of 2026-12-31 (D-63). No study gives a limit. At a site that charts no stops for paralytics the main rule leaves out many days, and this shows whether they matter.
+- **Where:** `sat.py`: `paralytics_off_after` writes the dose 0 from that time on, and `sensitivities` of `sat.py` and `sbt.py` run the same functions on that table. The 24 hours end at their exact time, also between two charted rows.
+- **Switch:** `sensitivity.paralytic_off_hours` must stay 24, because the column names end in `_paralytic_24h`.
+- **Test:** `test_sat.py` and `test_sbt.py`: `test_a_paralytic_counts_as_off_24_hours_after_its_last_entry_in_the_sensitivity`. `test_sat.py`: `test_a_paralytic_that_is_given_again_runs_again_in_the_sensitivity`.
+
+### P4. Rows without a time, and times in nanoseconds
+
+- **Before:** step 01 stopped with "invalid or out-of-range datetime" when some charted rows have no time. We found this on synthetic data. Two earlier fixes were lost in the rework: `b8b65f6` left out these rows in step 05, and `a213a1c` on the branch `JHU_Hot_Fix` read a death time in nanoseconds.
+- **Now:** step 01 leaves out a row without its time in `adt`, `respiratory_support`, `vitals`, `labs`, `medication_admin_continuous` and `patient_assessments`. The audit counts the rows first. Every time is read in microseconds, whatever unit the site stores.
+- **Why:** a row without a time cannot be placed in the stay (D-64).
+- **Where:** `elements.py`: `ROW_TIME`, `usable`, `standardize`. `01_cohort.py`: the source rows for SOFA.
+- **Switch:** none.
+- **Columns:** none. A full run on synthetic data with all times in nanoseconds and with added rows without a time gives the same files as the run without them.
+- **Test:** `test_elements.py`: `test_a_row_without_its_time_is_left_out_and_counted`, `test_times_in_nanoseconds_become_microseconds`.
+
 ### Small changes outside the work list
 
 - `awakening` in `sat.py` adds `RASS_charted`. Without any RASS charted until the end of the first ventilation, "not awake" only means that nobody wrote it down. R summarizes awakening only for patients with a charted RASS (D-61).
-- `versions.py` (new): steps 01 to 05 write the version of the definitions into `cohort`, `wide_dataset`, the two day files, File 1 and File 2. Each step, and R, refuses a file of another version. Before, a step that was not run again could mix two sets of rules. Test: `test_versions.py`.
+- `versions.py` (new): steps 01 to 05 write the version of the definitions into `cohort`, `wide_dataset`, the two SOFA files, the two day files, File 1 and File 2. Each step, and R, refuses a file of another version. Before, a step that was not run again could mix two sets of rules. Test: `test_versions.py`.
 - `without_nan` in `elements.py` reads a value that is not a number (NaN) as missing, also in the source files for SOFA. In polars a NaN is larger than any number, so it read as a running dose or an awake patient. Test: `test_elements.py`: `test_a_value_that_is_not_a_number_is_no_value`.
 - Table 1 of steps 03 and 04 has a column for the days with unknown eligibility. They were among the ineligible days.
 - `with_missing_columns` in `elements.py` adds columns that a site does not have, now also to the copy of the assessments that SOFA reads. Robustness.
@@ -721,18 +747,17 @@ Two errors of commit `2e8538f` with a recorded death time are corrected in part 
 
 ## 8. Open points
 
-The PI decided three earlier points on 2026-12-31: dexmedetomidine must stop (R1), the search for a trial starts when the 6 hours are complete, 04:00 at the earliest (R14), and a dose is carried 12 hours (R2).
+The PI decided four earlier points on 2026-12-31: dexmedetomidine must stop (R1), the search for a trial starts when the 6 hours are complete, 04:00 at the earliest (R14), a dose is carried 12 hours (R2), and a paralytic without a charted stop has no time limit in the main rule (P1) and one of 24 hours in a sensitivity (P3).
 
 For the PI:
 
-1. **How long a paralytic stays unknown (P1).** The code waits for the next entry of the drug, however long that takes. A limit would keep more days in, but no study gives one. Two independent reviews advise a limit of 24 hours after the last entry: one as the main rule, the other as a sensitivity beside the present rule. The number of unknown days at each site shows whether it matters.
-2. **The rules document.** Its rule 1 says that dexmedetomidine may keep running. It needs the decision of 2026-12-31.
+1. **The rules document.** Its rule 1 says that dexmedetomidine may keep running. It needs the decision of 2026-12-31.
 
 For the study team and the sites:
 
-3. **Carry of a dose (R2).** `dose_entry_gaps.csv` of each site shows whether 12 hours suits its charting.
-4. **T-piece (A8).** Each site must check how it charts a T-piece. As a device it also ends the ventilation after 30 minutes (D-34).
-5. **Trach collar in the first 24 hours (V2).** It still excludes the patient, also without a charted tracheostomy. A T-piece trial charted as a trach collar on the first day therefore removes the patient (DEV-24).
+2. **Carry of a dose (R2).** `dose_entry_gaps.csv` of each site shows whether 12 hours suits its charting.
+3. **T-piece (A8).** Each site must check how it charts a T-piece. As a device it also ends the ventilation after 30 minutes (D-34).
+4. **Trach collar in the first 24 hours (V2).** It still excludes the patient, also without a charted tracheostomy. A T-piece trial charted as a trach collar on the first day therefore removes the patient (DEV-24).
 6. **Site data.** The rules of part B have not run on site data. Look at the flow diagrams and at the number of unknown SBT days first.
 
 About the code:

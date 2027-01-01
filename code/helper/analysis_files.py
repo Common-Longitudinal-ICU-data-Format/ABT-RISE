@@ -35,19 +35,22 @@ PLAN = [
     Definition("SBT", "2min", "SBT_delivery_2min_primary", "SBT_eligible"),
     Definition("SBT", "5min", "SBT_delivery_5min_secondary", "SBT_eligible"),
 ]
-# Sensitivity definitions (docs/outcomes.md). The day files hold the last six under their File 1 names.
+# Sensitivity definitions (docs/outcomes.md). The day files hold all but the first under their File 1 names.
 SENSITIVITY = [
     Definition("SBT", "30min", "SBT_delivery_30min", "SBT_eligible"),
     Definition("SAT", "dex_ok", "SAT_delivered_dex_ok", "SAT_eligible_dex_ok"),
     Definition("SAT", "primary_5h", "SAT_delivered_primary_5h", "SAT_eligible_5h"),
+    Definition("SAT", "primary_paralytic_24h", "SAT_delivered_primary_paralytic_24h", "SAT_eligible_paralytic_24h"),
     Definition("SAT", "modified_sedative", "SAT_delivered_modified_sedative", "SAT_eligible_sedative"),
     Definition("SAT", "or_extubated", "SAT_delivered_or_extubated", "SAT_eligible"),
     Definition("SBT", "2min_5h", "SBT_delivered_2min_5h", "SBT_eligible_5h"),
     Definition("SBT", "2min_missing_ok", "SBT_delivered_2min_missing_ok", "SBT_eligible_missing_ok"),
+    Definition("SBT", "2min_paralytic_24h", "SBT_delivered_2min_paralytic_24h", "SBT_eligible_paralytic_24h"),
 ]
 DEFINITIONS = PLAN + SENSITIVITY
 OTHER_ELIGIBLE = sorted({d.eligible for d in SENSITIVITY} - {d.eligible for d in PLAN})
-OTHER_UNKNOWN = ["SAT_elig_unknown_dex_ok", "SAT_elig_unknown_5h", "SAT_elig_unknown_sedative", "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok"]
+OTHER_UNKNOWN = ["SAT_elig_unknown_dex_ok", "SAT_elig_unknown_5h", "SAT_elig_unknown_paralytic_24h", "SAT_elig_unknown_sedative",
+                 "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h"]
 AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb"]
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]
 PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "peep_prior", "NEE_prior": "nee_prior",

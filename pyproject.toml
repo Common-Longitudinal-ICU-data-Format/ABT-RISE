@@ -3,6 +3,7 @@ name = "abt-rise"
 version = "0.1.0"
 description = "Awakening and Breathing Trial Rule-based ICU Signature from EHR: a federated CLIF study"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "clifpy>=3.0.1",

@@ -337,6 +337,16 @@ def test_the_sensitivity_definitions():
     assert (blank["SBT_eligible_5h"], blank["SBT_delivered_2min_5h"]) == (False, None)                   # one change at a time
 
 
+@pytest.mark.parametrize("lapse, eligible", [("1 11:00", True), ("1 11:01", False)])
+def test_a_paralytic_counts_as_off_24_hours_after_its_last_entry_in_the_sensitivity(lapse, eligible):
+    """It lapses 12 hours after the last entry. Off from 23:00 on leaves exactly 6 hours of the night."""
+    wide, days = tables(("1 09:00", {**AC, "rocuronium": 5.0}), (lapse, AC), ("2 09:00", PS5), ("2 10:00", PS5))
+    out = rules.sensitivities(wide, days, P).row(0, named=True)
+    assert (out["SBT_eligible_paralytic_24h"], out["SBT_elig_unknown_paralytic_24h"]) == (eligible, not eligible)
+    assert out["SBT_delivered_2min_paralytic_24h"] == (1 if eligible else None)
+    assert (out["SBT_eligible_5h"], out["SBT_elig_unknown_5h"]) == (False, True)
+
+
 def test_consort_adds_up():
     made = [result(*night(AC), ("2 09:00", PS5), ("2 10:00", AC)), result(*night(AC)), result(*night(PS5)),
             result(*night({**AC, "nee": 1.0})), result(*night(AC), vent_day=False)]

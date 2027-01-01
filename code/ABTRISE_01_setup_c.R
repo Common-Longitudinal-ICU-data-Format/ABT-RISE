@@ -134,14 +134,15 @@ export_png <- function(plot_obj, subfolder, filename, width = 10, height = 6) {
 # models.R      fit_model(): one way to fit, pool and record every model
 # imputation.R  multiple imputation of missing covariates
 # flowsheet.R   coverage and alternative references of Analysis 2
+# agreement.R   metrics, bootstrap and jackknife of Analysis 2
 # outcomes.R    sensitivities beyond the plan
 
-for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R"))
+for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R", "agreement.R"))
   source(here::here("code", "helper", helper))
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2026-12-31-rules-2"
+SPEC_VERSION <- "2026-12-31-rules-3"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette

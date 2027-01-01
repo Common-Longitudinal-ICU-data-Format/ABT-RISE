@@ -9,6 +9,7 @@ source("code/helper/models.R")
 source("code/helper/outcomes.R")
 SPEC_VERSION <- "test"
 source("code/helper/flowsheet.R")
+source("code/helper/agreement.R")
 set.seed(20261230)
 
 # ---- 600 patients in 20 hospitals ----------------------------------------------
@@ -164,12 +165,14 @@ stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L)), identical(days$
           nrow(known_days(days)) == 4)
 
 # A definition with other eligible days leaves out its own unknown days. The other trial keeps those of its primary definition.
-only_day <- function(day) as.integer(1:7 == day)
-marks <- data.frame(day = 1:7, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_ok = only_day(3),
+only_day <- function(day) as.integer(1:9 == day)
+marks <- data.frame(day = 1:9, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_ok = only_day(3),
                     SAT_elig_unknown_5h = only_day(4), SBT_elig_unknown_5h = only_day(5), SBT_elig_unknown_missing_ok = only_day(6),
-                    SAT_elig_unknown_sedative = only_day(7))
-left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:7, known_days(marks, unknown_marks(label))$day))
-stopifnot(identical(left_out[names(UNKNOWN_DAYS)], list(S3_dex_ok_SAT = 2:3, S5_5h_eligible = 4:5, S6_sedative_only_SAT = c(2L, 7L), S7_missing_ok_SBT = c(1L, 6L))),
+                    SAT_elig_unknown_sedative = only_day(7), SAT_elig_unknown_paralytic_24h = only_day(8),
+                    SBT_elig_unknown_paralytic_24h = only_day(9))
+left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:9, known_days(marks, unknown_marks(label))$day))
+stopifnot(identical(left_out[names(UNKNOWN_DAYS)], list(S3_dex_ok_SAT = 2:3, S5_5h_eligible = 4:5, S6_sedative_only_SAT = c(2L, 7L), S7_missing_ok_SBT = c(1L, 6L),
+                                                               S9_paralytic_24h = 8:9)),
           all(vapply(left_out[!names(left_out) %in% names(UNKNOWN_DAYS)], identical, TRUE, 1:2)))
 # Section 4.7 takes only the definitions that are counted over 28 days.
 with_28d <- c("SAT_prop_final_primary_28d", "SAT_prop_final_modified_28d", "SBT_prop_final_2min_28d", "SBT_prop_final_5min_28d", "SBT_prop_final_30min")
@@ -235,6 +238,26 @@ completion <- flowsheet_completion(five_days, "SBT")
 stopifnot(completion$n_eligible_days == 4, completion$pct_completed == 50, completion$n_flowsheet_missing == 2,
           completion$n_flowsheet_neg == 1, completion$pct_pos_among_entered == 50,
           flowsheet_completion(five_days, "SBT", "hospital_id")$pct_completed == c(100, 0))
+
+# ---- bootstrap and jackknife of Analysis 2 ----------------------------------------------
+# Counting the days of each hospitalization once gives the same as reading the days of every replicate again.
+table_of <- function(rows) agreement_metrics(rbind(colSums(day_cells(days$ref[rows], days$idx[rows]))))
+days <- data.frame(hospitalization = sample(c("b", "a", "d", "c", "f", "e"), 60, TRUE), ref = rbinom(60, 1, .5))
+days$idx <- ifelse(runif(60) < .8, days$ref, 1 - days$ref)
+ids <- unique(days$hospitalization)
+rows_of <- split(seq_len(60), days$hospitalization)
+cells <- hospitalization_cells(days$ref, days$idx, days$hospitalization)
+set.seed(1); by_counts <- agreement_metrics(bootstrap_cells(cells, 50))
+set.seed(1); by_rows <- do.call(rbind, lapply(1:50, function(i) table_of(unlist(rows_of[sample(ids, 6, replace = TRUE)]))))
+stopifnot(identical(by_counts, by_rows),
+          identical(agreement_metrics(jackknife_cells(cells)), do.call(rbind, lapply(ids, function(id) table_of(which(days$hospitalization != id))))))
+# A table by hand: TP 20, TN 15, FP 5, FN 10. Agreement 0.70, by chance 0.50, so kappa 0.40.
+by_hand <- agreement_metrics(cbind(TP = 20, TN = 15, FP = 5, FN = 10))[1, ]
+stopifnot(all.equal(by_hand[c("sensitivity", "specificity", "PPV", "NPV", "accuracy", "F1", "MCC", "kappa")],
+                    c(sensitivity = 2 / 3, specificity = .75, PPV = .8, NPV = .6, accuracy = .7, F1 = 40 / 55, MCC = 250 / sqrt(25 * 30 * 20 * 25), kappa = .4)))
+# Without a charted trial, sensitivity is not defined. Without any day, nothing is.
+stopifnot(is.na(agreement_metrics(cbind(TP = 0, TN = 5, FP = 1, FN = 0))[1, "sensitivity"]),
+          all(is.na(agreement_metrics(bootstrap_cells(hospitalization_cells(numeric(0), numeric(0), character(0)), 3)))))
 
 # ---- agreement of the hospital rates in Analysis 6 -----------------------------------------
 # The function is in the script, so only its definition is read. epiR gives no Pearson correlation.

@@ -240,6 +240,26 @@ def test_five_hours_instead_of_six():
     assert (out["SAT_eligible_5h"], out["SAT_delivered_primary_5h"]) == (True, 1)
 
 
+@pytest.mark.parametrize("lapse, eligible, unknown", [
+    ("1 10:00", True, False),    # last entry at 22:00 the evening before: off from 22:00 on, for all 7 hours of the night
+    ("1 11:00", True, False),    # off from 23:00 on: exactly 6 hours
+    ("1 11:01", False, True),    # one minute less
+])
+def test_a_paralytic_counts_as_off_24_hours_after_its_last_entry_in_the_sensitivity(lapse, eligible, unknown):
+    """It lapses 12 hours after the last entry, so 12 more hours follow. Nothing is charted when the 24 hours end."""
+    out = other_definitions(("1 09:00", "imv", {**PROP, **ROCURONIUM}), (lapse, "imv", PROP), ("2 05:30", "imv", PROP),
+                            ("2 09:00", "imv", OFF), ("2 12:00", "imv", OFF))
+    assert (out["SAT_eligible_paralytic_24h"], out["SAT_elig_unknown_paralytic_24h"]) == (eligible, unknown)
+    assert out["SAT_delivered_primary_paralytic_24h"] == (1 if eligible else None)
+    assert (out["SAT_eligible_5h"], out["SAT_elig_unknown_5h"]) == (False, True)   # no limit in the other definitions
+
+
+def test_a_paralytic_that_is_given_again_runs_again_in_the_sensitivity():
+    out = other_definitions(("1 01:00", "imv", {**PROP, **ROCURONIUM}), ("1 02:00", "imv", PROP), ("1 23:30", "imv", {**PROP, **ROCURONIUM}),
+                            ("2 05:30", "imv", {**PROP, **ROCURONIUM}))
+    assert (out["SAT_eligible_paralytic_24h"], out["SAT_elig_unknown_paralytic_24h"]) == (False, False)
+
+
 def test_the_modified_sat_on_days_with_a_sedative():
     """An opioid-only day has no sedative to stop, so it is not in this denominator."""
     off = ("2 09:00", "imv", OFF), ("2 12:00", "imv", OFF)

@@ -39,17 +39,42 @@ def running(p: Params, *groups: str) -> pl.Expr:
     return pl.any_horizontal(pl.col(drugs) > 0).fill_null(False)
 
 
+def lapsed(drug: str) -> pl.Expr:
+    """True while the last known dose of the drug was above 0 and its entries have ended, without a charted stop."""
+    return pl.col(drug).is_null() & (pl.col(drug).forward_fill().over(ID) > 0).fill_null(False)
+
+
 def no_paralytic(p: Params) -> pl.Expr:
     """True when no paralytic runs, false while one does, and null when that is not known (DEV-27).
 
-    Not known: the last dose of a paralytic was above 0 and has lapsed, without a charted stop. That
-    lasts until the next entry of the drug.
+    Not known: a paralytic has lapsed. That lasts until the next entry of the drug.
     """
-    def lapsed(drug):
-        return pl.col(drug).is_null() & (pl.col(drug).forward_fill().over(ID) > 0)
-
-    not_known = pl.any_horizontal(lapsed(drug) for drug in p("medications.paralytics")).fill_null(False)
+    not_known = pl.any_horizontal(lapsed(drug) for drug in p("medications.paralytics"))
     return pl.when(running(p, "paralytics")).then(False).when(~not_known).then(True)
+
+
+def paralytics_off_after(wide: pl.DataFrame, hours: float, p: Params) -> pl.DataFrame:
+    """The wide table in which a paralytic counts as stopped `hours` after its last entry (sensitivity S9).
+
+    A dose lapses medications.carry_hours after its last entry, so the rest of the hours is counted from
+    the lapse. That moment gets its own row, a copy of the row before it, unless it falls after the last row.
+    """
+    time, drugs = pl.col("recorded_dttm"), p("medications.paralytics")
+    rest = pl.duration(hours=hours - p("medications.carry_hours"))
+
+    def off_from(drug):
+        """On the rows of a lapse: the time from which the drug counts as stopped."""
+        lapse_start = pl.when(lapsed(drug) & (pl.col(drug).shift(1).over(ID) > 0)).then(time).forward_fill().over(ID)
+        return pl.when(lapsed(drug)).then(lapse_start + rest)
+
+    wide = wide.sort(ID, "recorded_dttm")
+    ends = pl.concat([wide.select(ID, off_from(drug).alias("recorded_dttm")) for drug in drugs]).drop_nulls().unique()
+    last_row = wide.group_by(ID).agg(time.max().alias("_last"))
+    new_times = (ends.join(last_row, on=ID).filter(time < pl.col("_last")).drop("_last")
+                 .join(wide, on=[ID, "recorded_dttm"], how="anti"))
+    copies = new_times.sort("recorded_dttm").join_asof(wide.sort("recorded_dttm"), on="recorded_dttm", by=ID, check_sortedness=False)
+    wide = pl.concat([wide, copies.select(wide.columns)]).sort(ID, "recorded_dttm")
+    return wide.with_columns(pl.when(time >= off_from(drug)).then(0.0).otherwise(drug).alias(drug) for drug in drugs)
 
 
 def charted_stops(wide: pl.DataFrame, p: Params, *groups: str) -> pl.DataFrame:
@@ -200,19 +225,21 @@ def extubated_after_stop(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> p
 def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame, p: Params) -> pl.DataFrame:
     """Other definitions of the SAT: File 1 columns, keyed by day (docs/outcomes.md).
 
-    `days` holds the main definitions of `icu_days`. Two sensitivities apply the same rules with one
-    setting changed, and two read the days that are eligible in the main definitions in another way.
+    `days` holds the main definitions of `icu_days`. Three sensitivities apply the same rules with one
+    thing changed, and two read the days that are eligible in the main definitions in another way.
     """
-    def with_settings(name, delivered, **changes):
+    def rerun_rules(name, delivered, table=wide, **changes):
         changed = p.replace(**changes)
-        rerun = delivery(wide, eligibility(wide, icu_days, changed), changed)
+        rerun = delivery(table, eligibility(table, icu_days, changed), changed)
         return rerun.select(DAY, pl.col("is_eligible").alias(f"SAT_eligible_{name}"),
                             pl.col("is_indeterminate").alias(f"SAT_elig_unknown_{name}"),
                             pl.col("SAT_primary_delivery").alias(delivered))
 
     must_stop = [drug for drug in p("medications.sedatives") if drug not in p("sensitivity.may_keep_running")]
-    dex_ok = with_settings("dex_ok", "SAT_delivered_dex_ok", medications__sedatives=must_stop)
-    shorter = with_settings("5h", "SAT_delivered_primary_5h", sat__eligibility_hours=p("sensitivity.eligibility_hours"))
+    dex_ok = rerun_rules("dex_ok", "SAT_delivered_dex_ok", medications__sedatives=must_stop)
+    shorter = rerun_rules("5h", "SAT_delivered_primary_5h", sat__eligibility_hours=p("sensitivity.eligibility_hours"))
+    paralytic_24h = rerun_rules("paralytic_24h", "SAT_delivered_primary_paralytic_24h",
+                                paralytics_off_after(wide, p("sensitivity.paralytic_off_hours"), p))
     eligible_with_sedative = pl.col("is_eligible") & pl.col("sedative_ran")
     delivered_or_extubated = (pl.col("SAT_primary_delivery") == 1) | extubated_after_stop(wide, days, p)
     same_days = days.select(
@@ -220,7 +247,10 @@ def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame
         (pl.col("is_indeterminate") & pl.col("sedative_ran")).alias("SAT_elig_unknown_sedative"),
         pl.when(eligible_with_sedative).then("SAT_modified_delivery").alias("SAT_delivered_modified_sedative"),
         pl.when("is_eligible").then(delivered_or_extubated.cast(pl.Int8)).alias("SAT_delivered_or_extubated"))
-    return dex_ok.join(shorter, on=DAY, validate="1:1").join(same_days, on=DAY, validate="1:1")
+    out = dex_ok
+    for other in (shorter, paralytic_24h, same_days):
+        out = out.join(other, on=DAY, validate="1:1")
+    return out
 
 
 def awakening(wide: pl.DataFrame, days: pl.DataFrame, assessments: pl.DataFrame, cohort: pl.DataFrame,

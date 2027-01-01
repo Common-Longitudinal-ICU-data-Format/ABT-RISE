@@ -70,6 +70,9 @@ def validate(p: Params) -> None:
             problems.append(f"{key} is longer than the night window ({window_hours} h)")
     if p("sensitivity.eligibility_hours") != 5:
         problems.append("sensitivity.eligibility_hours: the columns are named *_5h, so it must be 5")
+    if p("sensitivity.paralytic_off_hours") != 24 or p("medications.carry_hours") > 24:
+        problems.append("sensitivity.paralytic_off_hours: the columns are named *_paralytic_24h, so it must be 24, "
+                        "and medications.carry_hours must not be longer")
     unknown = set(p("cleaning.clifpy_outlier_tables")) - set(p("clif_tables"))
     if unknown:
         problems.append(f"cleaning.clifpy_outlier_tables: {sorted(unknown)} not in clif_tables")

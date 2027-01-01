@@ -36,7 +36,7 @@ The analysis plan v8 (SBTSAP_Analysis_Plan_v8.xlsx, 2026-12-08) decides the mode
 
 ### Sensitivity definitions of the trials
 
-S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one setting changed.
+S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57), and S9 from a PI decision of 2026-12-31 (D-63). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one thing changed.
 
 | Label | What changes | File 1 | Used in |
 |---|---|---|---|
@@ -48,12 +48,13 @@ S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D
 | S6 | S1 on days with a sedative running in the night | `SAT_delivered_modified_sedative` | A2 to A5 |
 | S7 | A setting that was never charted passes, as in the Excel | `SBT_delivered_2min_missing_ok` | A2 to A5 |
 | S8 | SAT: an extubation within 30 minutes after the stop counts as delivered | `SAT_delivered_or_extubated` | A4 and A5 only |
+| S9 | A paralytic without a charted stop counts as off 24 hours after its last entry, both trials. Without this limit, eligibility stays unknown until the next entry | `SAT_delivered_primary_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | A2 to A5 |
 
-In Analysis 3 the discrete-time model runs S1 to S7. The Cox and Fine–Gray models use the primary definitions only.
+In Analysis 3 the discrete-time model runs S1 to S7 and S9. The Cox and Fine–Gray models use the primary definitions only.
 
 S8 has no daily model: the extubation would be part of the exposure and the outcome at once.
 
-An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6 and S7 have other eligible days, so they leave out their own unknown days (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`).
+An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7 and S9 have other eligible days, so they leave out their own unknown days (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`).
 
 ### Which flowsheet days count
 

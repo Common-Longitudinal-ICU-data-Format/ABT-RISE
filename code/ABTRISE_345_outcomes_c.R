@@ -34,7 +34,7 @@
 #   Episode models (3.4, 4, 5): the same measures at time zero + age, sex, CCI + ICU type
 #
 # SENSITIVITIES:
-#   .S       other definitions of the trials: S1 and S2 of the plan, S3 to S8 of the rules document (docs/outcomes.md)
+#   .S       other definitions of the trials: S1 and S2 of the plan, S3 to S8 of the rules document, S9 of the PI (docs/outcomes.md)
 #   .D       deaths only: a discharge to hospice is not a death (Analyses 4 and 5)
 #   5.C      complete rows instead of imputed covariates
 #   5.M      episode means instead of time-zero values

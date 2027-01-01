@@ -7,7 +7,7 @@ import polars as pl
 
 from helper import consort
 from helper.params import Params
-from helper.sat import no_paralytic, on_imv, running
+from helper.sat import no_paralytic, on_imv, paralytics_off_after, running
 from helper.trial_contract import follows_full_support
 from helper.trials import DAY, ID, any_in_night, held_in_night, minutes, night_eligibility, spells
 
@@ -208,20 +208,21 @@ def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
 
 
 def sensitivities(wide: pl.DataFrame, icu_days: pl.DataFrame, p: Params) -> pl.DataFrame:
-    """The same rules with one setting changed: File 1 columns, keyed by day (docs/outcomes.md).
+    """The same rules with one thing changed: File 1 columns, keyed by day (docs/outcomes.md).
 
     Each has its own days on which eligibility is not known: a day that is certain with 5 hours can be unknown with 6.
     """
-    def with_settings(name, **changes):
+    def rerun_rules(name, table=wide, **changes):
         changed = p.replace(**changes)
-        days = delivery(wide, eligibility(wide, icu_days, changed), changed)
+        days = delivery(table, eligibility(table, icu_days, changed), changed)
         return days.select(DAY, pl.col("is_eligible").alias(f"SBT_eligible_{name}"),
                            pl.col("is_indeterminate").alias(f"SBT_elig_unknown_{name}"),
                            pl.col("SBT_delivery_2min_primary").alias(f"SBT_delivered_2min_{name}"))
 
-    shorter = with_settings("5h", sbt__eligibility_hours=p("sensitivity.eligibility_hours"))
-    missing_ok = with_settings("missing_ok", sbt__missing_values_pass=True)
-    return shorter.join(missing_ok, on=DAY, validate="1:1")
+    shorter = rerun_rules("5h", sbt__eligibility_hours=p("sensitivity.eligibility_hours"))
+    missing_ok = rerun_rules("missing_ok", sbt__missing_values_pass=True)
+    paralytic_24h = rerun_rules("paralytic_24h", paralytics_off_after(wide, p("sensitivity.paralytic_off_hours"), p))
+    return shorter.join(missing_ok, on=DAY, validate="1:1").join(paralytic_24h, on=DAY, validate="1:1")
 
 
 def consort_nodes(days: pl.DataFrame, day_box, p: Params) -> list[dict]:

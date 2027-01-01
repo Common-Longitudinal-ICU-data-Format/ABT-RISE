@@ -1,6 +1,6 @@
 # ABT-RISE pipeline runner (Windows PowerShell)
 #
-# Runs 5 Python steps then the R orchestrator. Tees everything to
+# Runs 6 Python steps then the R orchestrator. Tees everything to
 # run_log_YYYYMMDD_HHMM.log at the repo root. Skips R gracefully and
 # prints RStudio fallback instructions if Rscript is not on PATH.
 #
@@ -105,10 +105,11 @@ Write-Log ""
 $script:Step = 0
 $script:Passed = 0
 $script:Failed = 0
-$script:Total = 6
+$script:Total = 7
 
 Invoke-Step "01 Cohort"           { uv run python code/01_cohort.py }
 Invoke-Step "02 Wide dataset"     { uv run python code/02_wide_dataset.py }
+Invoke-Step "02b SOFA"            { uv run python code/02b_sofa.py }
 Invoke-Step "03 SAT"              { uv run python code/03_sat.py }
 Invoke-Step "04 SBT"              { uv run python code/04_sbt_both.py }
 Invoke-Step "05 Analysis dataset" { uv run python code/05_analysis_dataset.py }

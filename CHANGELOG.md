@@ -4,7 +4,8 @@ The version is `definitions_version` in [`config/abtrise_params.yaml`](config/ab
 
 | Version | Last commit | What it holds |
 |---|---|---|
-| `2026-12-31-rules-2` | `main` | **The study version.** Dexmedetomidine must stop for an SAT. Eligibility is unknown when a paralytic ends without a charted stop. Three groups for waking up. Files of another version are refused |
+| `2026-12-31-rules-3` | `main` | **The study version.** One more sensitivity, S9: a paralytic without a charted stop counts as off 24 hours after its last entry. File 1, File 2 and the R results have new columns and rows for it. No main definition changed |
+| `2026-12-31-rules-2` | `db431c8` | Dexmedetomidine must stop for an SAT. Eligibility is unknown when a paralytic ends without a charted stop. Three groups for waking up. Files of another version are refused |
 | `2026-12-31-rules` | `24a6605` | The team's rules document of 2026-12-23: 6 hours in a row for both trials, extubation in the ICU, hospice as death |
 | `2026-12-31` | `6862ba3` | The R scripts follow analysis plan v8, with imputation and time-zero covariates |
 | `2026-12-30` | `fefe083` | Ventilator-free days from the final liberation. An infusion without a newer entry lapses |
@@ -20,3 +21,5 @@ No definition changed. One number in the output was wrong and is corrected: `pea
 - `main` holds the study version. The earlier `main` and the study branch had separate histories. They are now joined, so every earlier commit and its author is kept.
 - `renv.lock` fixes the versions of the R packages.
 - Every pull request runs the Python and R tests.
+- The license is Apache 2.0.
+- **Large sites.** What JHU needed on its branch `JHU_Hot_Fix` is now in `main`, so every site runs the same code: SOFA has its own step, `02b_sofa.py`, and works in batches. Times in nanoseconds are read like all others. A charted row without a time is left out and no longer stops step 01. The bootstrap of Analysis 2 gives the same numbers in a fraction of the time.

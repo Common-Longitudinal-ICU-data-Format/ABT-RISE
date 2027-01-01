@@ -14,14 +14,13 @@ def _():
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
-    from helper import versions
+    from helper import sofa, versions
     from helper.params import ROOT, load_params, load_site_config
-    from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return BATCH_SIZE, P, PHI, SHARE, SITE, cfg, cohort_rules, pl, rules, versions, worst_sofa
+    return P, PHI, SHARE, SITE, cfg, cohort_rules, pl, rules, sofa, versions
 
 
 @app.cell
@@ -40,15 +39,10 @@ def _(P, PHI, pl, versions):
 
 
 @app.cell
-def _(BATCH_SIZE, P, PHI, cfg, cohort, pl, rules, wide, worst_sofa):
-    # First hours after intubation (2.19). SOFA from clifpy, as for SOFA_prior (P35, P36).
-    # The window is elapsed time, so it is added to the instant and not to the local clock.
-    _start = cohort.select("hospitalization_id", pl.col("intubation_time_instant").alias("start_dttm")).drop_nulls()
-    _tz, _first = cfg["timezone"], pl.duration(hours=P("analysis_files.first_hours"))
-    _sofa = worst_sofa(
-        _start.with_columns((pl.col("start_dttm") + _first).alias("end_dttm")),
-        "hospitalization_id", str(PHI / "clif_cohort"), _tz, cfg.get("sofa_batch_size", BATCH_SIZE),
-    )
+def _(P, PHI, cohort, pl, rules, sofa, wide):
+    # First hours after intubation (2.19). SOFA from step 02b.
+    _start = cohort.select("hospitalization_id", "intubation_time_instant").drop_nulls()
+    _sofa = sofa.read_sofa(PHI / sofa.FIRST_FILE, _start["hospitalization_id"], P)
     first = (
         _start.select("hospitalization_id")
         .join(_sofa.select("hospitalization_id", pl.col("sofa_total").alias("SOFA_24h")), on="hospitalization_id", how="left")

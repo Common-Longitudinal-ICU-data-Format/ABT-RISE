@@ -1,8 +1,12 @@
 """Batches of SOFA. Made-up hospitalizations; clifpy is replaced by a stand-in."""
 
 import polars as pl
+import pytest
 
-from helper import sofa
+from helper import sofa, versions
+from helper.params import load_params
+
+P = load_params()
 
 
 def test_batches_are_even_and_give_the_result_of_one_run(monkeypatch):
@@ -23,3 +27,14 @@ def test_batches_are_even_and_give_the_result_of_one_run(monkeypatch):
     assert sizes[0] == 11 and sorted(sizes[1:]) == [3, 4, 4]
     assert batched.columns == ["day", "sofa_total"]
     assert batched.sort("day").equals(whole.sort("day"))
+
+
+def test_sofa_of_another_cohort_is_refused(tmp_path):
+    """Step 01 ran again and step 02b did not: a patient has no score."""
+    path = tmp_path / "sofa_days.parquet"
+    versions.write(pl.DataFrame({"hosp_id_icu_day": ["a", "b"], "sofa_total": [3, None]}), path, P)
+    assert sofa.read_sofa(path, pl.Series("hosp_id_icu_day", ["b"]), P).height == 2   # a score can be missing, a day cannot
+    with pytest.raises(ValueError, match="run step 02b again"):
+        sofa.read_sofa(path, pl.Series("hosp_id_icu_day", ["b", "c"]), P)
+    with pytest.raises(ValueError, match="sofa_batch_size"):
+        sofa.worst_sofa(pl.DataFrame(), "day", "folder", "US/Central", batch_size=0)

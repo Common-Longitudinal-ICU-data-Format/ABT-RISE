@@ -26,7 +26,7 @@ def _summary(values: pl.Series, kind: str) -> dict:
     present = values.drop_nulls()
     out = {"n_missing": values.null_count(), "N": values.len()}
     if kind == "levels":
-        return {**out, "levels": dict(sorted(present.value_counts().iter_rows(), key=lambda r: -r[1]))}
+        return {**out, "levels": dict(sorted(present.value_counts().iter_rows(), key=lambda r: (-r[1], str(r[0]))))}   # ties by name, so each run gives the same order
     if kind == "yes":
         return {**out, "n": int(present.cast(pl.Int64).sum())}
     if present.is_empty():

@@ -3,7 +3,7 @@
 For the study statistician, who wrote analysis plan v8 and the original R scripts.
 
 - **"Before"** means commit `0882f68`.
-- **"Now"** means commit `4959b92`, the study version on `main`. It holds pull request 6 (commit `2e8538f`) and pull request 7, the follow-up to the team document "SAT/SBT definitions: final rules" of 2026-12-23, called "rules document" here. **(new)** marks a change of the follow-up.
+- **"Now"** means commit `4959b92`, the study version on `main`. It holds pull request 6 (commit `2e8538f`) and pull request 7, the follow-up to the team document "SAT/SBT definitions: final rules" of 2026-12-23, called "rules document" here. **(new)** marks a change of the follow-up. Two changes came after that commit: the correction of `pearson_r` (section 2.5) and the sensitivity S9 (section 5.1).
 - **"Plan"** means the Excel file of analysis plan v8. "Decisions r32" is row 32 of its sheet Decisions. MV is the sheet Master Variables, OUT the sheet Outputs, OV the sheet Overview.
 - **"Log"** means [DECISION_LOG.md](DECISION_LOG.md), which explains the DEV and D numbers.
 - **File 1** has one row per ventilator day, **File 2** one row per hospitalization. The changes in how Python makes them are in [changes-python.md](changes-python.md).
@@ -171,7 +171,7 @@ Please answer each with the letter you recommend, or "as it is now". The PI deci
     - **Literature: no limit found.** No paper in our search gives 10% or any other limit. Checking only some records can bias sensitivity and specificity strongly (Bhasin 2024). A hospital that never charts gives no information on agreement, so a rate of 0 should not enter it. This supports the same rule in A6.
 
 24. **The sensitivity definitions of the trials (new).**
-    - Please confirm the list S1 to S8 in section 5 and in which analyses each one runs.
+    - Please confirm the list S1 to S9 in section 5 and in which analyses each one runs.
     - Should Fine-Gray run them too? It is co-primary. Now only the discrete-time model does in A3.
     - S8 counts an extubation soon after the stop as a delivered SAT. The log keeps it out of A3 and uses it in A4 and A5 (D-57). Options: (a) as now; (b) drop it from A4 and A5 too.
     - **Literature: advises (b).** The extubation drives the ventilator-free days and the stay. An exposure must not contain later information (Hernán 2016). It can be described in A2 or A6.
@@ -179,7 +179,7 @@ Please answer each with the letter you recommend, or "as it is now". The PI deci
 **Files and pooling**
 
 25. **What the coordinating center reads.**
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2026-12-31-rules-2` **(new)**. Do not pool with results made under `2026-12-08`, `2026-12-31` or `2026-12-31-rules`: the definitions differ.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2026-12-31-rules-3` **(new)**. Do not pool with results made under an earlier version: the definitions differ, and `2026-12-31-rules-2` has no S9.
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
     - The plan calls Fine-Gray co-primary. The model name `A3_secondary_finegray` and the file `A3_fg_secondary_coefs.csv` still say secondary. Options: (a) rename; (b) keep the names so that your script still reads them.
     - `derived_qc_daylevel.csv` is not written, because the plan says the check needs revising. What should it do now?
@@ -229,6 +229,7 @@ The column **Kind** says what a change is:
 - **Correction**: to the text of the plan. The old code did something else, or lacked it.
 - **Choice**: the plan leaves it open. We picked one, and you can pick another.
 - **Departure**: from the plan.
+- **Speed**: the same numbers in less time.
 
 The last column gives the question of section 1.2. "None" means that nothing is open.
 
@@ -260,7 +261,7 @@ Words used below:
 | A3 to A6 | **(new)** A model has a pooled result only when every imputed copy has an estimate. The first version pooled the copies that worked | The copies that work can be a selected group | `fit_model()` in `models.R` | Choice | 12 |
 | A3 to A5 | Confidence intervals are Wald type everywhere | All models go through one pooling step | `ratio_table()` in `models.R` | Choice | 16 |
 | A3 to A6 | New files for pooling: what each model was, its covariate checks, its covariance matrix | Decisions r45, r48, OUT r100-103, r126 | `export_records()` in `models.R` | Correction | 25 |
-| All | The specification version is `2026-12-31-rules-2` **(new)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | Script 01, `config/abtrise_params.yaml` | Choice | 25 |
+| All | The specification version is `2026-12-31-rules-3` **(new)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | Script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
 
@@ -383,10 +384,11 @@ The three models now:
 | No confidence interval below 20 eligible days or 5 hospitalizations. The reason is in `bootstrap_note` | The old script announced this rule but did not apply it | Script 02 | Correction | None |
 | 2S3 to 2S6, flowsheet coverage, several deliveries on one day, ventilated at least 24 hours | OV r3, OUT r118-121 | `flowsheet.R`, script 02 | Correction | None |
 | **(new)** Flowsheet completion is the share of eligible days with any field of the trial charted. Before, it was always 100% | The label is 0 on a day with an empty chart, so it is never missing | Script 02, diagnostics D1 and D8 (`flowsheet_completion` in `flowsheet.R`) | Correction | None |
-| **(new)** 2S7 to 2S12, the other definitions of the trials, each on its own eligible days | D-57 | Script 02 | Choice | 24 |
+| **(new)** 2S7 to 2S14, the other definitions of the trials, each on its own eligible days | D-57, D-63 | Script 02 | Choice | 24 |
+| **(new)** The bootstrap and the jackknife add up the four cells of the 2x2 table per hospitalization. Before, each replicate read all days again. The random draws and every number are the same. On made-up data with 50,000 hospitalizations, one definition takes half a minute. Before, it took an estimated 24 minutes | The time at a large site grew with the square of its size | `agreement.R` (new), script 02. Test: `test_outcomes.R` compares both ways | Speed | None |
 
 - **Compared:** `SAT_delivered_primary` with `flowsheet_SAT`, and `SBT_delivered_2min` with `flowsheet_SBT`, on eligible days.
-- **Reported:** sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa. BCa bootstrap by hospitalization, 10,000 samples. Not changed.
+- **Reported:** sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa. BCa bootstrap by hospitalization, 10,000 samples. The method is not changed.
 - The 10% counts hospitalizations, not days. The rule applies to every result of A2, also by age group and in the diagnostics. The coverage table is the exception: it describes all hospital-years.
 - File 1 holds only the first ICU ventilation (DEV-04). So the plan's limit to the first episode (Decisions r18) is met.
 - The label is still 1 for a charted delivery and 0 otherwise, on every ventilator day. **(new)** A pass/fail text that starts with "no" or "not" no longer counts as a delivery. "Fail" still does (DEV-26).
@@ -422,7 +424,7 @@ These are in `outcomes.R`. None replaces a model of the plan. All use complete r
 
 - They adjust for age, sex, Charlson index, and two indicators that no day was eligible (`no_sat`, `no_sbt`). They do not adjust for severity.
 - The exposures stop at day 28 or at the landmark.
-- **(new)** The first two models run on five data sets: the plan's endpoint and the endpoint shared with CLIF Compass, each with hospice as a death and with deaths only, and the landmark cohort. They also run with S1 and S2. S3 to S8 have no columns that stop at day 28 in File 2, so they are not used here.
+- **(new)** The first two models run on five data sets: the plan's endpoint and the endpoint shared with CLIF Compass, each with hospice as a death and with deaths only, and the landmark cohort. They also run with S1 and S2. S3 to S9 have no columns that stop at day 28 in File 2, so they are not used here.
 - **(new)** The final liberation and the daily states count deaths only, as A3 does (DEV-23).
 
 ## 3. How the shared functions work
@@ -567,7 +569,7 @@ What happens when a copy has a problem **(new)**:
 
 ### 5.1 Definitions of the trials
 
-S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57). S5 changes both trials. In the others the second trial keeps its primary definition. File 2 has the same names with `prop_final` instead of `delivered`.
+S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57), and S9 from a PI decision (D-63). S5 and S9 change both trials. In the others the second trial keeps its primary definition. File 2 has the same names with `prop_final` instead of `delivered`.
 
 | Label | What changes | File 1 column | Eligible days | Name in A2 |
 |---|---|---|---|---|
@@ -579,9 +581,10 @@ S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57). S5 chan
 | S6 **(new)** | S1 on days with a sedative running in the night | `SAT_delivered_modified_sedative` | `SAT_eligible_sedative` | 2S11 |
 | S7 **(new)** | A setting that was never charted passes, as in the plan | `SBT_delivered_2min_missing_ok` | `SBT_eligible_missing_ok` | 2S12 |
 | S8 **(new)** | SAT: an extubation within 30 minutes after the stop counts as delivered | `SAT_delivered_or_extubated` | `SAT_eligible` | None |
+| S9 **(new)** | A paralytic without a charted stop counts as off 24 hours after its last entry. In the main rule, eligibility stays unknown until its next entry | `SAT_delivered_primary_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | `SAT_eligible_paralytic_24h`, `SBT_eligible_paralytic_24h` | 2S13 (SAT), 2S14 (SBT) |
 
-- **A3:** S1 to S7, in the discrete-time model only (`A3_sensitivity_coefs.csv`). Each leaves out the days with unknown eligibility. **(new)** S3, S5, S6 and S7 use their own marks (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`). In S7 only an unknown vasopressor dose or a paralytic without a charted stop makes an SBT day unknown.
-- **A4 and A5:** S1 to S8, in both models of each (`A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv`).
+- **A3:** S1 to S7 and S9, in the discrete-time model only (`A3_sensitivity_coefs.csv`). Each leaves out the days with unknown eligibility. **(new)** S3, S5, S6, S7 and S9 use their own marks (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`). In S7 only an unknown vasopressor dose or a paralytic without a charted stop makes an SBT day unknown.
+- **A4 and A5:** S1 to S9, in both models of each (`A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv`).
 - **Section 4.7:** S1 and S2 (`A4_sensitivity_mean_difference.csv`).
 - **A6:** none.
 

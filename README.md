@@ -43,6 +43,7 @@ See the [CLIF data dictionary](https://clif-icu.com/data-dictionary/data-diction
 - Put all nine tables in one folder, as `clif_<table>.parquet` or `clif_<table>.csv`. Example: `clif_vitals.parquet`.
 - A missing **required** column stops the run and is named in the error.
 - A missing **optional** column is filled with blanks and listed in `data_element_audit_<site>.csv`. The run goes on, but rules that need it find less. Please map as many as you can.
+- A row without its time (`recorded_dttm`, `admin_dttm`, `lab_result_dttm`, `in_dttm`) is left out. `pct_of_rows` of that column in the audit file shows how many rows have a time.
 
 | Table | Required | Optional | Used for |
 |---|---|---|---|
@@ -194,7 +195,7 @@ Edit `clif_config.json`. Git ignores this file.
 | `filetype` | `parquet` or `csv` |
 | `timezone` | Time zone of your hospital, such as `US/Central` |
 | `output_directory`, `abtrise_input_dir`, `abtrise_output_dir` | Leave as they are. The Python steps always write to `output_phi/` and `output_to_share/`. |
-| `sofa_batch_size` | Optional, not in the template. Hospitalizations per SOFA batch, `10000` by default. Use a lower number if step 03 or 05 runs out of memory. |
+| `sofa_batch_size` | Hospitalizations per SOFA batch. Leave it at `10000`, and use a lower number if step 02b runs out of memory. The results do not change. |
 
 ### 3. Set up the environment
 
@@ -262,18 +263,19 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\run_all.ps1
 ```
 
-The script runs six steps and stops at the first one that fails:
+The script runs seven steps and stops at the first one that fails:
 
 | Step | Script | What it does |
 |---|---|---|
 | 01 | `code/01_cohort.py` | Cohort, ventilation episodes, ventilator days, cleaned tables |
 | 02 | `code/02_wide_dataset.py` | One table with all data, one row per charted time |
+| 02b | `code/02b_sofa.py` | Worst SOFA score of each ICU day and of the first 24 hours after intubation |
 | 03 | `code/03_sat.py` | SAT eligibility and delivery |
 | 04 | `code/04_sbt_both.py` | SBT eligibility and delivery |
 | 05 | `code/05_analysis_dataset.py` | File 1 (one row per ventilator day) and File 2 (one row per hospitalization) |
 | 06 | `code/ABTRISE_run_all.R` | Analyses A2 to A6 |
 
-A complete run ends with `Passed: 6 / 6`. The console output is also saved as `run_log_<date>_<time>.log` in the project folder.
+A complete run ends with `Passed: 7 / 7`. The console output is also saved as `run_log_<date>_<time>.log` in the project folder.
 
 **Run time.** The R step fills gaps in covariates 20 times and fits most models 20 times. macOS and Linux use up to 8 cores, Windows uses one. A large site should plan for hours, and longer on Windows.
 
@@ -286,7 +288,7 @@ uv run python code/05_analysis_dataset.py
 Rscript --vanilla code/ABTRISE_run_all.R
 ```
 
-**R in RStudio.** If the terminal cannot find `Rscript`, the script reports `Passed: 5 / 6`. Start a new R session in RStudio and run, with your own path:
+**R in RStudio.** If the terminal cannot find `Rscript`, the script reports `Passed: 6 / 7`. Start a new R session in RStudio and run, with your own path:
 
 ```r
 setwd("/path/to/ABT-RISE")
@@ -298,7 +300,7 @@ source("code/ABTRISE_run_all.R")
 > [!WARNING]
 > **The code does not hide small counts.** CLIF asks for at least 10 patients behind every shared number. Some tables can hold smaller counts, for example in a small hospital or a rare category. Check every file before it leaves your site.
 
-1. Confirm that all six steps passed and that the R summary lists no failed script.
+1. Confirm that all seven steps passed and that the R summary lists no failed script.
 2. Look at `consort_cohort_<site>.png` and at Table 1 in `diagnostics/`. Do the numbers fit your ICUs?
 3. Open `data_element_audit_<site>.csv`. Is something missing that your site does chart?
 4. Check for data that could identify a patient:
@@ -328,7 +330,7 @@ For the paper, cite the Git commit that all sites ran.
 | `clif_config.json not found` | Do [step 2](#2-configure-your-site). The file belongs in the project folder, not in `config/`. |
 | `required column(s) missing` | Add the named column to that CLIF table. |
 | `have no time zone` | Write the times in UTC with a time zone, as CLIF asks. |
-| Step 03 or 05 runs out of memory | Set `sofa_batch_size` to a lower number, such as `2000`. |
+| Step 02b runs out of memory | Set `sofa_batch_size` in `clif_config.json` to a lower number, such as `2000`, and go on from step 02b. |
 | `Could not install R package(s)` | Install the named packages by hand, then run step 06 again. |
 | Step 06 reports a failed script | The other R scripts still ran. Fix the cause and run step 06 again. |
 
@@ -352,4 +354,4 @@ ABT-RISE/
 
 ## License
 
-This repository has no license file yet. The study team has to choose one.
+[Apache License 2.0](LICENSE), as in the CLIF project template. It covers the code and the documents, not the data of any site.
