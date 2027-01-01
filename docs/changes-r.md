@@ -355,6 +355,7 @@ The three models now:
 | The funnel plot and the ranking use the pooled rate. Before, the unweighted mean of the hospital rates | A hospital with few days counted as much as one with many | Script 06 | Choice | None |
 | **(new)** The agreement with the flowsheet uses the hospital-years that chart the trial, as A2 does | D-61. A hospital that never charts entered with a flowsheet rate of 0 | `run_a6_ccc()` in script 06 | Choice | 23 |
 | **(new)** Rows without a hospital are left out of the raw rates and of the agreement | They counted as one more hospital | `raw_rates()`, `run_a6_ccc()` | Correction of our own code | None |
+| **(new)** `pearson_r` in the `A6_*_ccc_results.csv` files is the Pearson correlation. Before, it repeated the CCC. The CCC and its limits were right | `epi.ccc()` returns no `r`, and R completed the name to `rho.c` | `run_a6_ccc()` | Correction | None |
 
 | | |
 |---|---|
@@ -613,7 +614,7 @@ For length of stay, the two series in the adjustment figure differ in the family
 
 - `tests/test_outcomes.R` and `tests/test_models.R` passed on 2026-12-31 on commit `4959b92`. They use made-up patients only, and they do not run the four scripts.
 - The test of section 3.2 is checked on made-up data for every kind of model: a large estimate that is finite is kept, and the same data without the deciding events give no estimate.
-- [outcomes.md](outcomes.md) reports that all steps and all R scripts ran on the synthetic CLIF release on 2026-12-31. We did not repeat that run for this file. That release has almost no usable death times and no flowsheet data. An earlier R run therefore used copies with made-up deaths and flowsheet entries, and a simple stand-in for `epiR`, which could not be installed there. The real `epi.ccc` call of A6 still has to be checked at a site.
+- All steps and all four R scripts ran on the synthetic CLIF release on 2026-12-31, set up as three sites, with the package versions of `renv.lock`. That release has almost no usable death times and no flowsheet data, so one of the three sites has made-up deaths and flowsheet entries. The real `epiR` was used, which showed the error in `pearson_r` (section 2.5).
 - From the log (D-55), also not repeated: with a group in which nobody has the event, the other estimates stayed within 0.02 standard errors of the full model, in 480 simulated data sets. Leaving the day's own value out of the mean moved the average estimate from -0.475 to -0.501 when the true value was -0.50, in 200 simulated data sets. The 95% intervals held the true value in 96% instead of 90%.
 
 **Limits**

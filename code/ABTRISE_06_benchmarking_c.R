@@ -314,16 +314,18 @@ run_a6_ccc <- function(trial_label, alg_var, flowsheet_var,
     y = hosp_rates$rate_flowsheet
   )
 
+  # as.numeric(x[1]): epiR versions return a number, a one-row table or a list, and write_csv rejects a list.
+  # epi.ccc() gives no Pearson correlation: ccc_result$r would be completed to rho.c, which is the CCC itself.
   ccc_out <- tibble(
     trial          = trial_label,
     alg_var        = alg_var,
     flowsheet_var  = flowsheet_var,
     n_hospitals    = as.integer(n_hosp_fs),
-    CCC            = as.numeric(ccc_result$rho.c$est[1]),    # as.numeric([1]): force scalar;
-    CCC_lo         = as.numeric(ccc_result$rho.c$lower[1]),  # epiR version differences can return
-    CCC_hi         = as.numeric(ccc_result$rho.c$upper[1]),  # named numeric, 1-row df, or list --
-    pearson_r      = as.numeric(ccc_result$r[1]),            # any of these stored in a tibble col
-    cb_coef        = as.numeric(ccc_result$C.b[1]),          # becomes a list col write_csv rejects
+    CCC            = as.numeric(ccc_result$rho.c$est[1]),
+    CCC_lo         = as.numeric(ccc_result$rho.c$lower[1]),
+    CCC_hi         = as.numeric(ccc_result$rho.c$upper[1]),
+    pearson_r      = cor(hosp_rates$rate_alg, hosp_rates$rate_flowsheet),
+    cb_coef        = as.numeric(ccc_result$C.b[1]),
     mean_diff      = round(mean(hosp_rates$rate_alg -
                                   hosp_rates$rate_flowsheet), 4),
     sd_diff        = round(sd(hosp_rates$rate_alg -

@@ -15,7 +15,7 @@ The reasons are in [changes-python.md](docs/changes-python.md), [changes-r.md](d
 
 ## Repository, 2026-12-31
 
-No definition changed.
+No definition changed. One number in the output was wrong and is corrected: `pearson_r` in the `A6_*_ccc_results.csv` files repeated the CCC. **Do not use this column of earlier runs.**
 
 - `main` holds the study version. The earlier `main` and the study branch had separate histories. They are now joined, so every earlier commit and its author is kept.
 - `renv.lock` fixes the versions of the R packages.

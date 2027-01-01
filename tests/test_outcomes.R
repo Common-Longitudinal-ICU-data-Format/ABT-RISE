@@ -236,4 +236,18 @@ stopifnot(completion$n_eligible_days == 4, completion$pct_completed == 50, compl
           completion$n_flowsheet_neg == 1, completion$pct_pos_among_entered == 50,
           flowsheet_completion(five_days, "SBT", "hospital_id")$pct_completed == c(100, 0))
 
+# ---- agreement of the hospital rates in Analysis 6 -----------------------------------------
+# The function is in the script, so only its definition is read. epiR gives no Pearson correlation.
+if (requireNamespace("epiR", quietly = TRUE)) {
+  is_ccc <- vapply(parse(scripts[4]), function(line) grepl("^run_a6_ccc <- ", paste(deparse(line), collapse = " ")), TRUE)
+  eval(parse(scripts[4])[is_ccc])
+  rates <- data.frame(algorithm = c(2, 5, 9), flowsheet = c(4, 5, 6))                       # trials on 10 days, 3 hospitals
+  days <- data.frame(hospital_id = rep(c("A", "B", "C"), each = 10), SAT_eligible = 1L,
+                     algorithm = unlist(lapply(rates$algorithm, function(k) rep(1:0, c(k, 10 - k)))),
+                     flowsheet = unlist(lapply(rates$flowsheet, function(k) rep(1:0, c(k, 10 - k)))))
+  invisible(capture.output(agreement <- run_a6_ccc("SAT", "algorithm", "flowsheet", "SAT_eligible", data = days)$ccc))
+  stopifnot(all.equal(agreement$pearson_r, cor(rates$algorithm, rates$flowsheet)),
+            all.equal(agreement$CCC, agreement$pearson_r * agreement$cb_coef))               # Lin: CCC = r * Cb
+}
+
 cat("Synthetic outcome models passed\n")
