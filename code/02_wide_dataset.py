@@ -94,22 +94,30 @@ def _(P, PHI, cohort, flowsheets, labs, meds, pl, resp, rules, scores, versions,
     _wide = pl.concat([s.select(rules.KEY) for s in _sources]).unique()
     for _source in _sources:
         _wide = _wide.join(_source, on=rules.KEY, how="left")
-    _wide = rules.dose_summaries(rules.carry_forward(_wide, P), P)
-
     # Calendar day and ventilator day from step 01 (P24, P33)
     _days = pl.read_parquet(
         PHI / "cohort_days.parquet",
         columns=["hospitalization_id", "icu_day_date", "icu_day", "hosp_id_icu_day", "day_status", "is_vent_day", "vent_day"])
-    wide = (
-        _wide.with_columns(pl.col("recorded_dttm").dt.date().alias("icu_day_date"))
-        .join(_days, on=["hospitalization_id", "icu_day_date"], how="left")
-        .join(cohort, on="hospitalization_id", how="left")
-        .with_columns(pl.col("icu_day_date").cast(pl.Datetime("us")))  # steps 03 and 04 add hours to it
-        .sort(rules.KEY)
-    )
-    assert not wide.select(rules.KEY).is_duplicated().any(), "one row per hospitalization and time"
-    assert wide["hosp_id_icu_day"].null_count() == 0, "every row must fall on a day of step 01"
+
+    def _finished(p):
+        """The table with its doses carried forward and summed up, and the day of each row."""
+        table = (
+            rules.dose_summaries(rules.carry_forward(_wide, p), p)
+            .with_columns(pl.col("recorded_dttm").dt.date().alias("icu_day_date"))
+            .join(_days, on=["hospitalization_id", "icu_day_date"], how="left")
+            .join(cohort, on="hospitalization_id", how="left")
+            .with_columns(pl.col("icu_day_date").cast(pl.Datetime("us")))  # steps 03 and 04 add hours to it
+            .sort(rules.KEY)
+        )
+        assert not table.select(rules.KEY).is_duplicated().any(), "one row per hospitalization and time"
+        assert table["hosp_id_icu_day"].null_count() == 0, "every row must fall on a day of step 01"
+        return table
+
+    wide = _finished(P)
     versions.write(wide, PHI / "wide_dataset.parquet", P)
+    # The same table with a running dose carried for 6 hours, for the sensitivity carry_6h (D-83)
+    versions.write(_finished(P.replace(medications__carry_hours=P("sensitivity.carry_hours"))),
+                   PHI / "wide_dataset_carry_6h.parquet", P)
 
     print(f"wide_dataset.parquet: {wide.height:,} rows x {wide.width} columns")
     print(f"Ventilator days with data: {wide.filter('is_vent_day')['hosp_id_icu_day'].n_unique():,}")

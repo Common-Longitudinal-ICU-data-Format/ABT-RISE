@@ -47,7 +47,8 @@ def _():
 
 @app.cell
 def _(P, PHI, pl, versions):
-    versions.require_current(P, PHI / "cohort.parquet", PHI / "wide_dataset.parquet", PHI / "sat_standard" / "sat_day_level.parquet")
+    versions.require_current(P, PHI / "cohort.parquet", PHI / "wide_dataset.parquet", PHI / "wide_dataset_carry_6h.parquet",
+                             PHI / "sat_standard" / "sat_day_level.parquet")
     cohort = pl.read_parquet(PHI / "cohort.parquet")
     icu_days = (
         pl.read_parquet(PHI / "cohort_days.parquet")
@@ -56,20 +57,21 @@ def _(P, PHI, pl, versions):
                             pl.col("imv_outcome_time").alias("episode_end")),
               on="hospitalization_id", how="left")
     )
-    wide = pl.read_parquet(
-        PHI / "wide_dataset.parquet",
-        columns=["hospitalization_id", "recorded_dttm", "device_category", "mode_category", "mode_name",
+    _columns = (["hospitalization_id", "recorded_dttm", "device_category", "mode_category", "mode_name",
                  "pressure_support_set", "peep_set", "fio2_set", "spo2", "nee", "nee_unconverted"]
-        + P("medications.paralytics")).sort("hospitalization_id", "recorded_dttm")   # the rules need this order
+                + P("medications.paralytics"))
+    _order = ["hospitalization_id", "recorded_dttm"]   # the rules need this order
+    wide = pl.read_parquet(PHI / "wide_dataset.parquet", columns=_columns).sort(_order)
+    wide_6h = pl.read_parquet(PHI / "wide_dataset_carry_6h.parquet", columns=_columns).sort(_order)   # sensitivity carry_6h (D-83)
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])
     print(f"ICU days: {icu_days.height:,}; ventilator days: {icu_days['is_vent_day'].sum():,}")
-    return assessments, cohort, icu_days, wide
+    return assessments, cohort, icu_days, wide, wide_6h
 
 
 @app.cell
-def _(P, PHI, assessments, icu_days, pl, rules, trials, versions, wide):
+def _(P, PHI, assessments, icu_days, pl, rules, trials, versions, wide, wide_6h):
     # Eligibility (P28, P29, 1.9), delivery (P31, 1.12, 1.13), flowsheet label (P32, 1.14, 1.16, 1.17)
     _eligible = rules.eligibility(wide, icu_days, P)
     _delivered = rules.delivery(wide, _eligible, P)
@@ -78,7 +80,9 @@ def _(P, PHI, assessments, icu_days, pl, rules, trials, versions, wide):
         "hosp_id_icu_day", "outcome", pl.col("^.*_prior$"))
     if set(_from_sat["hosp_id_icu_day"]) != set(icu_days["hosp_id_icu_day"]):
         raise ValueError("sat_day_level.parquet and cohort_days.parquet hold different days: run step 03 again")
-    _days = _delivered.join(rules.sensitivities(wide, _eligible, icu_days, P), on="hosp_id_icu_day", how="left")
+    _days = _delivered.join(rules.sensitivities(wide, _eligible, icu_days, P, wide_6h), on="hosp_id_icu_day", how="left")
+    # A started trial that the end of the ventilation cut short did not fail (D-85)
+    _days = _days.with_columns(rules.ventilation_ended_in_trial(P).alias("SBT_ended_with_ventilation"))
     sbt_days = (
         # What each rule of 2027-01-01 does, one true / false column per rule (D-75)
         _days.join(rules.rule_flags(wide, _days, icu_days, P), on="hosp_id_icu_day", how="left")
@@ -141,6 +145,9 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
     # Days that are eligible with the hours added up and not with the hours in a row, and the reverse (D-82)
     _switches = reports.eligibility_switches(sbt_days, "SBT", SITE)
     _switches.write_csv(_out / f"sbt_eligibility_hours_{SITE}.csv")
+    # Trials that started, by whether they held 30 minutes, ended with the ventilation, or were not sustained (D-85)
+    _started = reports.started_trials(sbt_days, cohort, SITE)
+    _started.write_csv(_out / f"sbt_started_trials_{SITE}.csv")
     with pl.Config(tbl_rows=20, fmt_str_lengths=120):
         print(_counts)
 

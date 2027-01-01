@@ -1,6 +1,6 @@
 # What changed in the R code since commit 0882f68, and where we need your advice
 
-For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-7`.
+For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-8`.
 
 ## Start here
 
@@ -9,7 +9,7 @@ For the study statistician, who wrote analysis plan v8 and the original R script
 1. This page.
 2. Section 1.0: the eight items for the meeting of 2027-01-06.
 3. Section 2.9: the PI decisions of 2027-01-01, and what each one changes in the R results.
-4. Section 2.2: what the three models of Analysis 3 count now. Then section 5.1: the sensitivity definitions S1 to S12.
+4. Section 2.2: what the three models of Analysis 3 count now. Then section 5.1: the sensitivity definitions S1 to S14.
 5. Section 3: `fit_model()`, the one function that fits, pools and records every model. Please review it as new code.
 
 The other sections are for looking things up. [decisions-for-review.md](decisions-for-review.md), section 4, has this round on one page.
@@ -20,7 +20,7 @@ The other sections are for looking things up. [decisions-for-review.md](decision
 |---|---|---|---|
 | Up to pull request 6 (commit `2e8538f`, 2026-12-31) | The scripts follow the text of plan v8: imputation, covariates at time zero, ICU type, one function for every model, records for pooling | No mark | Sections 2.1 to 2.8, and 3 |
 | Pull request 7 (commit `4959b92`, 2026-12-31) and the rest of that day | The rules document of 2026-12-23: days with unknown eligibility, hospice as a death in A4 and A5, S3 to S9, the hospital-years of A2. Also the correction of `pearson_r` and the faster bootstrap | **(new)** | Sections 2.1 to 2.8, and 5 |
-| 2027-01-01, PI decisions (log, D-69 to D-82) | The outcome of Analysis 3, its competing events and its four checks. S8 without a model. S10, S11 and S12. Dexmedetomidine in the SAT. New SBT rules and a new weight rule in Python | **(2027-01-01)** | Section 2.9 lists them |
+| 2027-01-01, PI decisions (log, D-69 to D-86) | The outcome of Analysis 3, its competing events and its four checks. S8 without a model. S10 to S14. Dexmedetomidine in the SAT. New SBT rules, a new weight rule and a count of the started trials in Python | **(2027-01-01)** | Section 2.9 lists them |
 | 2027-01-01, not a decision | The number of R processes follows from the machine. The log says what `glm.nb` reported when quasi-Poisson replaces it | **(new)** | Sections 2.1 and 3.3 |
 
 **What you are asked to decide**
@@ -57,17 +57,29 @@ The aim of the paper is to show that a trial found by the rules carries the same
 - **Now:** Analyses 3 to 5 use the trial of the rules only. The flowsheet trial is used in Analysis 2 (agreement by day) and in Analysis 6 (hospital rates).
 - **Proposed:** fit the same models of Analyses 3 to 5 a second time with the flowsheet trial as the exposure (`flowsheet_SAT`, `flowsheet_SBT`), and report the two estimates side by side. Both fits use only the hospital-years that chart the flowsheet (section 2.6), so that they have the same patients and days.
 - **Question:** do you agree with this design? If so, please advise on two points: (a) how to compare two estimates from the same patients; (b) whether the proportion of eligible days is the right exposure for a flowsheet that is charted on some days only.
+- **(2027-01-01) A design that two advisors suggested.** It is a proposal for you, not a decision:
+  1. Fit the same models twice on the same patient-days, once with the trial of the rules and once with the flowsheet trial.
+  2. Show both estimates with their confidence intervals.
+  3. Compare them by their ratio, with a bootstrap interval that resamples whole patients within hospitals.
+  4. State the acceptable margin before looking at the estimates.
+  5. As a secondary analysis, use four groups: both trials, the trial of the rules only, the flowsheet trial only, neither.
+  6. Repeat the analysis with the exposure lagged by one day, because a switch to CPAP or a T-piece just before an extubation reads as a trial.
+
+  A published example of the outcome model with charted SAT and SBT as daily exposures: Klompas 2016, PMID 27428482.
 
 **M2. Three smaller additions (not coded).** Which of them do you want?
 
 - (a) The reintubation table of section 2.9 (`a3_reintubation_<site>.csv`) with the flowsheet trial.
-- (b) A third group of days in the PEEP sensitivity S10: a trial at a PEEP of 6 to 8 (with the advised change 2 of section 1.1).
+- (b) A third group of days in the PEEP sensitivity S10: a trial at a PEEP of 6 to 8 (with the advised change 2 of section 1.1). **(2027-01-01)** This group can be described from columns that exist: its trials are the trials of the main rule that are not trials of S10 (`SBT_delivered_2min` = 1 and `SBT_delivered_2min_trial_peep5` = 0). The proposal is a descriptive subgroup, not a third exposure level.
 - (c) A model in which an extubation that does not count is its own outcome, for each kind of trial. A stronger association for the rules than for the flowsheet would suggest that the rules read the first step of a comfort extubation as a trial.
 
-**M3. S12, the six eligible hours of the night added up (2027-01-01).**
+**M3. Three more sensitivities: S12, S13 and S14 (2027-01-01).**
 
-- **Now:** S12 is one more line in each of Analyses 2 to 5 (section 5.1): `2S17_hours_added_up_SAT` and `2S18_hours_added_up_SBT` in `A2_sensitivity_metrics.csv`, `3S12_hours_added_up` in `A3_sensitivity_coefs.csv` (discrete-time model only), and the same label with 4 and 5 in front in `A4_sensitivity_coefs.csv` and `A5_sensitivity_coefs.csv`. No figure shows it. S1 and S2 are in two figures: the agreement figure (`fig_A2_metrics.png`, as 2S1 and 2S2) and the delivery rates by ventilator day (`fig_delivery_rates.png`). S3 to S12 are in no figure.
-- **Questions:** (a) is one more line in Analyses 2 to 5 acceptable? (b) Should S12 also appear in a figure, and in which one?
+- **Now:** each is one more line in each of Analyses 2 to 5 (section 5.1). No figure shows them. S1 and S2 are in two figures: the agreement figure (`fig_A2_metrics.png`, as 2S1 and 2S2) and the delivery rates by ventilator day (`fig_delivery_rates.png`). S3 to S14 are in no figure.
+  - S12, the six eligible hours of the night added up: `2S17_hours_added_up_SAT` and `2S18_hours_added_up_SBT` in `A2_sensitivity_metrics.csv`, `3S12_hours_added_up` in `A3_sensitivity_coefs.csv` (discrete-time model only), and the same label with 4 and 5 in front in `A4_sensitivity_coefs.csv` and `A5_sensitivity_coefs.csv`.
+  - S13, every running dose carried for 6 hours in place of 12 (D-83): `2S19_carry_6h_SAT` and `2S20_carry_6h_SBT`, and `3S13_carry_6h`, in the same files.
+  - S14, a vasopressor limit of 0.1 in place of 0.2 for the SBT screen (D-84): `2S21_nee_01_SBT` and `3S14_nee_01_SBT`, in the same files. The SAT keeps its primary definition.
+- **Questions:** (a) are three more lines in Analyses 2 to 5 acceptable? (b) Should S12, S13 or S14 also appear in a figure, and in which one?
 
 **M4. The model that replaces `glm.nb` when it fails.**
 
@@ -249,17 +261,17 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
     - **Literature: no limit found.** No paper in our search gives 10% or any other limit. Checking only some records can bias sensitivity and specificity strongly (Bhasin 2024). A hospital that never charts gives no information on agreement, so a rate of 0 should not enter it. This supports the same rule in A6.
 
 24. **The sensitivity definitions of the trials (new).**
-    - Please confirm the list S1 to S12 in section 5.1 and in which analyses each one runs.
+    - Please confirm the list S1 to S14 in section 5.1 and in which analyses each one runs.
     - Should Fine-Gray run them too? It is co-primary. Now only the discrete-time model does in A3.
-    - **(2027-01-01)** S12 is new. Item M3 of section 1.0 asks about it.
+    - **(2027-01-01)** S12, S13 and S14 are new. Item M3 of section 1.0 asks about them.
     - S8 counts an extubation soon after the stop as a delivered SAT. **(2027-01-01)** This part is closed: the PI decided on the advice below (D-76). S8 has a rate in `delivery_rates_by_hospital.csv` and no model. Before, the log kept it out of A3 and used it in A4 and A5 (D-57).
     - **Literature: advises no model for S8.** The extubation drives the ventilator-free days and the stay. An exposure must not contain later information (Hernán 2016). It can be described in A2 or A6.
 
 **Files and pooling**
 
 25. **What the coordinating center reads.**
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-7` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
-    - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT` and `3S12_hours_added_up` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT` and `2S18_hours_added_up_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-8` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
+    - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT`, `3S12_hours_added_up`, `3S13_carry_6h` and `3S14_nee_01_SBT` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT`, `2S18_hours_added_up_SBT`, `2S19_carry_6h_SAT`, `2S20_carry_6h_SBT` and `2S21_nee_01_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
     - The plan calls Fine-Gray co-primary. The model name `A3_secondary_finegray` and the file `A3_fg_secondary_coefs.csv` still say secondary. Options: (a) rename; (b) keep the names so that your script still reads them.
     - `derived_qc_daylevel.csv` is not written, because the plan says the check needs revising. What should it do now?
@@ -293,7 +305,10 @@ These change the models too.
 - **(2027-01-01)** Decided (D-78): dexmedetomidine may keep running during the primary and the modified SAT, as the team agreed on 2026-12-23. "Must stop" is the sensitivity S3. From 2026-12-31 until then it was the other way round (DEV-17).
 - **(2027-01-01)** Decided (D-72 to D-77, section 2.9): the two PEEP sensitivities S10 and S11, the outcome of Analysis 3 and its four checks, and S8 as a rate only.
 - **(2027-01-01)** Decided (D-81, D-82): the six eligible hours of the night must be in a row, and S12 adds them up.
-- **(2027-01-01)** Decided (D-79, D-80): a vasopressor dose charted without a weight is converted with any weight of the patient, or with the site median when the patient has none. The SBT eligibility of that day is then known. The log notes that your test of the two options of the meeting of 2026-12-30 is still due: this stand-in weight, or a minimum dose (D-80).
+- **(2027-01-01)** Decided (D-83): the infusion limit of 12 hours is final. S13 carries every running dose, of every drug, for 6 hours.
+- **(2027-01-01)** Decided (D-84): S14 has a vasopressor limit of 0.1 for the SBT screen. The main rule keeps 0.2.
+- **(2027-01-01)** Decided (D-85): started trials are counted by how they went on, and none is called "failed". A count table from Python, no model (section 2.9).
+- **(2027-01-01)** Decided (D-79, D-80): a vasopressor dose charted without a weight is converted with any weight of the patient, or with the site median when the patient has none. The SBT eligibility of that day is then known. The log notes that your test of the two options of the meeting of 2026-12-30 is still due: this stand-in weight, or a minimum dose (D-80). **(2027-01-01)** The bounds of the later check of the median weight are fixed (D-86): 50 kg and 120 kg in place of the median weight, or the 5th and 95th percentile of weight by sex at the site. The check is not coded.
 - For the PI to decide, after your advice: the reference patient of A6 (Decisions r41, question 20), and the smallest count that a shared file may show (question 27, item M6).
 
 ### 1.4 Open points in the code
@@ -346,7 +361,7 @@ Words used below:
 | A3 to A6 | New files for pooling: what each model was, its covariate checks, its covariance matrix | Decisions r45, r48, OUT r100-103, r126 | `export_records()` in `models.R` | Correction | 25 |
 | A3 to A6 | **(new)** The imputed copies of a model are fitted at the same time, each in its own R process. The number of processes follows from the machine: its physical cores less one, and at most one process for each 2 GB of memory. The environment variable `ABTRISE_CORES` sets it by hand. Windows uses one process. The log prints the number | A model is fitted up to 20 times. The first version used all cores less one, at most 8 | `cores_to_use()`, `cores_for()`, `GB_PER_PROCESS` and `in_parallel()` in `models.R` | Speed | None |
 | A4, A5 | **(new)** When `glm.nb` fails in a model without the hospital term and quasi-Poisson replaces it, the log line and `warnings` say on how many copies it failed and what it reported | Before, the second fit replaced the messages of the first, so the reason was lost | `fit_model()` in `models.R` | Choice | M4 in section 1.0 |
-| All | The specification version is `2027-01-01-rules-7` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
+| All | The specification version is `2027-01-01-rules-8` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
 
@@ -472,7 +487,7 @@ The three models now:
 | No confidence interval below 20 eligible days or 5 hospitalizations. The reason is in `bootstrap_note` | The old script announced this rule but did not apply it | Script 02 | Correction | None |
 | 2S3 to 2S6, flowsheet coverage, several deliveries on one day, ventilated at least 24 hours | OV r3, OUT r118-121 | `flowsheet.R`, script 02 | Correction | None |
 | **(new)** Flowsheet completion is the share of eligible days with any field of the trial charted. Before, it was always 100% | The label is 0 on a day with an empty chart, so it is never missing | Script 02, diagnostics D1 and D8 (`flowsheet_completion` in `flowsheet.R`) | Correction | None |
-| **(new)** 2S7 to 2S18, the other definitions of the trials, each on its own eligible days. **(2027-01-01)** 2S7 is now the SAT in which dexmedetomidine must stop. 2S15 is the stricter trial on the eligible days of the main rule, 2S16 the stricter night, 2S17 and 2S18 the SAT and the SBT with the eligible hours added up | D-57, D-63, D-72, D-78, D-82 | `OTHER_DEFINITIONS` in script 02 | Choice | 24, M3 |
+| **(new)** 2S7 to 2S21, the other definitions of the trials, each on its own eligible days. **(2027-01-01)** 2S7 is now the SAT in which dexmedetomidine must stop. 2S15 is the stricter trial on the eligible days of the main rule, 2S16 the stricter night, 2S17 and 2S18 the SAT and the SBT with the eligible hours added up, 2S19 and 2S20 the SAT and the SBT with every running dose carried for 6 hours, and 2S21 the SBT with a vasopressor limit of 0.1 | D-57, D-63, D-72, D-78, D-82, D-83, D-84 | `OTHER_DEFINITIONS` in script 02 | Choice | 24, M3 |
 | **(new)** The bootstrap and the jackknife add up the four cells of the 2x2 table per hospitalization. Before, each replicate read all days again. The random draws and every number are the same. On made-up data with 50,000 hospitalizations, one definition takes half a minute. Before, it took an estimated 24 minutes | The time at a large site grew with the square of its size | `agreement.R` (new), script 02. Test: `test_outcomes.R` compares both ways | Speed | None |
 
 - **Compared:** `SAT_delivered_primary` with `flowsheet_SAT`, and `SBT_delivered_2min` with `flowsheet_SBT`, on eligible days.
@@ -513,12 +528,12 @@ These are in `outcomes.R`. None replaces a model of the plan. All use complete r
 
 - They adjust for age, sex, Charlson index, and two indicators that no day was eligible (`no_sat`, `no_sbt`). They do not adjust for severity.
 - The exposures stop at day 28 or at the landmark.
-- **(new)** The first two models run on five data sets: the plan's endpoint and the endpoint shared with CLIF Compass, each with hospice as a death and with deaths only, and the landmark cohort. They also run with S1 and S2. S3 to S12 have no columns that stop at day 28 in File 2, so they are not used here.
+- **(new)** The first two models run on five data sets: the plan's endpoint and the endpoint shared with CLIF Compass, each with hospice as a death and with deaths only, and the landmark cohort. They also run with S1 and S2. S3 to S14 have no columns that stop at day 28 in File 2, so they are not used here.
 - **(new)** The final liberation and the daily states count deaths only (DEV-23). **(2027-01-01)** Analysis 3 no longer does: there a discharge to hospice counts with the deaths (D-73).
 
 ### 2.9 PI decisions of 2027-01-01 (2027-01-01)
 
-The PI made these decisions on 2027-01-01. The log has each one with its reason and the rule it replaces (D-69 to D-82). For the rules of Analysis 3 the PI stated that neither the PI nor the team had seen a result of an Analysis 3 model from any site or version (D-73). S12 was written down before any result (D-82). [changes-python.md](changes-python.md), part C, has the Python side.
+The PI made these decisions on 2027-01-01. The log has each one with its reason and the rule it replaces (D-69 to D-86). For the rules of Analysis 3 the PI stated that neither the PI nor the team had seen a result of an Analysis 3 model from any site or version (D-73). S12 was written down before any result (D-82). [changes-python.md](changes-python.md), part C, has the Python side.
 
 **What a site's files now hold**
 
@@ -536,6 +551,11 @@ The PI made these decisions on 2027-01-01. The log has each one with its reason 
 | A vasopressor dose charted without a weight is converted with any weight of the patient, or with the site median when there is none | The SBT eligibility of such a day is known, so fewer days leave the daily models | D-79, D-80 |
 | The six eligible hours of the night must be in a row: final | No change. The code already did this | D-81 |
 | S12: the six eligible hours of the night added up, for both trials | Section 5.1. One more line in Analyses 2 to 5 (item M3 of section 1.0) | D-82 |
+| The infusion limit of 12 hours is final | No change. The code already did this | D-83 |
+| S13: every running dose, of every drug, carried for 6 hours, for both trials | Section 5.1. One more line in Analyses 2 to 5 (item M3 of section 1.0). A vasopressor whose dose has lapsed no longer counts as running, so some days pass the vasopressor screen sooner. A sedative that has lapsed no longer counts as running, so fewer days are SAT-eligible | D-83 |
+| S14: a vasopressor limit of 0.1 for the SBT screen, in place of 0.2 | Section 5.1. One more line in Analyses 2 to 5 (item M3 of section 1.0). The SAT keeps its primary definition | D-84 |
+| Started trials are counted by how they went on. None is called "failed" | A count table from Python, below. No model reads it. The name of its last group in every document is "started, not sustained to 30 minutes" | D-85 |
+| Bounds for the later check of the median weight: 50 kg and 120 kg, or the 5th and 95th percentile of weight by sex at the site | No change. The check is not coded | D-86 |
 
 **The checks of the outcome (section 3.C of script 345).** Each changes one thing. The events of the same day rows and of the same patients are decided again, and the discrete-time, Cox and Fine-Gray models are fitted on them. `A3_outcome_checks_coefs.csv` has the columns `check` and `what_changes` in front of the usual ones. The models are named `A3_discrete_time_<check>`, `A3_cox_<check>` and `A3_finegray_<check>`.
 
@@ -555,6 +575,7 @@ The PI made these decisions on 2027-01-01. The log has each one with its reason 
 |---|---|
 | `sbt_both_stabilities/sbt_rule_counts_<site>.csv` | Days that each SBT rule above moves |
 | `sat_standard/sat_eligibility_hours_<site>.csv`, `sbt_both_stabilities/sbt_eligibility_hours_<site>.csv` | Ventilator days by whether they are eligible with the hours in a row and with the hours added up (S12), with the reason for which the main rule does not count the day |
+| `sbt_both_stabilities/sbt_started_trials_<site>.csv` | Per hospital, the SBTs that started (2 minutes), by how they went on: `n_started`, `n_held_30min`, `n_ended_with_ventilation` (the first ventilation ended before the trial reached 30 minutes, for most by an extubation, so the trial was cut short and did not fail) and `n_not_sustained` (started, not sustained to 30 minutes, with the patient still on the ventilator) (D-85) |
 | `a3_endings_<site>.csv` | Hospitalizations by ending, for the main rule and for 7 days, with and without an SBT. It counts every hospitalization of the cohort |
 | `a3_death_records_<site>.csv` | Patients sent home soon after the extubation without a recorded death, and whether the site sees deaths after a discharge |
 | `a3_trials_followed_<site>.csv` | Trials of the rules, trials found only by Blow by, and flowsheet trials: how many were followed within 48 hours by death or hospice, or by an extubation that does not count |
@@ -709,7 +730,7 @@ What happens when a copy has a problem **(new)**:
 
 ### 5.1 Definitions of the trials
 
-S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57), S9 from a PI decision (D-63), S10 and S11 from the team meeting of 2026-11-18 and a PI decision of 2027-01-01 (D-67, D-72), and S12 from a PI decision of 2027-01-01 (D-82). S5, S9 and S12 change both trials. In the others the second trial keeps its primary definition. File 2 has the same names with `prop_final` instead of `delivered`.
+S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57), S9 from a PI decision (D-63), S10 and S11 from the team meeting of 2026-11-18 and a PI decision of 2027-01-01 (D-67, D-72), and S12, S13 and S14 from PI decisions of 2027-01-01 (D-82, D-83, D-84). S5, S9, S12 and S13 change both trials. In the others the second trial keeps its primary definition. File 2 has the same names with `prop_final` instead of `delivered`.
 
 | Label | What changes | File 1 column | Eligible days | Name in A2 |
 |---|---|---|---|---|
@@ -725,16 +746,18 @@ S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57), S9 from
 | S10 **(2027-01-01)** | A trial needs a PEEP of at most 5, also on CPAP, or a T-piece. The eligible days are those of the main rule, and a day whose only trial ran at a PEEP of 6 to 8 stays in, without a trial | `SBT_delivered_2min_trial_peep5` | `SBT_eligible` | 2S15 |
 | S11 **(2027-01-01)** | The night needs a PEEP of at most 5 in place of 8. The trial is that of the main rule | `SBT_delivered_2min_night_peep5` | `SBT_eligible_night_peep5` | 2S16 |
 | S12 **(2027-01-01)** | The six eligible hours of the night are added up; the main rule needs them in a row | `SAT_delivered_primary_added_up`, `SBT_delivered_2min_added_up` | `SAT_eligible_added_up`, `SBT_eligible_added_up` | 2S17 (SAT), 2S18 (SBT) |
+| S13 **(2027-01-01)** | Every running dose, of every drug, is carried for 6 hours without a newer entry; the main rule carries it for 12 hours (D-83) | `SAT_delivered_primary_carry_6h`, `SBT_delivered_2min_carry_6h` | `SAT_eligible_carry_6h`, `SBT_eligible_carry_6h` | 2S19 (SAT), 2S20 (SBT) |
+| S14 **(2027-01-01)** | A vasopressor limit of 0.1 mcg/kg/min of norepinephrine equivalents for the SBT screen, in place of 0.2 (D-84) | `SBT_delivered_2min_nee_01` | `SBT_eligible_nee_01` | 2S21 |
 
 Where each one runs:
 
 - **A2:** all but S8, under the names of the last column (`A2_sensitivity_metrics.csv`). Each uses its own eligible days.
-- **A3:** S1 to S7 and S9 to S12, in the discrete-time model only (`A3_sensitivity_coefs.csv`). The Cox and Fine-Gray models use the primary definitions only (question 24).
-- **A4 and A5:** S1 to S7 and S9 to S12, in both models of each (`A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv`). S8 is out **(2027-01-01)**.
-- **Rates:** `delivery_rates_by_hospital.csv` also gives the trials of S10, the eligible days and the trials of S11, and the SATs of S8 **(2027-01-01)**. S12 has no rate there. The two Python tables of section 2.9 count its days.
+- **A3:** S1 to S7 and S9 to S14, in the discrete-time model only (`A3_sensitivity_coefs.csv`). The Cox and Fine-Gray models use the primary definitions only (question 24).
+- **A4 and A5:** S1 to S7 and S9 to S14, in both models of each (`A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv`). S8 is out **(2027-01-01)**.
+- **Rates:** `delivery_rates_by_hospital.csv` also gives the trials of S10, the eligible days and the trials of S11, and the SATs of S8 **(2027-01-01)**. S12, S13 and S14 have no rate there. The two Python tables of section 2.9 count the days of S12.
 - **Section 4.7:** S1 and S2 (`A4_sensitivity_mean_difference.csv`).
 - **A6:** none.
-- **Figures:** `fig_A2_metrics.png` shows 2S1 and 2S2, and `fig_delivery_rates.png` the rates of S1 and S2 by ventilator day. No figure shows S3 to S12 (item M3 of section 1.0).
+- **Figures:** `fig_A2_metrics.png` shows 2S1 and 2S2, and `fig_delivery_rates.png` the rates of S1 and S2 by ventilator day. No figure shows S3 to S14 (item M3 of section 1.0).
 
 Which days each one leaves out of the discrete-time model of A3, because eligibility is unknown (`UNKNOWN_DAYS` in `plan.R`). A day is left out when either of the two marks is 1.
 
@@ -748,8 +771,11 @@ Which days each one leaves out of the discrete-time model of A3, because eligibi
 | S9 **(new)** | `SAT_elig_unknown_paralytic_24h` | `SBT_elig_unknown_paralytic_24h` |
 | S11 **(2027-01-01)** | `SAT_elig_unknown` | `SBT_elig_unknown_night_peep5` |
 | S12 **(2027-01-01)** | `SAT_elig_unknown_added_up` | `SBT_elig_unknown_added_up` |
+| S13 **(2027-01-01)** | `SAT_elig_unknown_carry_6h` | `SBT_elig_unknown_carry_6h` |
+| S14 **(2027-01-01)** | `SAT_elig_unknown` | `SBT_elig_unknown_nee_01` |
 
 - S10 changes the trial alone. It keeps the eligible days of the main rule, and so the marks of the main rule.
+- **(2027-01-01)** S14 changes the SBT alone. The SAT keeps its primary definition, and so its mark of the main rule.
 - In S7 an SBT day is unknown only for a vasopressor at an unknown dose, for a paralytic without a charted stop or, **(2027-01-01)**, for the mode category Other (D-71).
 
 ### 5.2 Other sensitivities

@@ -206,7 +206,8 @@ compare_groups <- function(data, received, variables) {
 }
 
 # ---- the other definitions of the trials (docs/outcomes.md) -------------------------
-# S5, S9 and S12 change both trials; in the rest the other trial keeps its primary definition.
+# S5, S9, S12 and S13 change both trials; in the rest the other trial keeps its primary definition.
+# S13 carries a running dose for 6 hours, not 12 (D-83). S14 has a vasopressor limit of 0.1, not 0.2 (D-84).
 # S12 adds up the eligible hours of the night; the main rule needs them in a row (D-81, D-82).
 # S10 changes the trial alone and keeps the eligible days of the main rule; S11 changes the night (D-72).
 DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT_delivered_2min"),
@@ -219,19 +220,23 @@ DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT
                          S9_paralytic_24h     = c("SAT_delivered_primary_paralytic_24h", "SBT_delivered_2min_paralytic_24h"),
                          S10_trial_peep5_SBT  = c("SAT_delivered_primary", "SBT_delivered_2min_trial_peep5"),
                          S11_night_peep5_SBT  = c("SAT_delivered_primary", "SBT_delivered_2min_night_peep5"),
-                         S12_hours_added_up   = c("SAT_delivered_primary_added_up", "SBT_delivered_2min_added_up"))
+                         S12_hours_added_up   = c("SAT_delivered_primary_added_up", "SBT_delivered_2min_added_up"),
+                         S13_carry_6h         = c("SAT_delivered_primary_carry_6h", "SBT_delivered_2min_carry_6h"),
+                         S14_nee_01_SBT       = c("SAT_delivered_primary", "SBT_delivered_2min_nee_01"))
 # The same per hospitalization. S8 (an extubation within 30 minutes after the stop counts as an SAT) has no model:
 # there the extubation would be both exposure and outcome. Its rate is in delivery_rates_by_hospital.csv (D-57, D-76).
 EPISODE_ALTERNATIVES <- lapply(DAY_ALTERNATIVES, function(exposures) sub("_delivered_", "_prop_final_", exposures))
 
-# S3, S5, S6, S7, S9, S11 and S12 have other eligible days, and so other days on which eligibility is not known.
+# S3, S5, S6, S7, S9 and S11 to S14 have other eligible days, and so other days on which eligibility is not known.
 UNKNOWN_DAYS <- list(S3_dex_off_SAT        = c("SAT_elig_unknown_dex_off", "SBT_elig_unknown"),
                      S5_5h_eligible       = c("SAT_elig_unknown_5h", "SBT_elig_unknown_5h"),
                      S6_sedative_only_SAT = c("SAT_elig_unknown_sedative", "SBT_elig_unknown"),
                      S7_missing_ok_SBT    = c("SAT_elig_unknown", "SBT_elig_unknown_missing_ok"),
                      S9_paralytic_24h     = c("SAT_elig_unknown_paralytic_24h", "SBT_elig_unknown_paralytic_24h"),
                      S11_night_peep5_SBT  = c("SAT_elig_unknown", "SBT_elig_unknown_night_peep5"),
-                     S12_hours_added_up   = c("SAT_elig_unknown_added_up", "SBT_elig_unknown_added_up"))
+                     S12_hours_added_up   = c("SAT_elig_unknown_added_up", "SBT_elig_unknown_added_up"),
+                     S13_carry_6h         = c("SAT_elig_unknown_carry_6h", "SBT_elig_unknown_carry_6h"),
+                     S14_nee_01_SBT       = c("SAT_elig_unknown", "SBT_elig_unknown_nee_01"))
 unknown_marks <- function(label) if (label %in% names(UNKNOWN_DAYS)) UNKNOWN_DAYS[[label]] else PRIMARY_UNKNOWN
 
 # The definitions of which step 05 also counts the trials over the first 28 days.

@@ -77,6 +77,11 @@ def validate(p: Params) -> None:
             problems.append(f"{key} is longer than the night window ({window_hours} h)")
     if not (p("sat.eligibility_in_a_row") and p("sbt.eligibility_in_a_row")):
         problems.append("eligibility_in_a_row must be true for SAT and SBT: the sensitivity added_up is the other rule (D-81, D-82)")
+    if p("sensitivity.carry_hours") != 6 or p("medications.carry_hours") <= 6:
+        problems.append("sensitivity.carry_hours: the columns are named *_carry_6h, so it must be 6, "
+                        "and medications.carry_hours must be longer")
+    if p("sensitivity.nee_max") != 0.1 or p("sbt.nee_max") <= 0.1:
+        problems.append("sensitivity.nee_max: the columns are named *_nee_01, so it must be 0.1, and sbt.nee_max must be higher")
     if p("sensitivity.eligibility_hours") != 5:
         problems.append("sensitivity.eligibility_hours: the columns are named *_5h, so it must be 5")
     if p("sensitivity.paralytic_off_hours") != 24 or p("medications.carry_hours") > 24:

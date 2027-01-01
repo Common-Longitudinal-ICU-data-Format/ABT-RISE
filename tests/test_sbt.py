@@ -51,9 +51,9 @@ def result(*rows, p=P, **day):
     return rules.delivery(wide, rules.eligibility(wide, days, p), p).row(0, named=True)
 
 
-def sensitivity(wide, days):
-    """The sensitivity columns of one patient."""
-    return rules.sensitivities(wide, rules.eligibility(wide, days, P), days, P)
+def sensitivity(wide, days, wide_6h=None):
+    """The sensitivity columns of one patient. wide_6h: the table with doses carried for 6 hours; left out, the same table."""
+    return rules.sensitivities(wide, rules.eligibility(wide, days, P), days, P, wide if wide_6h is None else wide_6h)
 
 
 def night(state):
@@ -355,6 +355,52 @@ def test_the_sensitivity_definitions():
     assert (known["SBT_eligible_5h"], known["SBT_delivered_2min_5h"]) == (True, 1)
     assert (known["SBT_eligible_missing_ok"], known["SBT_delivered_2min_missing_ok"]) == (False, None)   # still 6 hours
     assert (blank["SBT_eligible_5h"], blank["SBT_delivered_2min_5h"]) == (False, None)                   # one change at a time
+
+
+def test_a_vasopressor_limit_of_one_tenth():
+    """D-84: 0.15 mcg/kg/min passes the main screen (0.2) and not the sensitivity (0.1)."""
+    state = {**AC, "nee": 0.15}
+    wide, days = tables(("1 21:00", state), ("2 09:00", {**PS5, "nee": 0.15}), ("2 10:00", {**PS5, "nee": 0.15}))
+    main = rules.delivery(wide, rules.eligibility(wide, days, P), P).row(0, named=True)
+    assert (main["is_eligible"], main["SBT_delivery_2min_primary"]) == (True, 1)
+    out = sensitivity(wide, days).row(0, named=True)
+    assert (out["SBT_eligible_nee_01"], out["SBT_elig_unknown_nee_01"], out["SBT_delivered_2min_nee_01"]) == (False, False, None)
+    low = sensitivity(*tables(("1 21:00", AC), ("2 09:00", PS5), ("2 10:00", PS5))).row(0, named=True)   # 0.05
+    assert (low["SBT_eligible_nee_01"], low["SBT_delivered_2min_nee_01"]) == (True, 1)
+
+
+def test_the_table_with_doses_carried_for_six_hours_has_its_own_columns():
+    """D-83: the rules run again on the other table. Here it holds a PEEP of 12 all night, so that the two differ."""
+    rows = [("1 21:00", AC), ("2 09:00", PS5), ("2 10:00", PS5)]
+    wide, days = tables(*rows)
+    other, _ = tables(("1 21:00", {**AC, "peep_set": 12.0}), *rows[1:])
+    out = sensitivity(wide, days, other).row(0, named=True)
+    assert (out["SBT_eligible_carry_6h"], out["SBT_elig_unknown_carry_6h"], out["SBT_delivered_2min_carry_6h"]) == (False, False, None)
+    assert (out["SBT_eligible_5h"], out["SBT_delivered_2min_5h"]) == (True, 1)
+    same = sensitivity(wide, days).row(0, named=True)
+    assert (same["SBT_eligible_carry_6h"], same["SBT_delivered_2min_carry_6h"]) == (True, 1)
+
+
+@pytest.mark.parametrize("extubated, ended", [("2 09:20", True), ("2 09:30", False), (None, False)])
+def test_a_trial_cut_short_by_the_end_of_the_ventilation_did_not_fail(extubated, ended):
+    """D-85: the trial starts at 09:00. An extubation before 09:30 ends it before the 30 minutes."""
+    wide, days = tables(("1 21:00", AC), ("2 09:00", PS5), ("2 09:20", PS5), episode_end=extubated)
+    day = rules.delivery(wide, rules.eligibility(wide, days, P), P).with_columns(
+        rules.ventilation_ended_in_trial(P).alias("ended")).row(0, named=True)
+    assert (day["SBT_delivery_2min_primary"], day["ended"]) == (1, ended)
+
+
+def test_started_trials_are_counted_by_how_they_went_on():
+    """D-85: held 30 minutes, cut short by the end of the ventilation, or not sustained on the ventilator."""
+    from helper import reports
+    days = pl.DataFrame({
+        "hospitalization_id": ["H1", "H1", "H1", "H2", "H2"], "is_vent_day": [True] * 5, "is_eligible": [True, True, True, True, False],
+        "SBT_delivery_2min_primary": [1, 1, 1, 0, None], "SBT_delivery_30min": [1, 0, 0, 0, None],
+        "SBT_ended_with_ventilation": [False, True, False, False, False]})
+    cohort = pl.DataFrame({"hospitalization_id": ["H1", "H2"], "hospital_id": ["A", "B"]})
+    rows = {r["hospital_id"]: r for r in reports.started_trials(days, cohort, "here").iter_rows(named=True)}
+    assert (rows["A"]["n_started"], rows["A"]["n_held_30min"], rows["A"]["n_ended_with_ventilation"], rows["A"]["n_not_sustained"]) == (3, 1, 1, 1)
+    assert (rows["B"]["n_started"], rows["B"]["n_not_sustained"]) == (0, 0)
 
 
 def test_the_hours_of_the_night_can_be_added_up():

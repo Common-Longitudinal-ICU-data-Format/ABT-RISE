@@ -45,7 +45,7 @@ def _():
 
 @app.cell
 def _(P, PHI, pl, versions):
-    versions.require_current(P, PHI / "cohort.parquet", PHI / "wide_dataset.parquet")
+    versions.require_current(P, PHI / "cohort.parquet", PHI / "wide_dataset.parquet", PHI / "wide_dataset_carry_6h.parquet")
     cohort = pl.read_parquet(PHI / "cohort.parquet")
     icu_days = (
         pl.read_parquet(PHI / "cohort_days.parquet")
@@ -54,17 +54,17 @@ def _(P, PHI, pl, versions):
                             pl.col("imv_outcome_time").alias("episode_end"), "extubation_time"),
               on="hospitalization_id", how="left")
     )
-    wide = pl.read_parquet(
-        PHI / "wide_dataset.parquet",
-        columns=["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
+    _columns = (["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
                  "gcs_total", "fio2_set", "peep_set", "nee_unconverted", "expiry_row"]
-        + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")
-    ).sort("hospitalization_id", "recorded_dttm")   # the rules need this order
+                + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics"))
+    _order = ["hospitalization_id", "recorded_dttm"]   # the rules need this order
+    wide = pl.read_parquet(PHI / "wide_dataset.parquet", columns=_columns).sort(_order)
+    wide_6h = pl.read_parquet(PHI / "wide_dataset_carry_6h.parquet", columns=_columns).sort(_order)   # sensitivity carry_6h (D-83)
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])
     print(f"ICU days: {icu_days.height:,}; ventilator days: {icu_days['is_vent_day'].sum():,}")
-    return assessments, cohort, icu_days, wide
+    return assessments, cohort, icu_days, wide, wide_6h
 
 
 @app.cell
@@ -77,11 +77,11 @@ def _(P, icu_days, rules, wide):
 
 
 @app.cell
-def _(P, assessments, cohort, eligible, icu_days, pl, rules, trials, wide):
+def _(P, assessments, cohort, eligible, icu_days, pl, rules, trials, wide, wide_6h):
     # Delivery (P27, 1.10, 1.11), awakening (1.23-1.25), flowsheet label (P32, 1.14-1.17), outcome (P34)
     _delivered = rules.delivery(wide, eligible, P)
     _parts = [
-        rules.sensitivities(wide, _delivered, icu_days, P),
+        rules.sensitivities(wide, _delivered, icu_days, P, wide_6h),
         rules.awakening(wide, _delivered, assessments, cohort, P),
         trials.flowsheet_days(assessments, eligible, "sat", P),
         trials.day_outcome(eligible, cohort, P),

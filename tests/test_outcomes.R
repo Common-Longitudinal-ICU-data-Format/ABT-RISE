@@ -170,15 +170,17 @@ in_a_week <- day_events(days, week)
 stopifnot(identical(in_a_week$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L, 0L)), identical(in_a_week$ended_today, c(0L, 0L, 1L, 0L, 1L, 0L, 1L)))
 
 # A definition with other eligible days leaves out its own unknown days. The other trial keeps those of its primary definition.
-only_day <- function(day) as.integer(1:12 == day)
-marks <- data.frame(day = 1:12, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_off = only_day(3),
+only_day <- function(day) as.integer(1:15 == day)
+marks <- data.frame(day = 1:15, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_off = only_day(3),
                     SAT_elig_unknown_5h = only_day(4), SBT_elig_unknown_5h = only_day(5), SBT_elig_unknown_missing_ok = only_day(6),
                     SAT_elig_unknown_sedative = only_day(7), SAT_elig_unknown_paralytic_24h = only_day(8),
                     SBT_elig_unknown_paralytic_24h = only_day(9), SBT_elig_unknown_night_peep5 = only_day(10),
-                    SAT_elig_unknown_added_up = only_day(11), SBT_elig_unknown_added_up = only_day(12))
-left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:12, known_days(marks, unknown_marks(label))$day))
+                    SAT_elig_unknown_added_up = only_day(11), SBT_elig_unknown_added_up = only_day(12),
+                    SAT_elig_unknown_carry_6h = only_day(13), SBT_elig_unknown_carry_6h = only_day(14), SBT_elig_unknown_nee_01 = only_day(15))
+left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:15, known_days(marks, unknown_marks(label))$day))
 stopifnot(identical(left_out[names(UNKNOWN_DAYS)], list(S3_dex_off_SAT = 2:3, S5_5h_eligible = 4:5, S6_sedative_only_SAT = c(2L, 7L), S7_missing_ok_SBT = c(1L, 6L),
-                                                               S9_paralytic_24h = 8:9, S11_night_peep5_SBT = c(1L, 10L), S12_hours_added_up = 11:12)),
+                                                               S9_paralytic_24h = 8:9, S11_night_peep5_SBT = c(1L, 10L), S12_hours_added_up = 11:12,
+                                                               S13_carry_6h = 13:14, S14_nee_01_SBT = c(1L, 15L))),
           all(vapply(left_out[!names(left_out) %in% names(UNKNOWN_DAYS)], identical, TRUE, 1:2)))
 # Section 4.7 takes only the definitions that are counted over 28 days.
 with_28d <- c("SAT_prop_final_primary_28d", "SAT_prop_final_modified_28d", "SBT_prop_final_2min_28d", "SBT_prop_final_5min_28d", "SBT_prop_final_30min")

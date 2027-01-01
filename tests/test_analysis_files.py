@@ -22,6 +22,15 @@ def other_definitions(trial):
     return {**dict.fromkeys(flags), **dict.fromkeys(marks, False)}
 
 
+def test_the_six_hour_carry_and_the_lower_vasopressor_limit_have_their_columns():
+    """D-83 and D-84: S13 for both trials, S14 for the SBT."""
+    f1, f2 = build([sat_day(SAT_eligible_carry_6h=True, SAT_delivered_primary_carry_6h=1)],
+                   [sbt_day(SBT_eligible_carry_6h=True, SBT_delivered_2min_carry_6h=0, SBT_eligible_nee_01=True, SBT_delivered_2min_nee_01=1)])
+    assert (f1["SAT_elig_unknown_carry_6h"].item(), f1["SBT_elig_unknown_carry_6h"].item(), f1["SBT_elig_unknown_nee_01"].item()) == (0, 0, 0)
+    row = f2.row(0, named=True)
+    assert (row["SAT_prop_final_primary_carry_6h"], row["SBT_prop_final_2min_carry_6h"], row["SBT_prop_final_2min_nee_01"]) == (1, 0, 1)
+
+
 def test_the_hours_added_up_have_their_columns_in_both_files():
     """D-82: S12, for both trials."""
     sat = [sat_day(eligible=False, SAT_eligible_added_up=True, SAT_delivered_primary_added_up=1)]

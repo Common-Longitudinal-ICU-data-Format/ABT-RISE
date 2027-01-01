@@ -2,7 +2,7 @@
 
 ## Rebuild and compare
 
-Rebuild from step 01. Script 01 of R stops when File 1 or File 2 was made with another definitions version than its own (`SPEC_VERSION`, now `2027-01-01-rules-7`). Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
+Rebuild from step 01. Script 01 of R stops when File 1 or File 2 was made with another definitions version than its own (`SPEC_VERSION`, now `2027-01-01-rules-8`). Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
 
 Compare the same index hospitalization, IMV start, confirmed IMV runs and discharge with Compass v10. Compare File 2 `VFD_28` to Compass `vfd28`, and `VFD_28_deaths_only` to Compass `vfd28_hospice_free`. Compass can link encounters and include multiple episodes. Its native day screens and IMV preprocessing differ. Use its ABT-RISE study mode for SAT/SBT comparison on the step 02 timeline. Compare eligibility times, indeterminate days, both awakening indicators and the 2- and 5-minute breathing indicators. The signature rules are DEV-10 to DEV-28 in the [decision log](DECISION_LOG.md); `code/helper/trial_contract.py` holds the ones both projects share and is identical in Compass. Only eligible days enter each delivery denominator.
 
@@ -71,7 +71,7 @@ The analysis plan v8 (SBTSAP_Analysis_Plan_v8.xlsx, 2026-12-08) decides the mode
 
 ### Sensitivity definitions of the trials
 
-S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57), S9 from a PI decision of 2026-12-31 (D-63), S10 and S11 from the team meeting of 2026-11-18 and a PI decision of 2027-01-01 (D-67, D-72), and S12 from a PI decision of 2027-01-01 (D-82). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one thing changed.
+S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D-57), S9 from a PI decision of 2026-12-31 (D-63), S10 and S11 from the team meeting of 2026-11-18 and a PI decision of 2027-01-01 (D-67, D-72), and S12, S13 and S14 from PI decisions of 2027-01-01 (D-82, D-83, D-84). File 1 holds a daily column for each and File 2 the proportion of its eligible days. Step 03 or 04 makes each one with the same functions and one thing changed.
 
 | Label | What changes | File 1 | Used in | Name in A2 |
 |---|---|---|---|---|
@@ -87,14 +87,22 @@ S1 and S2 are in the plan. S3 to S8 come from the team document of 2026-12-23 (D
 | S10 | A trial needs a PEEP of at most 5, also on CPAP, or a T-piece. The eligible days are those of the main rule, and a day whose only trial ran at a PEEP of 6 to 8 stays in, without a trial | `SBT_delivered_2min_trial_peep5` | A2 to A5 | 2S15 |
 | S11 | The night needs a PEEP of at most 5 in place of 8. The trial is that of the main rule | `SBT_delivered_2min_night_peep5` | A2 to A5 | 2S16 |
 | S12 | The six eligible hours of the night are added up. The main rule needs them in a row (D-81, D-82) | `SAT_delivered_primary_added_up`, `SBT_delivered_2min_added_up` | A2 to A5 | 2S17 (SAT), 2S18 (SBT) |
+| S13 | Every running dose, of every drug, is carried for 6 hours without a newer entry, both trials. The main rule carries it for 12 hours (D-83) | `SAT_delivered_primary_carry_6h`, `SBT_delivered_2min_carry_6h` | A2 to A5 | 2S19 (SAT), 2S20 (SBT) |
+| S14 | A vasopressor limit of 0.1 mcg/kg/min of norepinephrine equivalents for the SBT screen, in place of 0.2. SBT only (D-84) | `SBT_delivered_2min_nee_01` | A2 to A5 | 2S21 |
 
-In Analysis 3 the discrete-time model runs S1 to S7 and S9 to S12. The Cox and Fine–Gray models use the primary definitions only. Analyses 4 and 5 run them in both of their models. The lists are `DAY_ALTERNATIVES` and `EPISODE_ALTERNATIVES` in `code/helper/plan.R`, and `OTHER_DEFINITIONS` in `ABTRISE_02_criterion_c.R`.
+In Analysis 3 the discrete-time model runs S1 to S7 and S9 to S14. The Cox and Fine–Gray models use the primary definitions only. Analyses 4 and 5 run them in both of their models. The lists are `DAY_ALTERNATIVES` and `EPISODE_ALTERNATIVES` in `code/helper/plan.R`, and `OTHER_DEFINITIONS` in `ABTRISE_02_criterion_c.R`.
 
 S8 has no model: the extubation would be part of the exposure and of the outcome at once, and it drives the ventilator-free days and the stay.
 
 For S12, two tables from Python count the ventilator days that are eligible by one rule and not by the other: `sat_eligibility_hours_<site>.csv` and `sbt_eligibility_hours_<site>.csv` (D-82).
 
-An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, the ventilator was in the mode category Other, whose support and PEEP cannot be read (D-71), or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7, S9, S11 and S12 have other eligible days, so they leave out their own unknown days (`UNKNOWN_DAYS` in `code/helper/plan.R`):
+S13 is built from a second table of step 02, `output_phi/wide_dataset_carry_6h.parquet`, which is row-level and never shared. For the SBT screen, a vasopressor whose dose has lapsed no longer counts as running, so with 6 hours some days pass the vasopressor screen sooner. For the SAT, a sedative that has lapsed no longer counts as running, so fewer days are eligible. `dose_entry_gaps_<site>.csv` shows how often the running doses of a site go 6, 12 and 24 hours without a newer entry (D-83).
+
+In S14 the SAT keeps its primary definition. The limit of 0.2 of the main rule says who could be considered for weaning, and 0.1 is nearer to who is safe to extubate (D-84).
+
+The main SBT definition needs 2 minutes: the trial started. S4 needs 30 minutes: the trial held. `sbt_started_trials_<site>.csv` from step 04 counts the started trials per hospital by how they went on: `n_held_30min`; `n_ended_with_ventilation`, where the first ventilation ended, for most by an extubation, before the trial reached 30 minutes, so the trial was cut short and did not fail; and `n_not_sustained`, started, not sustained to 30 minutes, with the patient still on the ventilator. No trial is called "failed" (D-85).
+
+An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, the ventilator was in the mode category Other, whose support and PEEP cannot be read (D-71), or a vasopressor ran at an unknown dose, and nothing else fails (`SBT_elig_unknown`, DEV-19 and DEV-25). An SAT or SBT day is also unknown when the entries of a paralytic ended without a charted stop (`SAT_elig_unknown`, `SBT_elig_unknown`, DEV-27). Such a day is left out of the eligible days, and is not counted as ineligible. The discrete-time and Cox models leave it out when either mark is set, because "no trial" would be a guess. `A3_days_left_out.csv` gives the numbers per hospital. S3, S5, S6, S7, S9 and S11 to S14 have other eligible days, so they leave out their own unknown days (`UNKNOWN_DAYS` in `code/helper/plan.R`):
 
 | Label | SAT mark | SBT mark |
 |---|---|---|
@@ -105,6 +113,8 @@ An SBT day is unknown when FiO2, PEEP or SpO2 was never charted, the ventilator 
 | S9 | `SAT_elig_unknown_paralytic_24h` | `SBT_elig_unknown_paralytic_24h` |
 | S11 | `SAT_elig_unknown` | `SBT_elig_unknown_night_peep5` |
 | S12 | `SAT_elig_unknown_added_up` | `SBT_elig_unknown_added_up` |
+| S13 | `SAT_elig_unknown_carry_6h` | `SBT_elig_unknown_carry_6h` |
+| S14 | `SAT_elig_unknown` | `SBT_elig_unknown_nee_01` |
 
 S1, S2, S4 and S10 keep the eligible days of the main rule, and so its two marks.
 

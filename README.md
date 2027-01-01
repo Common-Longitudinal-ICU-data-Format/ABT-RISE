@@ -7,7 +7,7 @@ Awakening & Breathing Trial Rule-based ICU Signature from EHR. A federated study
 
 Status: the code is tested on made-up and synthetic data. No model has been fitted on the data of a site yet.
 
-Definitions version: `2027-01-01-rules-7`. See [When the version changes](#when-the-version-changes).
+Definitions version: `2027-01-01-rules-8`. See [When the version changes](#when-the-version-changes).
 
 ## What to read first
 
@@ -40,7 +40,7 @@ Validate a rule-based algorithm that finds spontaneous awakening trials (SAT) an
 
 | Document | Read it for |
 |---|---|
-| [Outcome definitions](docs/outcomes.md) | How survival, ventilator-free days, the outcome of Analysis 3 and the sensitivity definitions S1 to S12 are calculated |
+| [Outcome definitions](docs/outcomes.md) | How survival, ventilator-free days, the outcome of Analysis 3 and the sensitivity definitions S1 to S14 are calculated |
 | [Decisions for review](docs/decisions-for-review.md) | **Start here to review.** Each clinical decision with its evidence and the team meeting that agreed it, what the PI decided alone, and what each reviewer should check |
 | [Decision log](docs/DECISION_LOG.md) | Every decision of the study, and every departure from the analysis plan, with its reason |
 | [Variable crosswalk](docs/variable_crosswalk.csv) | Each variable of the analysis plan, its column and the line of code that makes it |
@@ -121,7 +121,7 @@ The unit is the hospitalization. A hospitalization must pass every rule below. I
 | Term | Rule |
 |---|---|
 | Ventilator day | The followed ventilation covers at least 5 hours of the night, 22:00 to 05:00, and is still on at 05:00. Outcomes of the day are counted from 05:00 to 05:00 the next morning. |
-| Running infusion | A dose above 0 counts as running for 12 hours after its last entry. After that the entries have ended: the infusion no longer counts as running, and nobody charted when it stopped. That is never read as a stop for an SAT. |
+| Running infusion | A dose above 0 counts as running for 12 hours after its last entry. This limit is final, and 6 hours is the sensitivity S13. After that the entries have ended: the infusion no longer counts as running, and nobody charted when it stopped. That is never read as a stop for an SAT. |
 | SAT-eligible | For 6 hours in a row in that night: ventilated, on a continuous sedative or opioid, and no paralytic. Dexmedetomidine alone does not make a day eligible. When the entries of a paralytic end without a charted stop, eligibility is "unknown". |
 | SAT delivered, primary | After the 6 hours are complete, all sedatives and opioids are stopped and stay off for at least 30 minutes on the ventilator. The stop must be charted. Ketamine must be off too. Dexmedetomidine may keep running. |
 | SAT delivered, modified | The same, but opioids may keep running. |
@@ -139,7 +139,7 @@ Every threshold and list is in [`config/abtrise_params.yaml`](config/abtrise_par
 
 ### Sensitivity definitions
 
-Twelve other definitions of the trials, S1 to S12, run beside the main ones. Each changes one thing. The run makes all of them: a site sets nothing. [Outcome definitions](docs/outcomes.md) gives the column of each and the analyses that use it.
+Fourteen other definitions of the trials, S1 to S14, run beside the main ones. Each changes one thing. The run makes all of them: a site sets nothing. [Outcome definitions](docs/outcomes.md) gives the column of each and the analyses that use it.
 
 | Label | What changes |
 |---|---|
@@ -155,6 +155,8 @@ Twelve other definitions of the trials, S1 to S12, run beside the main ones. Eac
 | S10 | SBT: a trial needs a PEEP of at most 5, also on CPAP, or a T-piece. The eligible days are those of the main rule |
 | S11 | SBT: the night needs a PEEP of at most 5 in place of 8. The trial is that of the main rule |
 | S12 | The six eligible hours of the night are added up, both trials. The main rule needs them in a row |
+| S13 | Every running dose, of every drug, is carried for 6 hours without a newer entry, both trials. The main rule carries it for 12 hours |
+| S14 | SBT: a vasopressor limit of 0.1 mcg/kg/min of norepinephrine equivalents in place of 0.2 |
 
 ## Expected results
 
@@ -162,7 +164,7 @@ Two folders appear in the project folder. Git ignores both.
 
 | Folder | Content | Share? |
 |---|---|---|
-| `output_phi/` | Row-level data: one row per patient, per day or per charted time. The working files of the steps, and File 1 and File 2 in `output_phi/analysis/` | **Never.** It must not leave your site |
+| `output_phi/` | Row-level data: one row per patient, per day or per charted time. The working files of the steps, such as `wide_dataset.parquet` and `wide_dataset_carry_6h.parquet` of step 02, and File 1 and File 2 in `output_phi/analysis/` | **Never.** It must not leave your site |
 | `output_to_share/` | Aggregate tables, figures and model results | Yes, after [your check](#5-check-and-share-the-results) |
 
 Look at every file in `output_to_share/` for small counts before you share it: some count tables can hold counts below 10. The code hides small groups in one file only, `flowsheet_charting_matrix_<site>.csv`.
@@ -185,6 +187,7 @@ In `output_to_share/`, `<site>` is your `site_name`. Steps 01 to 05 write these 
 | `sbt_both_stabilities/`: `table1.csv`, `table1.json`, `sbt_stats_<site>.csv`, `delivery_concordance_summary.csv` | 04 | The same for the SBT |
 | `sbt_both_stabilities/sbt_eligibility_hours_<site>.csv` | 04 | The same count as for the SAT, for the SBT |
 | `sbt_both_stabilities/sbt_rule_counts_<site>.csv` | 04 | The days and hospitalizations that each rule for the modes and the PEEP moves |
+| `sbt_both_stabilities/sbt_started_trials_<site>.csv` | 04 | Per hospital, the SBTs that started (2 minutes), by how they went on: held 30 minutes, ended with the ventilation before 30 minutes, or started, not sustained to 30 minutes. No trial is called "failed" |
 | `a3_endings_<site>.csv` | 05 | How the first ventilation ended, for the main rule and for 7 days, with and without an SBT (Analysis 3) |
 | `a3_death_records_<site>.csv` | 05 | The limits of the death records: whether the site sees deaths after a discharge |
 | `a3_trials_followed_<site>.csv` | 05 | Trials of the rules, trials found only by the mode Blow by, and flowsheet trials: how many were followed within 48 hours by death or a discharge to hospice |
@@ -341,7 +344,7 @@ The script runs seven steps. After a step fails, it skips the steps that follow:
 | Step | Script | What it does |
 |---|---|---|
 | 01 | `code/01_cohort.py` | Cohort, ventilation episodes, ventilator days, cleaned tables |
-| 02 | `code/02_wide_dataset.py` | One table with all data, one row per charted time |
+| 02 | `code/02_wide_dataset.py` | One table with all data, one row per charted time. A second table, `output_phi/wide_dataset_carry_6h.parquet`, is the same with every running dose carried for 6 hours, for the sensitivity S13 |
 | 02b | `code/02b_sofa.py` | Worst SOFA score of each ICU day and of the first 24 hours after intubation |
 | 03 | `code/03_sat.py` | SAT eligibility and delivery |
 | 04 | `code/04_sbt_both.py` | SBT eligibility and delivery |
@@ -398,7 +401,7 @@ Never send `output_phi/`, `clif_config.json`, or any patient-level file. Keep th
 
 ## When the version changes
 
-The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-7`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
+The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-8`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
 
 When the coordinating center announces a new version:
 
