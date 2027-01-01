@@ -60,7 +60,7 @@ Contents: [summary](#1-summary) · [pipeline map](#2-map-of-the-pipeline) · [wh
 
 ### Part B: this follow-up
 
-R, V and S are the numbers of the work list for this follow-up. P1 to P3 are decisions of the PI of 2026-12-31. P4 came from a check of what JHU needs.
+R, V and S are the numbers of the work list for this follow-up. P1 to P3 are decisions of the PI of 2026-12-31. P4 and P5 came from a check of what JHU needs.
 
 | Id | Change | Kind | Log |
 |---|---|---|---|
@@ -88,6 +88,7 @@ R, V and S are the numbers of the work list for this follow-up. P1 to P3 are dec
 | P2 | Three groups for waking up within 4 hours after an SAT | definition | DEV-28 |
 | P3 | Sensitivity: a paralytic without a charted stop counts as off 24 hours after its last entry | definition (added) | D-63 |
 | P4 | A row without its time is left out. Times in nanoseconds are tested in a full run | bug fix | D-64 |
+| P5 | SOFA does not depend on how a site spells its categories | bug fix | D-65 |
 
 ## 2. Map of the pipeline
 
@@ -454,12 +455,13 @@ The search for a trial and the outcome window have different ends. The search en
 ### A20. SOFA in batches, in its own step
 
 - **Before:** clifpy got all patients at once, inside steps 03 and 05, with the large tables of those steps still in memory. It could run out of memory.
-- **Now:** step 02b calculates SOFA, about 10,000 hospitalizations at a time, in batches of nearly equal size. It prints a line after each batch. Steps 03 and 05 read its two files, and stop when a file belongs to another cohort. The score is the same.
+- **Now:** step 02b calculates SOFA, about 10,000 hospitalizations at a time, in batches of nearly equal size. It prints a line after each batch. Steps 03 and 05 read its two files. Step 01 removes the files of an earlier run, and steps 03 and 05 stop when a day or a patient has no score. The score is the same.
 - **Why:** memory at large sites (D-56). The batches and the step come from the branch `JHU_Hot_Fix`, which was made for the run at JHU.
-- **Where:** `02b_sofa.py` (new). `sofa.py`: `worst_sofa`, `read_sofa`.
+- **Where:** `02b_sofa.py` (new). `sofa.py`: `worst_sofa`, `read_sofa`, `discard`.
 - **Switch:** a very large `sofa_batch_size` in `clif_config.json`.
 - **Columns:** none.
-- **Test:** `test_sofa.py`: `test_batches_are_even_and_give_the_result_of_one_run`.
+- **Limit:** clifpy cannot score a batch in which no patient has an SpO2. Step 02b then says so.
+- **Test:** `test_sofa.py`: `test_batches_are_even_and_give_the_result_of_one_run`, `test_sofa_of_another_cohort_is_refused`, `test_a_batch_without_oxygen_saturation_says_what_to_do`.
 
 ### A21. How long doses go without a newer entry
 
@@ -724,10 +726,20 @@ Labels only, no value changes. In Python (`reports.py`: `TABLE1`, `table1`) the 
 - **Before:** step 01 stopped with "invalid or out-of-range datetime" when some charted rows have no time. We found this on synthetic data. Two earlier fixes were lost in the rework: `b8b65f6` left out these rows in step 05, and `a213a1c` on the branch `JHU_Hot_Fix` read a death time in nanoseconds.
 - **Now:** step 01 leaves out a row without its time in `adt`, `respiratory_support`, `vitals`, `labs`, `medication_admin_continuous` and `patient_assessments`. The audit counts the rows first. Every time is read in microseconds, whatever unit the site stores.
 - **Why:** a row without a time cannot be placed in the stay (D-64).
-- **Where:** `elements.py`: `ROW_TIME`, `usable`, `standardize`. `01_cohort.py`: the source rows for SOFA.
+- **Where:** `elements.py`: `ROW_TIME`, `usable`, `standardize`. `sofa.py`: `source_rows`.
 - **Switch:** none.
 - **Columns:** none. A full run on synthetic data with all times in nanoseconds and with added rows without a time gives the same files as the run without them.
 - **Test:** `test_elements.py`: `test_a_row_without_its_time_is_left_out_and_counted`, `test_times_in_nanoseconds_become_microseconds`.
+
+### P5. SOFA with any spelling
+
+- **Before:** clifpy read the categories for SOFA as the site spells them, and it looks for exact names. With `imv` instead of `IMV`, the higher points for the lungs were lost without a message. A site without an optional ventilator column, such as `lpm_set`, could not run.
+- **Now:** the source rows for SOFA get the names that clifpy looks for, and every column that it asks for.
+- **Why:** bug (D-65). CLIF 3.0 uses lower case.
+- **Where:** `sofa.py`: `source_rows`, used in `01_cohort.py`.
+- **Switch:** none.
+- **Columns:** `sofa_prior`, `SOFA_prior`, `SOFA_mean` and `SOFA_24h`, at a site with other names than those of CLIF 2.1. Elsewhere none.
+- **Test:** `test_sofa.py`: `test_the_score_does_not_depend_on_how_a_site_writes_its_data`, with clifpy itself.
 
 ### Small changes outside the work list
 
@@ -735,7 +747,7 @@ Labels only, no value changes. In Python (`reports.py`: `TABLE1`, `table1`) the 
 - `versions.py` (new): steps 01 to 05 write the version of the definitions into `cohort`, `wide_dataset`, the two SOFA files, the two day files, File 1 and File 2. Each step, and R, refuses a file of another version. Before, a step that was not run again could mix two sets of rules. Test: `test_versions.py`.
 - `without_nan` in `elements.py` reads a value that is not a number (NaN) as missing, also in the source files for SOFA. In polars a NaN is larger than any number, so it read as a running dose or an awake patient. Test: `test_elements.py`: `test_a_value_that_is_not_a_number_is_no_value`.
 - Table 1 of steps 03 and 04 has a column for the days with unknown eligibility. They were among the ineligible days.
-- `with_missing_columns` in `elements.py` adds columns that a site does not have, now also to the copy of the assessments that SOFA reads. Robustness.
+- `with_missing_columns` in `elements.py` adds columns that a site does not have, now also to the source rows of SOFA. Robustness.
 - `validate` in `params.py` refuses a drug in `sensitivity.may_keep_running` that is not a sedative, other values of `sensitivity.eligibility_hours` and unknown table names in `cleaning.clifpy_outlier_tables`. Robustness.
 - `charting_matrix` in `cohort_tables.py` lists a charted flowsheet value only when at least 10 hospitalizations have it (`assessments.list_value_from_hospitalizations`). The others are added up. This table is shared, and a text typed for one patient could identify that patient (D-58). Test: `test_cohort.py`: `test_a_flowsheet_value_of_a_few_patients_is_not_listed`.
 - `pyproject.toml`: only the description changed. `run_all.sh` and `run_all.ps1`: only the instructions for R changed.

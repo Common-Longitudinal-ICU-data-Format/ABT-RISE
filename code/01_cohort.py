@@ -18,7 +18,7 @@ def _():
 
     from helper import cohort as rules
     from helper import cohort_tables as tables
-    from helper import consort, versions
+    from helper import consort, sofa, versions
     from helper.comorbidity import calculate_cci
     from helper.elements import (
         AUDIT_SCHEMA,
@@ -26,8 +26,6 @@ def _():
         names_at_site,
         site_wall_clock,
         standardize,
-        usable,
-        with_missing_columns,
     )
     from helper.params import ROOT, all_medications, load_params, load_site_config
 
@@ -39,6 +37,7 @@ def _():
     CLIF_COHORT = PHI / "clif_cohort"  # cohort rows, needed columns only; read by clifpy SOFA
     SHARE.mkdir(exist_ok=True)
     CLIF_COHORT.mkdir(parents=True, exist_ok=True)
+    sofa.discard(PHI)  # the scores of an earlier cohort
     # Arguments shared by every clifpy from_file() call
     SOURCE = {
         "data_directory": cfg["data_directory"], "filetype": cfg["filetype"], "timezone": cfg["timezone"],
@@ -66,11 +65,10 @@ def _():
         pl,
         rules,
         site_wall_clock,
+        sofa,
         standardize,
         tables,
-        usable,
         versions,
-        with_missing_columns,
     )
 
 
@@ -112,9 +110,9 @@ def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, pl, rules, standardi
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_source, rules, site_wall_clock, usable):
+def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_source, rules, site_wall_clock, sofa):
     # Ventilation episodes, intubation and extubation (P5-P8, P30)
-    usable(resp_source, "respiratory_support").write_parquet(CLIF_COHORT / "clif_respiratory_support.parquet")
+    sofa.source_rows(resp_source, "respiratory_support", P).write_parquet(CLIF_COHORT / "clif_respiratory_support.parquet")
     resp.write_parquet(PHI / "resp_waterfall_cohort.parquet")
     site_wall_clock(
         episodes.join(index_episode.select("hospitalization_id", "imv_episode_num", pl.lit(True).alias("is_index_episode")),
@@ -140,13 +138,13 @@ def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_sour
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, rules, site_wall_clock, standardize, usable):
+def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, rules, site_wall_clock, sofa, standardize):
     # Vitals (P9, IN6)
     _wanted = P("vitals.wide_categories") + [P("vitals.weight_category"), P("vitals.height_category")]
     _table = clifpy.Vitals.from_file(
         columns=columns_at_site("vitals", cfg, P),
         filters={"hospitalization_id": cohort_ids, "vital_category": names_at_site("vitals", _wanted, cfg, P)}, **SOURCE)
-    usable(_table.data, "vitals").write_parquet(CLIF_COHORT / "clif_vitals.parquet")
+    sofa.source_rows(_table.data, "vitals", P).write_parquet(CLIF_COHORT / "clif_vitals.parquet")
     if "vitals" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     vitals = standardize(_table.data, "vitals", P, audit, _wanted)
@@ -157,13 +155,13 @@ def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_si
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, site_wall_clock, standardize, usable):
+def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, site_wall_clock, sofa, standardize):
     # SOFA labs (IN9)
     _wanted = P("labs.wide_categories")
     _table = clifpy.Labs.from_file(
         columns=columns_at_site("labs", cfg, P),
         filters={"hospitalization_id": cohort_ids, "lab_category": names_at_site("labs", _wanted, cfg, P)}, **SOURCE)
-    usable(_table.data, "labs").write_parquet(CLIF_COHORT / "clif_labs.parquet")
+    sofa.source_rows(_table.data, "labs", P).write_parquet(CLIF_COHORT / "clif_labs.parquet")
     if "labs" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     _labs = standardize(_table.data, "labs", P, audit, _wanted)
@@ -191,9 +189,9 @@ def _(
     patient_stays,
     pl,
     site_wall_clock,
+    sofa,
     standardize,
     tables,
-    usable,
     vitals,
 ):
     # Continuous medications in common units (P10, P11, C9)
@@ -202,7 +200,7 @@ def _(
         columns=columns_at_site("medication_admin_continuous", cfg, P),
         filters={"hospitalization_id": cohort_ids,
                  "med_category": names_at_site("medication_admin_continuous", _wanted, cfg, P)}, **SOURCE)
-    usable(_table.data, "medication_admin_continuous").write_parquet(CLIF_COHORT / "clif_medication_admin_continuous.parquet")
+    sofa.source_rows(_table.data, "medication_admin_continuous", P).write_parquet(CLIF_COHORT / "clif_medication_admin_continuous.parquet")
     if "medication_admin_continuous" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     # Weights (P9): this hospitalization, and the other hospitalizations of the same patients
@@ -249,10 +247,9 @@ def _(
     columns_at_site,
     names_at_site,
     site_wall_clock,
+    sofa,
     standardize,
     tables,
-    usable,
-    with_missing_columns,
 ):
     # SAT / SBT flowsheets, RASS and GCS (P12, C5)
     _wanted = P("assessments.flowsheet_categories") + P("assessments.score_categories")
@@ -261,8 +258,7 @@ def _(
         filters={"hospitalization_id": cohort_ids,
                  "assessment_category": names_at_site("patient_assessments", _wanted, cfg, P)}, **SOURCE)
     _charted = standardize(_table.data, "patient_assessments", P, audit, _wanted)
-    # Source rows for SOFA. A column that the site does not have is added empty, because SOFA asks for it.
-    with_missing_columns(usable(_table.data, "patient_assessments"), "patient_assessments", P).write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
+    sofa.source_rows(_table.data, "patient_assessments", P).write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
     tables.charting_matrix(_charted, P, SITE).write_csv(SHARE / f"flowsheet_charting_matrix_{SITE}.csv")
     tables.flowsheet_names(_charted, P).write_csv(SHARE / "sat_sbt_assessment_category_name_counts.csv")
     _assessments = tables.read_flowsheets(_charted, P, SITE)

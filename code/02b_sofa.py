@@ -23,6 +23,7 @@ def _():
 @app.cell
 def _(P, PHI, cfg, pl, sofa, versions):
     versions.require_current(P, PHI / "cohort.parquet")
+    sofa.discard(PHI)  # so a run that stops halfway leaves no old scores
     _settings = str(PHI / "clif_cohort"), cfg["timezone"], cfg.get("sofa_batch_size", sofa.BATCH_SIZE)
     _days = sofa.worst_sofa(sofa.day_windows(pl.read_parquet(PHI / "cohort_days.parquet"), cfg["timezone"]), sofa.DAY, *_settings)
     versions.write(_days, PHI / sofa.DAYS_FILE, P)

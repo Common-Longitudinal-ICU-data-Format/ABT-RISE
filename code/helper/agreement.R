@@ -11,6 +11,7 @@ day_cells <- function(ref, idx) {
 
 # One row per hospitalization: its number of days in each cell. The rows keep the order of the data.
 hospitalization_cells <- function(ref, idx, hospitalization) {
+  stopifnot("A day has no hospitalization_id" = !is.na(hospitalization) & hospitalization != "")
   rowsum(day_cells(ref, idx), match(hospitalization, unique(hospitalization)))
 }
 

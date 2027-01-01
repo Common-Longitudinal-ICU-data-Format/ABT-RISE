@@ -23,3 +23,4 @@ No definition changed. One number in the output was wrong and is corrected: `pea
 - Every pull request runs the Python and R tests.
 - The license is Apache 2.0.
 - **Large sites.** What JHU needed on its branch `JHU_Hot_Fix` is now in `main`, so every site runs the same code: SOFA has its own step, `02b_sofa.py`, and works in batches. Times in nanoseconds are read like all others. A charted row without a time is left out and no longer stops step 01. The bootstrap of Analysis 2 gives the same numbers in a fraction of the time.
+- **SOFA at a site with lower-case names, as in CLIF 3.0, was too low** and is corrected. Sites with the names of CLIF 2.1 are not affected.

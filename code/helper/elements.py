@@ -104,9 +104,14 @@ def without_nan(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(cs.float().fill_nan(None))
 
 
+def with_standard_names(df: pl.DataFrame, p: Params) -> pl.DataFrame:
+    """One spelling for every site: lower case, no spaces around it, CLIF 2.1 names."""
+    return df.with_columns(_standard(c, p).alias(c) for c in df.columns if c in STANDARD_COLUMNS)
+
+
 def usable(df: pl.DataFrame, table: str) -> pl.DataFrame:
     """The rows and values that the rules and SOFA can use. A row without its time cannot be placed in the stay."""
-    df = without_nan(df)
+    df = without_nan(df).with_columns(pl.col(pl.Datetime).dt.cast_time_unit("us"))
     return df.drop_nulls(ROW_TIME[table]) if table in ROW_TIME else df
 
 
@@ -114,10 +119,7 @@ def standardize(df: pl.DataFrame, table: str, p: Params, audit: list, wanted: li
     """Add missing optional columns as null, apply the vocabulary, and log availability."""
     spec = p("clif_tables")[table]
     absent = [c for c in spec["required"] + spec["optional"] if c not in df.columns]
-    df = with_missing_columns(df, table, p)
-    df = df.with_columns(_standard(c, p).alias(c) for c in df.columns if c in STANDARD_COLUMNS)
-    df = df.with_columns(pl.col(pl.Datetime).dt.cast_time_unit("us"))
-    df = without_nan(df)
+    df = without_nan(with_standard_names(with_missing_columns(df, table, p), p))
 
     for c in spec["required"] + spec["optional"]:
         n = df.height - df[c].null_count()
