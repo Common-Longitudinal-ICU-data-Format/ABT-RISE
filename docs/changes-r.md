@@ -479,7 +479,7 @@ The checks use the imputed copies of the main analysis. The imputation model hol
 | File | What it holds |
 |---|---|
 | `sbt_both_stabilities/sbt_rule_counts_<site>.csv` | Days that each SBT rule above moves |
-| `a3_endings_<site>.csv` | Hospitalizations by ending, for the main rule and for 7 days, with and without an SBT |
+| `a3_endings_<site>.csv` | Hospitalizations by ending, for the main rule and for 7 days, with and without an SBT. It counts every cohort hospitalization; `A3_endings.csv` of script 345 counts only those with a ventilator day, which the models use |
 | `a3_death_records_<site>.csv` | Patients sent home soon after the extubation without a recorded death, and whether the site sees deaths after a discharge |
 | `a3_trials_followed_<site>.csv` | Trials of the rules, trials found only by Blow by, and flowsheet trials: how many were followed within 48 hours by death or hospice, or by an extubation that does not count |
 | `a3_reintubation_<site>.csv` | Every first extubation in three groups by the 24 hours before it, with reintubation within 48 hours and 7 days |

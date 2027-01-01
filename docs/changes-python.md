@@ -895,7 +895,7 @@ All are counts for the shared folder. No model reads them. Small counts are show
 | File | Step | What it holds |
 |---|---|---|
 | `sbt_both_stabilities/sbt_rule_counts_<site>.csv` | 04 | Days and hospitalizations: not eligible for the PEEP limit alone; APRV in the night; unknown with the mode Other in the night; a trial at a PEEP of 6 to 8 only; already on low support at a PEEP of 6 to 8; a trial found only by Blow by |
-| `a3_endings_<site>.csv` | 05 | Hospitalizations by ending, for the main rule and for 7 days, with and without an SBT on any day |
+| `a3_endings_<site>.csv` | 05 | Hospitalizations by ending, for the main rule and for 7 days, with and without an SBT on any day. Every cohort hospitalization is counted, also those without a ventilator day (D-40); `A3_endings.csv` of R script 345 counts only those in the models |
 | `a3_death_records_<site>.csv` | 05 | First extubations that count, followed by a live discharge within 7 days and no recorded death; and recorded deaths after a live discharge (0 means the site sees no death outside the hospital) |
 | `a3_trials_followed_<site>.csv` | 05 | Trials of the rules, trials found only by Blow by, and flowsheet trials: how many were followed within 48 hours by death or hospice, or by a first extubation that does not count |
 | `a3_reintubation_<site>.csv` | 05 | Every first extubation in three groups by the 24 hours before it: an SBT was counted; no new SBT, but already on trial settings when the hours of the night were reached; neither. Reintubated within 48 hours, died or sent to hospice within 48 hours without a reintubation, neither, and reintubated within 7 days |
