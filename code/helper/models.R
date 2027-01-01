@@ -641,7 +641,9 @@ fit_model <- function(name, kind, outcome, exposures, covariates, data, response
   # The plan's fallback for glm.nb. All copies change together, so that one kind of estimate is pooled.
   n_failed <- sum(vapply(fits, function(fit) is.null(fit$effects), logical(1)))
   if (kind == "nb_glm" && n_failed) {
-    messages <- c(messages, paste("glm.nb failed on", n_failed, "of", length(copies), "copies, quasi-Poisson used"))
+    why <- unique(unlist(lapply(fits, `[[`, "messages")))   # what glm.nb said, which the new fits would replace
+    messages <- c(messages, paste0("glm.nb failed on ", n_failed, " of ", length(copies), " copies, quasi-Poisson used",
+                                   if (length(why)) paste0(" (glm.nb: ", paste(why, collapse = "; "), ")")))
     kind <- "quasi_glm"
     fits <- fit_all(kind)
   }
