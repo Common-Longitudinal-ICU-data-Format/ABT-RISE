@@ -6,7 +6,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 
 - **Part A** is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
-- **Part C** holds the PI decisions of 2027-01-01 (log, D-69 to D-77), in pull request 9. They change the main SBT rule and the outcome of Analysis 3, so the definitions version is `2027-01-01-rules-5`.
+- **Part C** holds the PI decisions of 2027-01-01 (log, D-69 to D-80), in pull request 9. They change the main SBT rule and the outcome of Analysis 3, so the definitions version is `2027-01-01-rules-6`.
 
 How to review one change: read its row in the table, open the function named under "Where", then run the test.
 
@@ -108,6 +108,7 @@ R, V and S are the numbers of the work list for this follow-up. P1 to P3 are dec
 | C6 | Counts of what each new rule does, and a reintubation table | output (added) | D-75 |
 | C7 | S8 has a rate and no model | R only | D-76 |
 | C9 | Dexmedetomidine may keep running during an SAT. The sensitivity is the reverse | definition | D-78 |
+| C10 | A dose charted without /kg uses any weight of the patient, and the median weight of the site when there is none | definition | D-79, D-80 |
 | C8 | Each rule says why, with the PubMed ID of its source. The search for stretches no longer sorts the table on every call | comments, robustness | none |
 
 ## 2. Map of the pipeline
@@ -129,7 +130,7 @@ New modules since `0882f68`: `comorbidity.py`, `first_extubation.py` (part C), `
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-5`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-6`: never pool results of two versions.
 
 - Step 01 now reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
 - Part B changes step 01 again: cohort (R13), ventilator days (R6), devices (V2), limits (V6) and Charlson (V7).
@@ -932,6 +933,17 @@ Python still writes `SAT_delivered_or_extubated` and its proportion. R no longer
 - **Columns:** `SAT_eligible`, `SAT_elig_unknown`, every `SAT_delivered_*` and the proportions built on them. New `SAT_eligible_dex_off`, `SAT_elig_unknown_dex_off`, `SAT_delivered_dex_off` and `SAT_prop_final_dex_off`; the `*_dex_ok` columns are gone. As a covariate (`sedation_prior`, `sedation_24h`) dexmedetomidine still counts as sedation.
 - **Note:** the time to a restart of sedation after an SAT (`time_to_reinit_h`) no longer counts dexmedetomidine as a restart.
 - **Test:** `test_sat.py`: `test_dexmedetomidine_may_keep_running_during_an_sat`, `test_dexmedetomidine_alone_does_not_make_a_day_eligible`, `test_dexmedetomidine_must_stop_in_the_sensitivity`, `test_every_other_sedative_must_stop`.
+
+### C10. The weight for a vasopressor dose charted without /kg
+
+- **Before:** three weights were tried: the latest at or before the dose, the first later one of the hospitalization, the latest of an earlier hospitalization. A weight more than 365 days old was not used. Without a weight the dose was not converted, and the SBT screen of that day was not known.
+- **Now:** a fourth weight is tried, the first of a later hospitalization, and the limit of 365 days is gone (D-79). A cohort patient who still has no weight gets a stand-in weight: the median of the first weights of the cohort hospitalizations at the site, of the same sex where sex is charted (D-80). The dose is converted with it.
+- **Not changed:** a dose whose unit cannot be read is still not known (DEV-19).
+- **Why:** PI, 2027-01-01. The patient's own weight at another time is better than none, and the day should not be lost. The stand-in is the first of the two options of the meeting of 2026-12-30. The PI has not yet confirmed that method, and the statistician's test of the two options is still due.
+- **Where:** `cohort_tables.py`: `stand_in_weights` makes one weight row per such hospitalization, `name_stand_in_weights` writes `site_median` in `_weight_source`. Step 01 adds the rows to the weights that clifpy reads, and carries sex in `patient_stays`.
+- **Switch:** `medications.impute_missing_weight: false` gives no stand-in. `medications.weight_fallbacks` holds the order. `medications.weight_max_age_days` is gone.
+- **Columns:** none in the analysis files. `dose_conversion_counts_<site>.csv` has two more: `n_rows_median_weight` and `n_hospitalizations_median_weight`. Please look at them after a run: when they are not small, the screen should be run both ways.
+- **Test:** `test_cohort.py`: `test_weight_for_the_dose_conversion`, `test_a_patient_without_any_weight_gets_the_median_weight_of_the_cohort`.
 
 ## 9. Open points
 

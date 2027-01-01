@@ -25,11 +25,44 @@ def null_failed_doses(converted: pl.DataFrame, p: Params) -> pl.DataFrame:
         pl.when(failed).then(None).otherwise("med_dose_converted").alias("med_dose_converted"))
 
 
+STAND_IN = "site_median"   # _weight_source of a dose converted with a stand-in weight
+
+
+def stand_in_weights(weights: pl.DataFrame, stays: pl.DataFrame, cohort_ids: list[str], p: Params) -> pl.DataFrame:
+    """D-80. A weight for each cohort hospitalization of a patient who has no weight in any hospitalization.
+
+    It is the median weight of the cohort at this site, of the same sex where sex is charted, taken from the first
+    weight of each hospitalization. With it a vasopressor dose charted without /kg can be converted, so the SBT
+    screen of that day is known. stays: every hospitalization of the cohort patients, with sex_category.
+    """
+    first = (weights.filter(pl.col("vital_value") > 0).sort("recorded_dttm")
+             .group_by(ID).agg(pl.col("vital_value").first().alias("kg")))
+    weighed = stays.join(first, on=ID)["patient_id"].implode()
+    median = pl.coalesce(pl.col("kg").median().over("sex_category"), pl.col("kg").median())
+    return (
+        stays.filter(pl.col(ID).is_in(cohort_ids)).join(first, on=ID, how="left")
+        .with_columns(median.alias("vital_value"))
+        .filter(p("medications.impute_missing_weight") & ~pl.col("patient_id").is_in(weighed))
+        .drop_nulls("vital_value")
+        .select(ID, pl.col("admission_dttm").cast(weights.schema["recorded_dttm"]).alias("recorded_dttm"),
+                pl.lit(p("vitals.weight_category")).alias("vital_category"), "vital_value")
+    )
+
+
+def name_stand_in_weights(converted: pl.DataFrame, stand_ins: pl.DataFrame) -> pl.DataFrame:
+    """Say in _weight_source which doses were converted with a stand-in weight."""
+    used = pl.col(ID).is_in(stand_ins[ID].implode()) & pl.col("weight_kg").is_not_null()
+    return converted.with_columns(pl.when(used).then(pl.lit(STAND_IN)).otherwise("_weight_source").alias("_weight_source"))
+
+
 def conversion_counts(meds: pl.DataFrame) -> pl.DataFrame:
+    stand_in = pl.col("_weight_source") == STAND_IN
     return (
         meds.group_by("med_category", "med_dose_unit", "_convert_status")
         .agg(pl.len().alias("n_rows"), pl.col(ID).n_unique().alias("n_hospitalizations"),
-             pl.col("med_dose_converted").null_count().alias("n_null_after_conversion"))
+             pl.col("med_dose_converted").null_count().alias("n_null_after_conversion"),
+             stand_in.sum().alias("n_rows_median_weight"),
+             pl.col(ID).filter(stand_in).n_unique().alias("n_hospitalizations_median_weight"))
         .sort("med_category", "med_dose_unit", "_convert_status", nulls_last=True)
     )
 

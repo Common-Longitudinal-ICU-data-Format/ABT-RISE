@@ -6,7 +6,7 @@ For the study statistician, who wrote analysis plan v8 and the original R script
 
 - **"Before"** means commit `0882f68`.
 - **"Now"** means commit `4959b92`, the study version on `main`. It holds pull request 6 (commit `2e8538f`) and pull request 7, the follow-up to the team document "SAT/SBT definitions: final rules" of 2026-12-23, called "rules document" here. **(new)** marks a change of the follow-up. Two changes came after that commit: the correction of `pearson_r` (section 2.5) and the sensitivity S9 (section 5.1).
-- **(2027-01-01)** marks a change from the PI decisions of 2027-01-01 (log, D-69 to D-77). They came after that commit, and before anyone had seen a result of Analysis 3. Section 2.9 lists them, and the definitions version is now `2027-01-01-rules-5`.
+- **(2027-01-01)** marks a change from the PI decisions of 2027-01-01 (log, D-69 to D-77). They came after that commit, and before anyone had seen a result of Analysis 3. Section 2.9 lists them, and the definitions version is now `2027-01-01-rules-6`.
 - **"Plan"** means the Excel file of analysis plan v8. "Decisions r32" is row 32 of its sheet Decisions. MV is the sheet Master Variables, OUT the sheet Outputs, OV the sheet Overview.
 - **"Log"** means [DECISION_LOG.md](DECISION_LOG.md), which explains the DEV and D numbers.
 - **File 1** has one row per ventilator day, **File 2** one row per hospitalization. The changes in how Python makes them are in [changes-python.md](changes-python.md).
@@ -197,7 +197,7 @@ Please answer each with the letter you recommend, or "as it is now". The PI deci
 **Files and pooling**
 
 25. **What the coordinating center reads.**
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-5` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-6` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
     - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. `A3_sensitivity_coefs.csv` has the labels `3S10_trial_peep5_SBT` and `3S11_night_peep5_SBT`, and the A4 and A5 sensitivity files have no S8.
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
     - The plan calls Fine-Gray co-primary. The model name `A3_secondary_finegray` and the file `A3_fg_secondary_coefs.csv` still say secondary. Options: (a) rename; (b) keep the names so that your script still reads them.
@@ -280,7 +280,7 @@ Words used below:
 | A3 to A6 | **(new)** A model has a pooled result only when every imputed copy has an estimate. The first version pooled the copies that worked | The copies that work can be a selected group | `fit_model()` in `models.R` | Choice | 12 |
 | A3 to A5 | Confidence intervals are Wald type everywhere | All models go through one pooling step | `ratio_table()` in `models.R` | Choice | 16 |
 | A3 to A6 | New files for pooling: what each model was, its covariate checks, its covariance matrix | Decisions r45, r48, OUT r100-103, r126 | `export_records()` in `models.R` | Correction | 25 |
-| All | The specification version is `2027-01-01-rules-5` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | Script 01, `config/abtrise_params.yaml` | Choice | 25 |
+| All | The specification version is `2027-01-01-rules-6` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | Script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
 

@@ -37,6 +37,8 @@ The PI made these on 2027-01-01 and stated that nobody had seen a result of Anal
 | D-74 | Four checks of that outcome: every extubation counts; 7 days; hospice never counts; transfers censored | None | 7 days: Pham 2023, PMID 36693401 |
 | D-75 | Counts of what each rule moves, and a table of reintubation after the first extubation. No model | None | Esteban 1999, PMID 9927366; Boles 2007, PMID 17470624 |
 | D-78 | Dexmedetomidine may keep running during an SAT, and alone it does not make a day eligible. The reverse is the sensitivity S3 | The PI decision of 2026-12-30 that it must stop (DEV-17). This restores the rule of the meeting of 2026-12-23 | Some protocols let it run (Boncyk 2024, doi:10.1136/bmjopen-2024-086946). No study compares the two: judgment |
+| D-79 | The weight for a dose charted without /kg: any weight of the patient, of any date. The nearest earlier one of the stay first, then a later one of the stay, then an earlier hospitalization, then a later one | Three steps, and no weight older than 365 days (D-46). Meeting of 2026-12-30: any weight of the stay | Judgment: the patient's own weight is closer than none |
+| D-80 | A patient without any weight gets the median weight of the site, of the same sex. The dose is converted, and the day is not lost. **The PI asked for a method and has not yet confirmed this one** | The dose was "not known" (DEV-19). It is the first of the two options of the meeting of 2026-12-30; the statistician's test is still due | One value for a missing one hides its uncertainty: Austin 2021, PMID 33276049. Accepted for a yes/no screen; the count is reported |
 | D-76 | S8 (an extubation soon after the stop counts as an SAT) has a rate and no model | It ran in Analyses 4 and 5 | An exposure must not contain later information: Hernán 2016, PMID 27237061 |
 
 ### 1.2 Where the code differs from what a recorded meeting said
@@ -46,7 +48,7 @@ Each of these is a later decision of the PI. Please say whether you agree.
 | Topic | The meeting | The code | Why, and the log |
 |---|---|---|---|
 | An infusion without a newer entry | 2026-12-23: proposed to count as running for 6 hours, to be confirmed by a colleague | 12 hours | No study sets the limit. 12 hours cover one entry per shift. PI, 2026-12-30, DEV-18. Still waiting for that confirmation |
-| A vasopressor dose that cannot be converted | 2026-12-23: it does not pass the SBT screen. 2026-12-30: two options to test, an imputed weight or a minimum dose | The dose is "not known": the day is neither eligible nor ineligible, and is counted apart | An inconclusive result is its own group (Shinkins 2013, doi:10.1136/bmj.f2778). PI, 2026-12-30, DEV-19 |
+| A vasopressor dose that cannot be converted | 2026-12-23: it does not pass the SBT screen. 2026-12-30: two options to test, an imputed weight or a minimum dose | Two cases since 2027-01-01. **No weight:** another weight of the patient, of any date, else the median weight of the site and sex (D-79, D-80). **A unit that cannot be read:** the dose is "not known", the day is neither eligible nor ineligible, and is counted apart | An inconclusive result is its own group (Shinkins 2013, doi:10.1136/bmj.f2778). PI, 2026-12-30, DEV-19, and 2027-01-01 |
 | Minutes that make an SBT | 2026-11-18: two rows that span 30 minutes | 2 minutes is the primary, called "SBT initiation". 5 and 30 minutes are reported beside it | Rules document of 2026-12-23, rule 5. A nurse charts that a trial was started. 30 minutes are as good as 120 (Esteban 1999, PMID 9927366) |
 | Six hours of eligibility | 2026-11-18: the notes say six hours, added up | Six hours in a row | Rules document of 2026-12-23, rule 9 |
 | Days on comfort care | 2026-12-02: a sensitivity without them, at sites that map the code status | They stay in. No sensitivity | The PI dropped it on 2026-12-23: these days cannot be identified reliably (D-62). Since 2027-01-01 the 48-hour rule of D-73 covers the outcome |
@@ -166,7 +168,7 @@ The log names "the study team" or "the PI" on 2026-12-15, 2026-12-18 and 2026-12
 - `code/helper/imputation.R`: the predictors use the new names (`ended_today`, `hazard_competing`).
 - Each helper says why its methods were chosen, with PubMed IDs.
 
-**The coordinating center** must read `2027-01-01-rules-5` as the version, and `competing` in the cumulative incidence files.
+**The coordinating center** must read `2027-01-01-rules-6` as the version, and `competing` in the cumulative incidence files.
 
 ## 5. For a site that runs the code
 
