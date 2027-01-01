@@ -29,9 +29,9 @@ cohort:
   # used at: code/helper/cohort.py:L63
   min_age_years: 18
   # Calendar years: admission year must be in [start, end], discharge year <= end.
-  # used at: code/helper/cohort.py:L64; code/helper/params.py:L79
+  # used at: code/helper/cohort.py:L64; code/helper/params.py:L81
   study_start_year: 2018
-  # used at: code/helper/cohort.py:L64; code/helper/params.py:L79
+  # used at: code/helper/cohort.py:L64; code/helper/params.py:L81
   study_end_year: 2024
   # Sites with shifted dates skip the calendar filter (compared in lower case).
   # used at: code/01_cohort.py:L341; code/helper/cohort.py:L66
@@ -45,10 +45,10 @@ cohort:
   # Continuous hours in one ICU stay between intubation and the outcome of that ventilation
   # (extubation, tracheostomy, death or discharge on the ventilator). Replaces the 24 h ICU
   # stay (study team, 2026-12-29; decision log DEV-11).
-  # used at: code/helper/cohort.py:L250; code/helper/params.py:L81
+  # used at: code/helper/cohort.py:L250; code/helper/params.py:L83
   min_icu_hours_ventilated: 6
   # Minimum length of a qualifying ICU block, hours. 0 = no minimum. The Excel (P1) says 24.
-  # used at: code/helper/cohort.py:L65; code/helper/params.py:L81
+  # used at: code/helper/cohort.py:L65; code/helper/params.py:L83
   min_icu_stay_hours: 0
   # Only matters when min_icu_stay_hours is above 0.
   # The index ICU stay can be any ICU stay of the hospitalization, but it must be the
@@ -62,7 +62,7 @@ cohort:
   # used at: code/helper/cohort.py:L299,L304
   extubation_in_icu: true
   # Exclude tracheostomy or trach collar charted this many hours from admission.
-  # used at: code/helper/cohort.py:L65; code/helper/params.py:L81
+  # used at: code/helper/cohort.py:L65; code/helper/params.py:L83
   trach_exclusion_hours: 24
 
 # -----------------------------------------------------------------------------
@@ -84,10 +84,10 @@ imv:
   # used at: code/helper/cohort.py:L136
   trach_collar_needs_flag: true
   # IMV must stay IMV this long to open an episode (intubation), minutes.
-  # used at: code/helper/cohort.py:L145; code/helper/params.py:L82
+  # used at: code/helper/cohort.py:L145; code/helper/params.py:L84
   intubation_stable_min: 15
   # Non-IMV must stay non-IMV this long to close an episode (extubation), minutes.
-  # used at: code/helper/cohort.py:L145; code/helper/params.py:L82
+  # used at: code/helper/cohort.py:L145; code/helper/params.py:L84
   extubation_stable_min: 30
   # true = follow the first episode in progress during the index ICU stay (study team,
   # 2026-12-15). false = first episode of the whole hospitalization.
@@ -128,17 +128,17 @@ extubation_qc:
 # -----------------------------------------------------------------------------
 death:
   # discharge_category value that means died in hospital (lower case).
-  # used at: code/helper/analysis_files.py:L174; code/helper/cohort.py:L489,L510,L520
+  # used at: code/helper/analysis_files.py:L182; code/helper/cohort.py:L489,L510,L520
   expired_category: expired
   # discharge_category value that means discharged to hospice (lower case).
-  # used at: code/helper/analysis_files.py:L175; code/helper/cohort.py:L521
+  # used at: code/helper/analysis_files.py:L183; code/helper/cohort.py:L521
   hospice_category: hospice
   # true = a discharge to hospice counts as a death on the discharge date in the 28-day outcomes
   # (rules document of 2026-12-23, rule 10). File 2 also has each of them with deaths only.
-  # used at: code/helper/analysis_files.py:L175
+  # used at: code/helper/analysis_files.py:L183
   hospice_counts_as_death: true
   # A death recorded within this many hours of discharge, before or after, counts as in-hospital.
-  # used at: code/helper/analysis_files.py:L201; code/helper/cohort.py:L490,L498
+  # used at: code/helper/analysis_files.py:L209; code/helper/cohort.py:L490,L498
   in_hospital_window_hours: 24
 
 # -----------------------------------------------------------------------------
@@ -148,17 +148,17 @@ medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
   # The sedatives must all be off for an SAT, also dexmedetomidine (PI, 2026-12-31; DEV-17). One of them or an
   # opioid makes a day eligible.
-  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L111,L131; code/helper/params.py:L92,L103; code/helper/sat.py:L238; code/helper/trials.py:L124; code/helper/wide.py:L86,L141
+  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L112,L132; code/helper/params.py:L94,L105; code/helper/sat.py:L238; code/helper/trials.py:L126; code/helper/wide.py:L86,L141
   sedatives: [propofol, lorazepam, midazolam, ketamine, dexmedetomidine]
   # The sedatives counted as benzodiazepines in the prior-day columns.
-  # used at: code/helper/trials.py:L138
+  # used at: code/helper/trials.py:L140
   benzodiazepines: [lorazepam, midazolam]
-  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L131; code/helper/params.py:L103; code/helper/trials.py:L124; code/helper/wide.py:L86,L141
+  # used at: code/03_sat.py:L61; code/05_analysis_dataset.py:L36; code/helper/analysis_files.py:L132; code/helper/params.py:L105; code/helper/trials.py:L126; code/helper/wide.py:L86,L141
   opioids: [fentanyl, morphine, hydromorphone]
   # A day on which one of these runs is not eligible. When the entries of one end without a charted stop,
   # eligibility is not known until its next entry (PI, 2026-12-31; DEV-27). There is no time limit here;
   # sensitivity.paralytic_off_hours sets one.
-  # used at: code/03_sat.py:L61; code/04_sbt_both.py:L62; code/helper/params.py:L103; code/helper/sat.py:L52,L62; code/helper/wide.py:L86,L147
+  # used at: code/03_sat.py:L61; code/04_sbt_both.py:L62; code/helper/params.py:L105; code/helper/sat.py:L52,L62; code/helper/wide.py:L86,L147
   paralytics: [cisatracurium, vecuronium, rocuronium]
   # A running dose is carried forward this many hours without a newer entry. After that the
   # infusion is taken as stopped, at a time nobody charted, which is never read as a stop for
@@ -167,12 +167,12 @@ medications:
   # dose_entry_gaps.csv of each site (DEV-18).
   # used at: code/helper/params.py:L73; code/helper/sat.py:L63; code/helper/wide.py:L124
   carry_hours: 12
-  # used at: code/helper/params.py:L103
+  # used at: code/helper/params.py:L105
   vasoactives: [norepinephrine, epinephrine, phenylephrine, angiotensin, vasopressin, dopamine, dobutamine, milrinone, isoproterenol]
   # Target units, needed where the dose itself is used (NEE, SOFA). Sedatives, opioids
   # and paralytics are not listed: the plan only asks whether the dose is above 0, so
   # they stay in clifpy base units, which can differ between rows. Do not compare doses.
-  # used at: code/01_cohort.py:L219; code/helper/cohort_tables.py:L49; code/helper/params.py:L88,L95
+  # used at: code/01_cohort.py:L219; code/helper/cohort_tables.py:L49; code/helper/params.py:L90,L97
   preferred_units:
     norepinephrine: mcg/kg/min
     epinephrine: mcg/kg/min
@@ -185,7 +185,7 @@ medications:
     isoproterenol: mcg/kg/min
   # Norepinephrine equivalents, weight per unit above (Goradia 2021).
   # angiotensin 0.01 = 10 per mcg/kg/min, because the dose is in ng/kg/min (C4).
-  # used at: code/helper/cohort_tables.py:L23; code/helper/params.py:L88,L95; code/helper/wide.py:L66,L83,L86,L122,L142
+  # used at: code/helper/cohort_tables.py:L23; code/helper/params.py:L90,L97; code/helper/wide.py:L66,L83,L86,L122,L142
   nee_weights:
     norepinephrine: 1.0
     epinephrine: 1.0
@@ -253,7 +253,7 @@ assessments:
   negative_words: ["no", "false", fail, failed]
   # A delivery pass/fail field whose text starts with one of these words says that no trial was done.
   # Any other text there means it was done, also "fail" (rules document of 2026-12-23, V8).
-  # used at: code/helper/trials.py:L89
+  # used at: code/helper/trials.py:L90
   not_delivered_words: ["no", "not"]
   # flowsheet_charting_matrix lists a charted text only when this many hospitalizations have it. The
   # smallest group that CLIF projects share.
@@ -285,7 +285,7 @@ night_window:
   # changed to 05:00 by the study team on 2026-12-15 (decision log DEV-01).
   # used at: code/helper/cohort.py:L396; code/helper/params.py:L64
   start_hour: 22
-  # used at: code/helper/cohort.py:L397; code/helper/params.py:L64; code/helper/trials.py:L153
+  # used at: code/helper/cohort.py:L397; code/helper/params.py:L64; code/helper/trials.py:L155
   end_hour: 5
   # A day is a ventilator day when the followed ventilation covers at least this many hours of
   # the window, in the ICU or not (study team, 2026-12-29; decision log DEV-02, DEV-03).
@@ -296,7 +296,7 @@ night_window:
   # ventilator day needs the ventilation to be on at end_hour (rules document of 2026-12-23, rule 6).
   # An extubation at 03:00 on 3 January is then the outcome of 2 January, and 3 January is no
   # ventilator day. false = the calendar date of the event (Excel, 1.18).
-  # used at: code/helper/cohort.py:L409; code/helper/trials.py:L153
+  # used at: code/helper/cohort.py:L409; code/helper/trials.py:L155
   outcome_until_night_end: true
 
 # -----------------------------------------------------------------------------
@@ -329,7 +329,7 @@ sat:
   # used at: code/helper/params.py:L68; code/helper/sat.py:L116
   eligibility_hours: 6
   # Sedation must stay off this long on IMV, minutes.
-  # used at: code/helper/analysis_files.py:L272; code/helper/sat.py:L183
+  # used at: code/helper/analysis_files.py:L280; code/helper/sat.py:L183
   delivery_off_min: 30
   # true = the drugs must stop at or after the time the eligible hours are reached (C6).
   # false = any stop on the eligible calendar day.
@@ -424,12 +424,16 @@ sensitivity:
   extubated_within_min: 30
   # The sedatives that may keep running during an SAT in the sensitivity dex_ok. They do not make a day
   # eligible there (rules document of 2026-12-23, rule 1; DEV-17).
-  # used at: code/helper/params.py:L92; code/helper/sat.py:L238
+  # used at: code/helper/params.py:L94; code/helper/sat.py:L238
   may_keep_running: [dexmedetomidine]
   # A paralytic without a charted stop counts as off this many hours after its last entry, in the
   # sensitivity paralytic_24h (PI, 2026-12-31; DEV-27, D-63). The main rule has no such limit.
   # used at: code/helper/params.py:L73; code/helper/sat.py:L242; code/helper/sbt.py:L224
   paralytic_off_hours: 24
+  # The PEEP limit in the sensitivity peep5, for the night, for the trial and for CPAP (team meeting of
+  # 2026-11-18, D-67). The main rule has 8: sbt.peep_max, delivery_peep_max and delivery_cpap_max.
+  # used at: code/helper/params.py:L76; code/helper/sbt.py:L225
+  peep_max: 5
 
 # -----------------------------------------------------------------------------
 # 13. AWAKENING after the first primary SAT of the day (1.23-1.25)
@@ -447,18 +451,18 @@ awakening:
 # -----------------------------------------------------------------------------
 analysis_files:
   # Final uninterrupted time off IMV by this elapsed day (2.12, DEV-15).
-  # used at: code/helper/analysis_files.py:L176,L267; code/helper/params.py:L62
+  # used at: code/helper/analysis_files.py:L184,L275; code/helper/params.py:L62
   vfd_days: 28
   # Compare exact duration before rounding to hundredths of a day (Compass V10-25).
-  # used at: code/helper/analysis_files.py:L177; code/helper/params.py:L62
+  # used at: code/helper/analysis_files.py:L185; code/helper/params.py:L62
   minimum_free_hours: 48
   # Landmark for the sensitivity analyses: exposure is counted up to this many hours after
   # intubation and follow-up starts there. Eligibility needs 6 night hours, so only at 48 h has
   # every patient had a full night and morning. The analysis plan v8 proposes 24 h (still open).
-  # used at: code/helper/analysis_files.py:L267,L312
+  # used at: code/helper/analysis_files.py:L275,L320
   landmark_hours: 48
   # Hours after intubation for SOFA_24h, FiO2_24h, PEEP_24h, vaso_24h and sedation_24h (2.19).
-  # used at: code/helper/analysis_files.py:L130; code/helper/sofa.py:L47
+  # used at: code/helper/analysis_files.py:L131; code/helper/sofa.py:L47
   first_hours: 24
 
 # -----------------------------------------------------------------------------
@@ -468,7 +472,7 @@ cleaning:
   # Tables in which clifpy apply_outlier_handling() sets values outside the CLIF standard ranges to
   # null before any rule is applied (rules document of 2026-12-23, V6). Possible names:
   # respiratory_support, vitals, labs, medication_admin_continuous. SOFA has its own limits in clifpy.
-  # used at: code/01_cohort.py:L95,L148,L165,L204,L212; code/helper/params.py:L76
+  # used at: code/01_cohort.py:L95,L148,L165,L204,L212; code/helper/params.py:L78
   clifpy_outlier_tables: [respiratory_support, vitals]
 
 # -----------------------------------------------------------------------------
@@ -477,7 +481,7 @@ cleaning:
 # A missing REQUIRED column stops the run. A missing OPTIONAL column is added as
 # null and reported in output_to_share/data_element_audit_<site>.csv. Only these
 # columns are read; clifpy SOFA also gets only these (lab_value is there for SOFA).
-# used at: code/helper/elements.py:L59,L98,L120; code/helper/params.py:L76
+# used at: code/helper/elements.py:L59,L98,L120; code/helper/params.py:L78
 clif_tables:
   hospitalization:
     required: [patient_id, hospitalization_id, admission_dttm, discharge_dttm, age_at_admission, discharge_category]
@@ -528,6 +532,20 @@ vocabulary:
     prvc: pressure-regulated volume control
     ps_or_cpap: pressure support/cpap
     volume_support: volume support
+    blow_by: blow by
+  location_category:
+    l_and_d: l&d
+  discharge_category:
+    snf: skilled nursing facility (snf)
+    acute_ip_rehab: acute inpatient rehab facility
+    ltach: long term care hospital (ltach)
+    acute_care_hosp: acute care hospital
+    group_home: group home
+    chemical_dependency: chemical dependency
+    ama: against medical advice (ama)
+    assisted_living: assisted living
+    mental_health_hosp: psychiatric hospital
+    still_admitted: still admitted
   med_category:
     angiotensin_ii: angiotensin
   lab_category:

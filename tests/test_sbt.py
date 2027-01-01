@@ -347,6 +347,27 @@ def test_a_paralytic_counts_as_off_24_hours_after_its_last_entry_in_the_sensitiv
     assert (out["SBT_eligible_5h"], out["SBT_elig_unknown_5h"]) == (False, True)
 
 
+@pytest.mark.parametrize("at_night, at_switch, primary, peep5", [
+    (5.0, 5.0, (True, 1), (True, 1)),
+    (5.0, 8.0, (True, 1), (True, 0)),                     # the trial itself runs at a PEEP of 8
+    (8.0, 5.0, (True, 1), (False, None)),                 # PEEP 8 in the night: no eligible day with a limit of 5
+])
+@pytest.mark.parametrize("support", [5.0, 0.0], ids=["pressure support", "CPAP"])
+def test_a_peep_limit_of_5_holds_for_the_night_and_for_the_trial(at_night, at_switch, primary, peep5, support):
+    trial = {**PS_MODE, "pressure_support_set": support, "peep_set": at_switch}
+    wide, days = tables(*night({**AC, "peep_set": at_night}), ("2 09:00", trial), ("2 10:00", trial))
+    main, out = result(*night({**AC, "peep_set": at_night}), ("2 09:00", trial), ("2 10:00", trial)), rules.sensitivities(wide, days, P).row(0, named=True)
+    assert (main["is_eligible"], main["SBT_delivery_2min_primary"]) == primary
+    assert (out["SBT_eligible_peep5"], out["SBT_delivered_2min_peep5"]) == peep5
+    assert not out["SBT_elig_unknown_peep5"]
+
+
+def test_a_peep_never_charted_is_unknown_with_the_limit_of_5_too():
+    wide, days = tables(*night({**AC, "peep_set": None}), ("2 09:00", PS5), ("2 10:00", PS5))
+    out = rules.sensitivities(wide, days, P).row(0, named=True)
+    assert (out["SBT_eligible_peep5"], out["SBT_elig_unknown_peep5"]) == (False, True)
+
+
 def test_consort_adds_up():
     made = [result(*night(AC), ("2 09:00", PS5), ("2 10:00", AC)), result(*night(AC)), result(*night(PS5)),
             result(*night({**AC, "nee": 1.0})), result(*night(AC), vent_day=False)]

@@ -208,17 +208,19 @@ DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT
                          S5_5h_eligible       = c("SAT_delivered_primary_5h", "SBT_delivered_2min_5h"),
                          S6_sedative_only_SAT = c("SAT_delivered_modified_sedative", "SBT_delivered_2min"),
                          S7_missing_ok_SBT    = c("SAT_delivered_primary", "SBT_delivered_2min_missing_ok"),
-                         S9_paralytic_24h     = c("SAT_delivered_primary_paralytic_24h", "SBT_delivered_2min_paralytic_24h"))
+                         S9_paralytic_24h     = c("SAT_delivered_primary_paralytic_24h", "SBT_delivered_2min_paralytic_24h"),
+                         S10_peep5_SBT        = c("SAT_delivered_primary", "SBT_delivered_2min_peep5"))
 # The same per hospitalization. S8 has no daily model: there the extubation would be both exposure and outcome (D-57).
 EPISODE_ALTERNATIVES <- c(lapply(DAY_ALTERNATIVES, function(exposures) sub("_delivered_", "_prop_final_", exposures)),
                           list(S8_SAT_or_extubated = c("SAT_prop_final_or_extubated", "SBT_prop_final_2min")))
 
-# S3, S5, S6, S7 and S9 have other eligible days, and so other days on which eligibility is not known.
+# S3, S5, S6, S7, S9 and S10 have other eligible days, and so other days on which eligibility is not known.
 UNKNOWN_DAYS <- list(S3_dex_ok_SAT        = c("SAT_elig_unknown_dex_ok", "SBT_elig_unknown"),
                      S5_5h_eligible       = c("SAT_elig_unknown_5h", "SBT_elig_unknown_5h"),
                      S6_sedative_only_SAT = c("SAT_elig_unknown_sedative", "SBT_elig_unknown"),
                      S7_missing_ok_SBT    = c("SAT_elig_unknown", "SBT_elig_unknown_missing_ok"),
-                     S9_paralytic_24h     = c("SAT_elig_unknown_paralytic_24h", "SBT_elig_unknown_paralytic_24h"))
+                     S9_paralytic_24h     = c("SAT_elig_unknown_paralytic_24h", "SBT_elig_unknown_paralytic_24h"),
+                     S10_peep5_SBT        = c("SAT_elig_unknown", "SBT_elig_unknown_peep5"))
 unknown_marks <- function(label) if (label %in% names(UNKNOWN_DAYS)) UNKNOWN_DAYS[[label]] else PRIMARY_UNKNOWN
 
 # The definitions of which step 05 also counts the trials over the first 28 days.

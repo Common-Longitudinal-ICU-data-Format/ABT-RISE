@@ -3,8 +3,10 @@ from datetime import date, datetime, timedelta
 
 import polars as pl
 import pytest
+from clifpy.schemas import load_schema
 
 from helper import analysis_files as rules
+from helper.elements import canonical_value
 from helper.params import load_params
 
 P = load_params()
@@ -162,6 +164,19 @@ def test_file2_survival_and_opportunity():
     assert f2["SAT_eligible_28d"].item() == 0
     assert f2["SBT_eligible_28d"].item() == 1
     assert f2["death_28d"].item() == 0
+
+
+@pytest.mark.parametrize("version", ["2.1", "3.0"])
+def test_every_known_discharge_closes_the_stay(version):
+    """A category that is not known here would leave the patient without a 28-day outcome."""
+    names = next(c["permissible_values"] for c in load_schema("hospitalization", version)["columns"] if c["name"] == "discharge_category")
+    known = {canonical_value(name, "discharge_category", P) for name in names}
+    assert known - rules.CLOSED == {"still admitted", "missing"}
+
+
+def test_a_discharge_category_that_is_not_known_is_reported():
+    stays = pl.DataFrame({"discharge_category": ["home", "Expired", "nursing home", "nursing home", None]})
+    assert rules.without_an_outcome(stays) == {"nursing home": 2, "missing": 1}
 
 
 def at(hours):

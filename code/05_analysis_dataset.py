@@ -14,13 +14,13 @@ def _():
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
-    from helper import sofa, versions
+    from helper import reports, sofa, versions
     from helper.params import ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return P, PHI, SHARE, SITE, cfg, cohort_rules, pl, rules, sofa, versions
+    return P, PHI, SHARE, SITE, cfg, cohort_rules, pl, reports, rules, sofa, versions
 
 
 @app.cell
@@ -65,6 +65,8 @@ def _(P, PHI, cohort, cohort_rules, pl, rules):
     outcome, _states = rules.outcomes(_episodes, _clock, P)
     outcome = outcome.join(rules.deaths_only(_episodes, _clock, P), on="hospitalization_id", validate="1:1")
     _states.write_parquet(PHI / "analysis" / "imv_states.parquet")
+    if _open := rules.without_an_outcome(cohort):
+        print(f"No 28-day outcome, because of the discharge category: {_open}. Map every category that is not a CLIF name.")
     return (outcome,)
 
 
@@ -80,6 +82,16 @@ def _(P, PHI, cohort, first, outcome, pl, rules, sat_days, sbt_days, versions):
     print(f"File 1: {file1.height:,} rows x {file1.width} columns, {file1['hospitalization_id'].n_unique():,} hospitalizations")
     print(f"File 2: {file2.height:,} rows x {file2.width} columns, {(file2['n_vent_days'] > 0).sum():,} with ventilator days")
     return file1, file2
+
+
+@app.cell
+def _(SHARE, SITE, cohort, pl, reports, sat_days, sbt_days):
+    # Shared, counts only: trials, extubations and deaths before a patient was first eligible (D-68)
+    _before = pl.concat([reports.before_eligibility(sat_days, cohort, "sat"), reports.before_eligibility(sbt_days, cohort, "sbt")])
+    _before.write_csv(SHARE / f"before_eligibility_{SITE}.csv")
+    with pl.Config(tbl_rows=40, fmt_str_lengths=80):
+        print(_before)
+    return
 
 
 @app.cell

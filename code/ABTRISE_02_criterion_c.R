@@ -17,7 +17,7 @@
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
 #   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
-#     2S7 to 2S14 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
+#     2S7 to 2S15 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
 #   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
 #
 # COORDINATING CENTER: Rush
@@ -349,7 +349,8 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     `2S11_sedative_only_SAT` = c("SAT", "SAT_delivered_modified_sedative", "SAT_eligible_sedative"),
     `2S12_missing_ok_SBT`    = c("SBT", "SBT_delivered_2min_missing_ok", "SBT_eligible_missing_ok"),
     `2S13_paralytic_24h_SAT` = c("SAT", "SAT_delivered_primary_paralytic_24h", "SAT_eligible_paralytic_24h"),
-    `2S14_paralytic_24h_SBT` = c("SBT", "SBT_delivered_2min_paralytic_24h", "SBT_eligible_paralytic_24h")
+    `2S14_paralytic_24h_SBT` = c("SBT", "SBT_delivered_2min_paralytic_24h", "SBT_eligible_paralytic_24h"),
+    `2S15_peep5_SBT`         = c("SBT", "SBT_delivered_2min_peep5", "SBT_eligible_peep5")
   )
   for (label in names(OTHER_DEFINITIONS)) {
     trial <- OTHER_DEFINITIONS[[label]][1]

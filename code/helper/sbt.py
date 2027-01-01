@@ -222,7 +222,10 @@ def sensitivities(wide: pl.DataFrame, icu_days: pl.DataFrame, p: Params) -> pl.D
     shorter = rerun_rules("5h", sbt__eligibility_hours=p("sensitivity.eligibility_hours"))
     missing_ok = rerun_rules("missing_ok", sbt__missing_values_pass=True)
     paralytic_24h = rerun_rules("paralytic_24h", paralytics_off_after(wide, p("sensitivity.paralytic_off_hours"), p))
-    return shorter.join(missing_ok, on=DAY, validate="1:1").join(paralytic_24h, on=DAY, validate="1:1")
+    peep = p("sensitivity.peep_max")   # one limit for the night, the trial and CPAP
+    peep5 = rerun_rules("peep5", sbt__peep_max=peep, sbt__delivery_peep_max=peep, sbt__delivery_cpap_max=peep)
+    return (shorter.join(missing_ok, on=DAY, validate="1:1").join(paralytic_24h, on=DAY, validate="1:1")
+            .join(peep5, on=DAY, validate="1:1"))
 
 
 def consort_nodes(days: pl.DataFrame, day_box, p: Params) -> list[dict]:

@@ -142,8 +142,9 @@ In `output_to_share/`, `<site>` is your `site_name`:
 | `consort_cohort_<site>`, `consort_vent_days_<site>`, `consort_sat_days_<site>`, `consort_sbt_days_<site>` (`.json`, `.png`) | Flow diagrams |
 | `data_element_audit_<site>.csv` | Which columns and categories your site has |
 | `flowsheet_charting_matrix_<site>.csv`, `sat_sbt_assessment_category_name_counts.csv` | What your SAT and SBT flowsheets hold |
-| `dose_conversion_counts_<site>.csv`, `medication_units_<site>.csv`, `dose_entry_gaps.csv` | Medication checks |
+| `dose_conversion_counts_<site>.csv`, `medication_units_<site>.csv`, `dose_entry_gaps_<site>.csv` | Medication checks |
 | `diagnosis_code_formats_<site>.csv`, `analysis_files_columns_<site>.csv` | Diagnosis formats, and how complete each analysis column is |
+| `before_eligibility_<site>.csv` | What happened before a patient was first eligible for an SAT or SBT |
 | `export_metadata_<site>.json` | Code version, settings and run time |
 | `sat_standard/`, `sbt_both_stabilities/` | Table 1, rates per hospital and agreement with the flowsheet |
 | `diagnostics/` | R: Table 1, missing data, exclusions, model records, and `<site>_flowsheet_documented_years.csv` |
@@ -196,6 +197,8 @@ Edit `clif_config.json`. Git ignores this file.
 | `timezone` | Time zone of your hospital, such as `US/Central` |
 | `output_directory`, `abtrise_input_dir`, `abtrise_output_dir` | Leave as they are. The Python steps always write to `output_phi/` and `output_to_share/`. |
 | `sofa_batch_size` | Hospitalizations per SOFA batch. Leave it at `10000`, and use a lower number if step 02b runs out of memory. The results do not change. |
+
+**Two data sets, such as your own and MIMIC.** Clone the repository once for each, in two folders. Each clone has its own `clif_config.json` and its own output folders, so nothing mixes. For MIMIC, `site_name` must be `mimic`: the code then expects its shifted years.
 
 ### 3. Set up the environment
 

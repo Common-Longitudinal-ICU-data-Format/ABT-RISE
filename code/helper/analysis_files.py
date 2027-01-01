@@ -46,11 +46,12 @@ SENSITIVITY = [
     Definition("SBT", "2min_5h", "SBT_delivered_2min_5h", "SBT_eligible_5h"),
     Definition("SBT", "2min_missing_ok", "SBT_delivered_2min_missing_ok", "SBT_eligible_missing_ok"),
     Definition("SBT", "2min_paralytic_24h", "SBT_delivered_2min_paralytic_24h", "SBT_eligible_paralytic_24h"),
+    Definition("SBT", "2min_peep5", "SBT_delivered_2min_peep5", "SBT_eligible_peep5"),
 ]
 DEFINITIONS = PLAN + SENSITIVITY
 OTHER_ELIGIBLE = sorted({d.eligible for d in SENSITIVITY} - {d.eligible for d in PLAN})
 OTHER_UNKNOWN = ["SAT_elig_unknown_dex_ok", "SAT_elig_unknown_5h", "SAT_elig_unknown_paralytic_24h", "SAT_elig_unknown_sedative",
-                 "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h"]
+                 "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h", "SBT_elig_unknown_peep5"]
 AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb"]
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]
 PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "peep_prior", "NEE_prior": "nee_prior",
@@ -142,13 +143,20 @@ def first_hours(wide: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataF
     )
 
 
-# CLIF discharge_category, same closed dispositions as Compass V10-11.
+# CLIF discharge_category, same closed dispositions as Compass V10-11. The names of CLIF 2.1: `vocabulary` maps those of 3.0.
 CLOSED = {
     "home", "skilled nursing facility (snf)", "expired", "acute inpatient rehab facility",
     "hospice", "long term care hospital (ltach)", "acute care hospital", "group home",
     "chemical dependency", "against medical advice (ama)", "assisted living", "other",
     "psychiatric hospital", "shelter", "jail",
 }
+
+
+def without_an_outcome(cohort: pl.DataFrame) -> dict[str, int]:
+    """Hospitalizations whose discharge category does not close the stay, so they get no 28-day outcome, by category."""
+    category = pl.col("discharge_category")
+    open_stays = cohort.filter(~category.str.to_lowercase().is_in(CLOSED).fill_null(False))
+    return dict(open_stays.select(category.fill_null("missing")).to_series().value_counts(sort=True).iter_rows())
 
 
 def _days(duration: pl.Expr) -> pl.Expr:

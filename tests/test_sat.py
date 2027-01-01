@@ -458,8 +458,9 @@ def test_flowsheet_entries_of_one_day_are_not_reduced_to_the_last():
         "numerical_value": pl.Float64, "categorical_value": pl.Utf8})
     out = trials.flowsheet_days(charted, day_table(), "sat", P).row(0, named=True)
     assert (out["sat_screen_done"], out["sat_delivery_count"], out["sat_delivery_pass_fail_count"]) == (1, 2, 1)
+    assert out["sat_first_delivery_time"] == t("2 09:00")
     nothing = trials.flowsheet_days(charted.clear(), day_table(), "sat", P).row(0, named=True)
-    assert (nothing["sat_screen_done"], nothing["sat_delivery_count"]) == (0, 0)
+    assert (nothing["sat_screen_done"], nothing["sat_delivery_count"], nothing["sat_first_delivery_time"]) == (0, 0, None)
 
 
 def day_outcome(p=P, **changes):

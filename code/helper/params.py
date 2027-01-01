@@ -73,6 +73,8 @@ def validate(p: Params) -> None:
     if p("sensitivity.paralytic_off_hours") != 24 or p("medications.carry_hours") > 24:
         problems.append("sensitivity.paralytic_off_hours: the columns are named *_paralytic_24h, so it must be 24, "
                         "and medications.carry_hours must not be longer")
+    if p("sensitivity.peep_max") != 5:
+        problems.append("sensitivity.peep_max: the columns are named *_peep5, so it must be 5")
     unknown = set(p("cleaning.clifpy_outlier_tables")) - set(p("clif_tables"))
     if unknown:
         problems.append(f"cleaning.clifpy_outlier_tables: {sorted(unknown)} not in clif_tables")

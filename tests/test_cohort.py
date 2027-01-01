@@ -2,6 +2,7 @@
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import clifpy
 import polars as pl
 import pytest
 
@@ -339,3 +340,19 @@ def test_a_summer_night_is_the_same_on_shifted_dates(intubated, status_of_day):
         assert [(x.hour, x.minute) for x in local["night_start"]] == [(22, 0)] * days.height
         seen.append(days.select("icu_day", "day_status", "vent_day", pl.col("icu_day_date").dt.strftime("%m-%d")))
     assert seen[0].equals(seen[1])
+
+
+# -- impossible values (V6) --------------------------------------------------------
+def test_impossible_values_become_blank_and_the_limits_themselves_stay(tmp_path):
+    """Step 01 calls clifpy for this. Blank means not known: NaN would compare as a very high value in the SBT rules."""
+    assert set(P("cleaning.clifpy_outlier_tables")) == {"respiratory_support", "vitals"}
+    charted = {"fio2_set": [0.21, 1.0, 0.2, 40.0], "peep_set": [0.0, 30.0, -1.0, 50.0], "pressure_support_set": [0.0, 50.0, 8.0, 80.0]}
+    vital = {"vital_category": ["spo2", "spo2", "spo2", "map"], "vital_value": [50.0, 100.0, 140.0, 900.0]}
+    rows = {"hospitalization_id": ["H1"] * 4, "recorded_dttm": [t(1, h) for h in range(4)]}
+    kept = {}
+    for table, values in ((clifpy.RespiratorySupport, charted), (clifpy.Vitals, vital)):
+        loaded = table(data=pl.DataFrame({**rows, **values}), output_directory=str(tmp_path))
+        clifpy.apply_outlier_handling(loaded)
+        kept.update(loaded.data.select(*values).to_dict(as_series=False))
+    assert kept["fio2_set"] == [0.21, 1.0, None, None] and kept["peep_set"] == [0.0, 30.0, None, None]
+    assert kept["pressure_support_set"] == [0.0, 50.0, 8.0, None] and kept["vital_value"] == [50.0, 100.0, None, None]

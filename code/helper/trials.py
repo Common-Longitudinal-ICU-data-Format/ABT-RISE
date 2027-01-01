@@ -72,9 +72,10 @@ def any_in_night(wide: pl.DataFrame, days: pl.DataFrame, **conditions: pl.Expr) 
 def flowsheet_days(assessments: pl.DataFrame, days: pl.DataFrame, trial: str, p: Params) -> pl.DataFrame:
     """1.14-1.17 for trial 'sat' or 'sbt': label, last charted text and number of entries, per ICU day.
 
-    Two columns beyond the Excel, because the last text of a day hides the earlier ones:
-    screen_done = a screen result or screen performed = yes at any time of the day, and
-    delivery_count = the number of different times at which a delivery was charted.
+    Three columns beyond the Excel, because the last text of a day hides the earlier ones:
+    screen_done = a screen result or screen performed = yes at any time of the day,
+    delivery_count = the number of different times at which a delivery was charted, and
+    first_delivery_time = the first of them.
 
     Label 1 = a result charted in delivery pass/fail, or delivery performed = yes. A failed trial was
     done, so "fail" counts. A text that starts with "no" or "not" says that none was done (rule V8).
@@ -99,6 +100,7 @@ def flowsheet_days(assessments: pl.DataFrame, days: pl.DataFrame, trial: str, p:
             *(text.filter(field == f).last().alias(f"{f}_raw") for f in fields),
             (field == pass_fail).sum().cast(pl.Int64).alias(f"{pass_fail}_count"),
             pl.col("recorded_dttm").filter(delivery).n_unique().cast(pl.Int64).alias(f"{trial}_delivery_count"),
+            pl.col("recorded_dttm").filter(delivery).min().alias(f"{trial}_first_delivery_time"),
             delivery.any().cast(pl.Int8).alias(f"{trial}_ground_truth"),
             screen.any().cast(pl.Int8).alias(f"{trial}_screen_done"))
     )

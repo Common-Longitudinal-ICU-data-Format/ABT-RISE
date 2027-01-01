@@ -3,8 +3,10 @@ from datetime import UTC, datetime
 
 import polars as pl
 import pytest
+from clifpy.schemas import load_schema
+from clifpy.utils.crosswalk import load_crosswalk, normalize_category_value
 
-from helper.elements import ROW_TIME, standardize, usable, without_nan
+from helper.elements import ROW_TIME, canonical_value, standardize, usable, without_nan
 from helper.params import load_params
 
 P = load_params()
@@ -37,6 +39,19 @@ def test_standardize_canonicalizes_category_format_and_mode_name():
     assert diagnoses["diagnosis_code_format"].to_list() == ["icd10cm"]
     assert respiratory["device_category"].to_list() == ["imv"]
     assert respiratory["mode_name"].to_list() == ["t-piece"]
+
+
+@pytest.mark.parametrize("table, column", [
+    ("hospitalization", "discharge_category"), ("adt", "location_category"),
+    ("respiratory_support", "device_category"), ("respiratory_support", "mode_category"),
+])
+def test_every_name_of_clif_3_0_reads_as_its_name_in_2_1(table, column):
+    """Against clifpy's own list of both versions, so that a site gets the same result with either."""
+    names = next(c["permissible_values"] for c in load_schema(table, "2.1")["columns"] if c["name"] == column)
+    renamed = load_crosswalk()["renames"].get(table, {}).get(column, {})
+    for name in names:
+        new = renamed.get(name, normalize_category_value(name))
+        assert canonical_value(new, column, P) == canonical_value(name, column, P), (name, new)
 
 
 def test_standardize_preserves_demographic_display_categories():

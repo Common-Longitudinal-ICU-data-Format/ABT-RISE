@@ -171,7 +171,7 @@ Please answer each with the letter you recommend, or "as it is now". The PI deci
     - **Literature: no limit found.** No paper in our search gives 10% or any other limit. Checking only some records can bias sensitivity and specificity strongly (Bhasin 2024). A hospital that never charts gives no information on agreement, so a rate of 0 should not enter it. This supports the same rule in A6.
 
 24. **The sensitivity definitions of the trials (new).**
-    - Please confirm the list S1 to S9 in section 5 and in which analyses each one runs.
+    - Please confirm the list S1 to S10 in section 5 and in which analyses each one runs.
     - Should Fine-Gray run them too? It is co-primary. Now only the discrete-time model does in A3.
     - S8 counts an extubation soon after the stop as a delivered SAT. The log keeps it out of A3 and uses it in A4 and A5 (D-57). Options: (a) as now; (b) drop it from A4 and A5 too.
     - **Literature: advises (b).** The extubation drives the ventilator-free days and the stay. An exposure must not contain later information (Hernán 2016). It can be described in A2 or A6.
@@ -179,7 +179,7 @@ Please answer each with the letter you recommend, or "as it is now". The PI deci
 **Files and pooling**
 
 25. **What the coordinating center reads.**
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2026-12-31-rules-3` **(new)**. Do not pool with results made under an earlier version: the definitions differ, and `2026-12-31-rules-2` has no S9.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2026-12-31-rules-3` **(new)**. Do not pool with results made under an earlier version: the definitions differ, and `2026-12-31-rules-2` has no S9 and no S10.
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
     - The plan calls Fine-Gray co-primary. The model name `A3_secondary_finegray` and the file `A3_fg_secondary_coefs.csv` still say secondary. Options: (a) rename; (b) keep the names so that your script still reads them.
     - `derived_qc_daylevel.csv` is not written, because the plan says the check needs revising. What should it do now?
@@ -384,7 +384,7 @@ The three models now:
 | No confidence interval below 20 eligible days or 5 hospitalizations. The reason is in `bootstrap_note` | The old script announced this rule but did not apply it | Script 02 | Correction | None |
 | 2S3 to 2S6, flowsheet coverage, several deliveries on one day, ventilated at least 24 hours | OV r3, OUT r118-121 | `flowsheet.R`, script 02 | Correction | None |
 | **(new)** Flowsheet completion is the share of eligible days with any field of the trial charted. Before, it was always 100% | The label is 0 on a day with an empty chart, so it is never missing | Script 02, diagnostics D1 and D8 (`flowsheet_completion` in `flowsheet.R`) | Correction | None |
-| **(new)** 2S7 to 2S14, the other definitions of the trials, each on its own eligible days | D-57, D-63 | Script 02 | Choice | 24 |
+| **(new)** 2S7 to 2S15, the other definitions of the trials, each on its own eligible days | D-57, D-63, D-67 | Script 02 | Choice | 24 |
 | **(new)** The bootstrap and the jackknife add up the four cells of the 2x2 table per hospitalization. Before, each replicate read all days again. The random draws and every number are the same. On made-up data with 50,000 hospitalizations, one definition takes half a minute. Before, it took an estimated 24 minutes | The time at a large site grew with the square of its size | `agreement.R` (new), script 02. Test: `test_outcomes.R` compares both ways | Speed | None |
 
 - **Compared:** `SAT_delivered_primary` with `flowsheet_SAT`, and `SBT_delivered_2min` with `flowsheet_SBT`, on eligible days.
@@ -569,7 +569,7 @@ What happens when a copy has a problem **(new)**:
 
 ### 5.1 Definitions of the trials
 
-S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57), and S9 from a PI decision (D-63). S5 and S9 change both trials. In the others the second trial keeps its primary definition. File 2 has the same names with `prop_final` instead of `delivered`.
+S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57), S9 from a PI decision (D-63), and S10 from the team meeting of 2026-11-18 (D-67). S5 and S9 change both trials. In the others the second trial keeps its primary definition. File 2 has the same names with `prop_final` instead of `delivered`.
 
 | Label | What changes | File 1 column | Eligible days | Name in A2 |
 |---|---|---|---|---|
@@ -582,9 +582,11 @@ S1 and S2 are in the plan, S3 to S8 come from the rules document (D-57), and S9 
 | S7 **(new)** | A setting that was never charted passes, as in the plan | `SBT_delivered_2min_missing_ok` | `SBT_eligible_missing_ok` | 2S12 |
 | S8 **(new)** | SAT: an extubation within 30 minutes after the stop counts as delivered | `SAT_delivered_or_extubated` | `SAT_eligible` | None |
 | S9 **(new)** | A paralytic without a charted stop counts as off 24 hours after its last entry. In the main rule, eligibility stays unknown until its next entry | `SAT_delivered_primary_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | `SAT_eligible_paralytic_24h`, `SBT_eligible_paralytic_24h` | 2S13 (SAT), 2S14 (SBT) |
+| S10 **(new)** | A PEEP limit of 5 in place of 8, for the 6 hours of the night, the trial and CPAP | `SBT_delivered_2min_peep5` | `SBT_eligible_peep5` | 2S15 |
 
-- **A3:** S1 to S7 and S9, in the discrete-time model only (`A3_sensitivity_coefs.csv`). Each leaves out the days with unknown eligibility. **(new)** S3, S5, S6, S7 and S9 use their own marks (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`). In S7 only an unknown vasopressor dose or a paralytic without a charted stop makes an SBT day unknown.
-- **A4 and A5:** S1 to S9, in both models of each (`A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv`).
+- **A3:** S1 to S7, S9 and S10, in the discrete-time model only (`A3_sensitivity_coefs.csv`). Each leaves out the days with unknown eligibility. **(new)** S3, S5, S6, S7, S9 and S10 use their own marks (`SAT_elig_unknown_dex_ok`, `SAT_elig_unknown_5h`, `SAT_elig_unknown_sedative`, `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_5h`, `SBT_elig_unknown_missing_ok`, `SBT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_peep5`). In S7 only an unknown vasopressor dose or a paralytic without a charted stop makes an SBT day unknown.
+- **A4 and A5:** S1 to S10, in both models of each (`A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv`).
+- **Rates:** `delivery_rates_by_hospital.csv` also gives the eligible days and the trials with the PEEP limit of 5 (S10). **(new)**
 - **Section 4.7:** S1 and S2 (`A4_sensitivity_mean_difference.csv`).
 - **A6:** none.
 

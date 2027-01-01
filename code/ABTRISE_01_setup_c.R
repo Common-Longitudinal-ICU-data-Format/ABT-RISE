@@ -1021,6 +1021,10 @@ delivery_rates <- df_pp %>%
     rate_SBT_2min          = round(n_SBT_2min / n_SBT_eligible * 100, 1),
     rate_SBT_5min          = round(n_SBT_5min / n_SBT_eligible * 100, 1),
     rate_SBT_30min         = round(n_SBT_30min / n_SBT_eligible * 100, 1),
+    # The same SBT with a PEEP limit of 5 in place of 8, on its own eligible days.
+    n_SBT_eligible_peep5   = sum(SBT_eligible_peep5,       na.rm = TRUE),
+    n_SBT_2min_peep5       = sum(SBT_delivered_2min_peep5, na.rm = TRUE),
+    rate_SBT_2min_peep5    = round(n_SBT_2min_peep5 / n_SBT_eligible_peep5 * 100, 1),
     # Eligibility is not known: counted as not eligible, and not in the daily models of A3.
     n_SAT_elig_unknown     = sum(SAT_elig_unknown),
     n_SBT_elig_unknown     = sum(SBT_elig_unknown),

@@ -4,7 +4,7 @@ The version is `definitions_version` in [`config/abtrise_params.yaml`](config/ab
 
 | Version | Last commit | What it holds |
 |---|---|---|
-| `2026-12-31-rules-3` | `main` | **The study version.** One more sensitivity, S9: a paralytic without a charted stop counts as off 24 hours after its last entry. File 1, File 2 and the R results have new columns and rows for it. No main definition changed |
+| `2026-12-31-rules-3` | `main` | **The study version.** Two more sensitivities. S9: a paralytic without a charted stop counts as off 24 hours after its last entry. S10: a PEEP limit of 5 in place of 8 for the SBT. File 1, File 2 and the R results have new columns and rows for it. No main definition changed |
 | `2026-12-31-rules-2` | `db431c8` | Dexmedetomidine must stop for an SAT. Eligibility is unknown when a paralytic ends without a charted stop. Three groups for waking up. Files of another version are refused |
 | `2026-12-31-rules` | `24a6605` | The team's rules document of 2026-12-23: 6 hours in a row for both trials, extubation in the ICU, hospice as death |
 | `2026-12-31` | `6862ba3` | The R scripts follow analysis plan v8, with imputation and time-zero covariates |
@@ -24,3 +24,6 @@ No definition changed. One number in the output was wrong and is corrected: `pea
 - The license is Apache 2.0.
 - **Large sites.** What JHU needed on its branch `JHU_Hot_Fix` is now in `main`, so every site runs the same code: SOFA has its own step, `02b_sofa.py`, and works in batches. Times in nanoseconds are read like all others. A charted row without a time is left out and no longer stops step 01. The bootstrap of Analysis 2 gives the same numbers in a fraction of the time.
 - **SOFA at a site with lower-case names, as in CLIF 3.0, was too low** and is corrected. Sites with the names of CLIF 2.1 are not affected.
+- **Patients discharged to a nursing facility, rehabilitation or a long-term hospital had no 28-day outcome at a site with CLIF 3.0.** This is corrected. Sites with the names of CLIF 2.1 are not affected.
+- A new shared file, `before_eligibility_<site>.csv`, counts what happened before a patient was first eligible.
+- `dose_entry_gaps.csv` now has the site in its name: `dose_entry_gaps_<site>.csv`.

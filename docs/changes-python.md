@@ -89,6 +89,9 @@ R, V and S are the numbers of the work list for this follow-up. P1 to P3 are dec
 | P3 | Sensitivity: a paralytic without a charted stop counts as off 24 hours after its last entry | definition (added) | D-63 |
 | P4 | A row without its time is left out. Times in nanoseconds are tested in a full run | bug fix | D-64 |
 | P5 | SOFA does not depend on how a site spells its categories | bug fix | D-65 |
+| P6 | The discharge categories of CLIF 3.0 are read, so these patients get their 28-day outcome | bug fix | D-66 |
+| P7 | Sensitivity: a PEEP limit of 5 in place of 8 for the SBT | definition (added) | D-67 |
+| P8 | Counts of what happened before a patient was first eligible | output (added) | D-68 |
 
 ## 2. Map of the pipeline
 
@@ -97,11 +100,11 @@ Every step is a marimo file with little logic. The rules are in `code/helper/`, 
 | Step | Reads | Writes, private | Writes, shared | Rules in |
 |---|---|---|---|---|
 | 01 `01_cohort.py` | The nine CLIF tables listed in `clif_tables` of the YAML | `cohort`, `cohort_days`, `imv_episodes`, `resp_waterfall_cohort`, `vitals_cohort`, `labs_cohort`, `meds_cohort`, `assessments_cohort`, and `clif_cohort/` for SOFA | Flow diagrams of cohort and ventilator days, audit and unit tables, `export_metadata` | `cohort.py`, `cohort_tables.py`, `elements.py`, `comorbidity.py`, `localtime.py` |
-| 02 `02_wide_dataset.py` | The files of step 01 | `wide_dataset`: one row per charted time, plus a row for a lapse that falls between charted times | `dose_entry_gaps.csv` | `wide.py`, `trial_contract.py` |
+| 02 `02_wide_dataset.py` | The files of step 01 | `wide_dataset`: one row per charted time, plus a row for a lapse that falls between charted times | `dose_entry_gaps_<site>.csv` | `wide.py`, `trial_contract.py` |
 | 02b `02b_sofa.py` | `cohort`, `cohort_days`, `clif_cohort/` | `sofa_days`, `sofa_first_hours` | nothing | `sofa.py` |
 | 03 `03_sat.py` | `cohort`, `cohort_days`, `wide_dataset`, `assessments_cohort`, `sofa_days` | `sat_standard/sat_day_level`: one row per calendar day | SAT flow diagram, Table 1, rates, agreement | `sat.py`, `trials.py` |
 | 04 `04_sbt_both.py` | As step 03, without `sofa_days`, plus the day file of step 03 | `sbt_both_stabilities/sbt_day_level` | The same for SBT | `sbt.py`, `trials.py`, `trial_contract.py` |
-| 05 `05_analysis_dataset.py` | `cohort`, both day files, `wide_dataset`, `resp_waterfall_cohort`, `sofa_first_hours` | `analysis/file1_person_period`, `analysis/file2_hospitalization_level`, `analysis/imv_states` | `analysis_files_columns_<site>.csv` | `analysis_files.py` |
+| 05 `05_analysis_dataset.py` | `cohort`, both day files, `wide_dataset`, `resp_waterfall_cohort`, `sofa_first_hours` | `analysis/file1_person_period`, `analysis/file2_hospitalization_level`, `analysis/imv_states` | `analysis_files_columns_<site>.csv`, `before_eligibility_<site>.csv` | `analysis_files.py`, `reports.py` |
 
 Private files are parquet. Steps 03 and 04 also put a copy of their day file under `output_phi/analysis/` for R.
 
@@ -124,7 +127,7 @@ Run the whole pipeline on synthetic data too, not only the unit tests. In part B
 
 First things to look at after a rerun at a new site:
 
-1. `dose_entry_gaps.csv`: a large `share_over_12h` means that many running doses lapse (A2).
+1. `dose_entry_gaps_<site>.csv`: a large `share_over_12h` means that many running doses lapse (A2).
 2. `diagnosis_code_formats_<site>.csv`: which ICD formats the site has (A18).
 3. `analysis_files_columns_<site>.csv`: columns that are empty.
 4. The flow diagrams: how many days are "Not known" (A5, R11).
@@ -162,6 +165,7 @@ Part B:
 | `SBT_eligible_missing_ok`, `SBT_delivered_2min_missing_ok` | 0/1 | The Excel rule: a value never charted passes | new, R11 |
 | `SAT_eligible_paralytic_24h`, `SAT_delivered_primary_paralytic_24h`, `SBT_eligible_paralytic_24h`, `SBT_delivered_2min_paralytic_24h` | 0/1 | A paralytic without a charted stop counts as off 24 hours after its last entry | new, P3 |
 | `SAT_elig_unknown_paralytic_24h`, `SBT_elig_unknown_paralytic_24h` | 0/1 | The days that are still unknown with that limit | new, P3 |
+| `SBT_eligible_peep5`, `SBT_delivered_2min_peep5`, `SBT_elig_unknown_peep5` | 0/1 | The SBT with a PEEP limit of 5 in place of 8 | new, P7 |
 | `SAT_eligible_sedative`, `SAT_delivered_modified_sedative` | 0/1 | Only eligible days with a sedative in the night (`opioid_only` is false) | new, S |
 | `SAT_delivered_or_extubated` | 0/1 | Primary SAT, or extubated within 30 minutes after all drugs stopped | new, S |
 | `NEE_prior_mean`, `NEE_prior_max` | number | Mean and maximum NEE of the day before | new, V5 |
@@ -210,12 +214,13 @@ Part B:
 | `SAT_prop_final_dex_ok`, `SAT_prop_final_primary_5h`, `SAT_prop_final_modified_sedative`, `SAT_prop_final_or_extubated` | 0 to 1 | Proportion for each SAT sensitivity, over its own eligible days | new, R1, R9, S |
 | `SBT_prop_final_30min`, `SBT_prop_final_2min_5h`, `SBT_prop_final_2min_missing_ok` | 0 to 1 | The same for the SBT | new, R5, R9, R11 |
 | `SAT_prop_final_primary_paralytic_24h`, `SBT_prop_final_2min_paralytic_24h` | 0 to 1 | The same with the 24-hour limit for a paralytic | new, P3 |
+| `SBT_prop_final_2min_peep5` | 0 to 1 | The same with the PEEP limit of 5 | new, P7 |
 
 The new definitions have no proportion before each day, no landmark column and no 28-day column. `days_to_death_linked` stays the time of the death itself. It is empty for a patient sent to hospice without a recorded death, also when `death_28d_linked` is 1.
 
 ### Day files of steps 03 and 04
 
-New columns: `opioid_only` (SAT, A4) and `is_indeterminate` (SBT, A5, and SAT, P1). New reason codes: `lapsed` for an SAT that was not delivered (A3), and `unknown` for a day that is not eligible (A5, P1). Part B adds the column and reason `already_low_support` (R3), the three `SBT_delivery_30min` columns (R5) and `died_today` (R6).
+New columns: `opioid_only` (SAT, A4) and `is_indeterminate` (SBT, A5, and SAT, P1). New reason codes: `lapsed` for an SAT that was not delivered (A3), and `unknown` for a day that is not eligible (A5, P1). Part B adds the column and reason `already_low_support` (R3), the three `SBT_delivery_30min` columns (R5) and `died_today` (R6). `sat_first_delivery_time` and `sbt_first_delivery_time` hold the first charted trial of the day (P8).
 
 ## 5. One made-up patient
 
@@ -466,7 +471,7 @@ The search for a trial and the outcome window have different ends. The search en
 ### A21. How long doses go without a newer entry
 
 - **Before:** no such table.
-- **Now:** step 02 writes `dose_entry_gaps.csv`: per drug group, the median gap, the share of gaps over 6, 12 and 24 hours, and the number of running doses that were the last entry of their drug (`n_without_next`).
+- **Now:** step 02 writes `dose_entry_gaps_<site>.csv`: per drug group, the median gap, the share of gaps over 6, 12 and 24 hours, and the number of running doses that were the last entry of their drug (`n_without_next`).
 - **Why:** each site can check whether 12 hours suits its charting (DEV-18).
 - **Where:** `wide.py`: `entry_gaps`.
 - **Switch:** not needed.
@@ -649,7 +654,7 @@ Labels only, no value changes. In Python (`reports.py`: `TABLE1`, `table1`) the 
 - **Where:** `01_cohort.py`, before each call of `clifpy.apply_outlier_handling`.
 - **Switch:** `cleaning.clifpy_outlier_tables: []`. Names of other tables can be added. The old setting is gone.
 - **Columns:** `SBT_eligible`, `FiO2_prior`, `PEEP_prior`, `FiO2_24h`, `PEEP_24h`, and the doses that use a weight.
-- **Test:** none (section 8).
+- **Test:** `test_cohort.py`: `test_impossible_values_become_blank_and_the_limits_themselves_stay`.
 
 ### V7. Names of the ICD-10 format
 
@@ -741,6 +746,34 @@ Labels only, no value changes. In Python (`reports.py`: `TABLE1`, `table1`) the 
 - **Columns:** `sofa_prior`, `SOFA_prior`, `SOFA_mean` and `SOFA_24h`, at a site with other names than those of CLIF 2.1. Elsewhere none.
 - **Test:** `test_sofa.py`: `test_the_score_does_not_depend_on_how_a_site_writes_its_data`, with clifpy itself.
 
+### P6. Discharge categories of CLIF 3.0
+
+- **Before:** the 28-day outcomes knew the discharge categories of CLIF 2.1 only. At a site with CLIF 3.0 a patient sent to a nursing facility (`snf`), a long-term hospital (`ltach`), rehabilitation (`acute_ip_rehab`) and some other places had no 28-day outcome, without a message.
+- **Now:** the names of CLIF 3.0 are read as those of 2.1. Step 05 prints every discharge category that still gives no outcome, and for how many hospitalizations. Two more names are mapped (`blow_by`, `l_and_d`), and Table 1 writes a race the same way at every site.
+- **Why:** bug (D-66).
+- **Where:** `vocabulary` in the YAML. `analysis_files.py`: `without_an_outcome`. `reports.py`: `level_name`.
+- **Switch:** none.
+- **Columns:** `death_28d`, `VFD_28` and the columns built on them, at a site with CLIF 3.0. Elsewhere none.
+- **Test:** `test_elements.py`: `test_every_name_of_clif_3_0_reads_as_its_name_in_2_1`. `test_analysis_files.py`: `test_every_known_discharge_closes_the_stay`, `test_a_discharge_category_that_is_not_known_is_reported`. They use the lists in clifpy. `test_reports.py`: `test_a_level_has_one_name_at_every_site`.
+
+### P7. A PEEP limit of 5, as a sensitivity
+
+- **Before:** a PEEP limit of 8 only.
+- **Now:** the main rule is the same. The new sensitivity `peep5` has a limit of 5 for the 6 hours of the night, for the trial and for CPAP.
+- **Why:** team meeting of 2026-11-18 (D-67). Sites differ in the PEEP they use by default, so the rate of eligible days can change much at some of them.
+- **Where:** `sbt.py`: `sensitivities`, which runs the same functions with the three limits changed.
+- **Switch:** `sensitivity.peep_max` must stay 5, because the column names end in `_peep5`.
+- **Test:** `test_sbt.py`: `test_a_peep_limit_of_5_holds_for_the_night_and_for_the_trial`, `test_a_peep_never_charted_is_unknown_with_the_limit_of_5_too`.
+
+### P8. Counts of events before eligibility
+
+- **Before:** no output showed them.
+- **Now:** `before_eligibility_<site>.csv` counts, for SAT and SBT: patients ever eligible, patients never eligible by how their ventilation ended, and patients with a trial charted in the flowsheet before they were first eligible. At a site without such charting the last counts are empty.
+- **Why:** team meeting of 2026-11-11 (D-68). The numbers describe a limitation. Nobody is excluded.
+- **Where:** `reports.py`: `before_eligibility`. `trials.py`: `flowsheet_days` adds the first charted time. Step 05 writes the file.
+- **Switch:** none.
+- **Test:** `test_reports.py`: `test_events_before_the_first_eligible_time`.
+
 ### Small changes outside the work list
 
 - `awakening` in `sat.py` adds `RASS_charted`. Without any RASS charted until the end of the first ventilation, "not awake" only means that nobody wrote it down. R summarizes awakening only for patients with a charted RASS (D-61).
@@ -767,16 +800,14 @@ For the PI:
 
 For the study team and the sites:
 
-2. **Carry of a dose (R2).** `dose_entry_gaps.csv` of each site shows whether 12 hours suits its charting.
+2. **Carry of a dose (R2).** `dose_entry_gaps_<site>.csv` of each site shows whether 12 hours suits its charting.
 3. **T-piece (A8).** Each site must check how it charts a T-piece. As a device it also ends the ventilation after 30 minutes (D-34).
 4. **Trach collar in the first 24 hours (V2).** It still excludes the patient, also without a charted tracheostomy. A T-piece trial charted as a trach collar on the first day therefore removes the patient (DEV-24).
 6. **Site data.** The rules of part B have not run on site data. Look at the flow diagrams and at the number of unknown SBT days first.
 
 About the code:
 
-7. **No test for the limits (V6).** No unit test covers the removal of impossible values in `01_cohort.py`.
 8. **Clock change.** The windows of the trials (landmark and 28 days) use elapsed time (D-51). `FiO2_24h`, `PEEP_24h`, `vaso_24h`, `sedation_24h` and `hours_to_first_SBT_elig` use the local clock. They can be one hour off when the clock changes inside the window.
-9. **File name.** `dose_entry_gaps.csv` has no site name. Rename it before files of several sites go into one folder.
 
 ## 9. References
 
