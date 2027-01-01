@@ -285,6 +285,9 @@ set.seed(1); by_rows <- do.call(rbind, lapply(1:50, function(i) table_of(unlist(
 stopifnot(identical(by_counts, by_rows),
           identical(agreement_metrics(jackknife_cells(cells)), do.call(rbind, lapply(ids, function(id) table_of(which(days$hospitalization != id))))))
 # A table by hand: TP 20, TN 15, FP 5, FN 10. Agreement 0.70, by chance 0.50, so kappa 0.40.
+# Against the flowsheet, which is not a gold standard, three metrics carry the name of an agreement (D-90).
+stopifnot(identical(reported_as(c("sensitivity", "specificity", "accuracy", "kappa", "PPV")),
+                    c("Positive percent agreement", "Negative percent agreement", "Overall percent agreement", "kappa", "PPV")))
 by_hand <- agreement_metrics(cbind(TP = 20, TN = 15, FP = 5, FN = 10))[1, ]
 stopifnot(all.equal(by_hand[c("sensitivity", "specificity", "PPV", "NPV", "accuracy", "F1", "MCC", "kappa")],
                     c(sensitivity = 2 / 3, specificity = .75, PPV = .8, NPV = .6, accuracy = .7, F1 = 40 / 55, MCC = 250 / sqrt(25 * 30 * 20 * 25), kappa = .4)))

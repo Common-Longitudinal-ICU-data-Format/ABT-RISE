@@ -613,6 +613,19 @@ The PI made these decisions on 2027-01-01. The log has each one with its reason 
 
 **Questions for you.** Three, all in section 1.0: M7 (the checks use the imputed copies of the main rule), M8 (one competing level for five kinds of ending) and M1 (the flowsheet trial as the exposure).
 
+### 2.11 What the reporting guidelines asked for (2027-01-01)
+
+PI decision of 2027-01-01 (D-90). No model and no number changes.
+
+| Change | Where | What you see |
+|---|---|---|
+| Analysis 2 names its metrics as agreement, because the flowsheet is an imperfect reference standard | `REPORTED_AS` in `agreement.R`; the two exports and the figure labels of script 02 | `A2_metrics.csv` and `A2_sensitivity_metrics.csv` have a new column `reported_as`: positive, negative and overall percent agreement. `metric` keeps `sensitivity`, `specificity` and `accuracy`, so your code still reads the files |
+| Every definition of the trials side by side | Section 5.F of script 345 | `diagnostics/sensitivity_definitions_all.csv` and `diagnostics/fig_sensitivity_definitions.png`: the main definition and S1 to S14, for each outcome model |
+| The exposure rows carry their model | `exposure_rows()` in script 345 now starts from `coefficients_of()` | `A3_`, `A4_` and `A5_sensitivity_coefs.csv` have the new columns `model`, `n`, `n_hospitals`, `single_hosp`, `hospital_variance` and `hospital_icc` |
+| A list of the shared files | End of `ABTRISE_run_all.R` | `<site>_shared_files_manifest.csv`: site, definitions version, code commit, file, size and checksum |
+
+Not done, and for your view: a pooled Table 1 needs means, standard deviations and counts from each site; a pooled agreement needs the 2 by 2 table of each hospital; the delivery table has the counts per hospital for the main definition and six of the others. [reporting.md](reporting.md), section 4, lists them.
+
 ### 2.10 Two proposed additions to the outcome analysis, and mortality as secondary (2027-01-01)
 
 PI decisions of 2027-01-01 (D-87 to D-89). Each answers a problem that biases toward the expected result. An independent review of the models found the first, and the second is the advised change 1 of section 1.1. The two additions are proposals for your review on 2027-01-06. They replace no model of the plan, and **you decide which analysis is the main one**. Both came after commit `1641fab`.

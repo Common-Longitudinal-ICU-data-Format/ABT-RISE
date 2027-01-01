@@ -36,6 +36,14 @@ jackknife_cells <- function(cells) {
   rep(colSums(cells), each = nrow(cells)) - cells
 }
 
+# The flowsheet is an imperfect reference standard, not a gold standard. Against such a reference the first two
+# metrics are called positive and negative percent agreement, and accuracy is overall percent agreement
+# (STARD 2015, Bossuyt, PMID 26511519; D-90). The numbers are the same. The files keep the short names in
+# `metric`, so that earlier files still read, and carry the name for the paper in `reported_as`.
+REPORTED_AS <- c(sensitivity = "Positive percent agreement", specificity = "Negative percent agreement",
+                 accuracy = "Overall percent agreement")
+reported_as <- function(metric) unname(ifelse(metric %in% names(REPORTED_AS), REPORTED_AS[metric], metric))
+
 # The eight metrics of each table. A metric that divides by 0 is not defined: NA.
 agreement_metrics <- function(cells) {
   TP <- cells[, "TP"]; TN <- cells[, "TN"]; FP <- cells[, "FP"]; FN <- cells[, "FN"]

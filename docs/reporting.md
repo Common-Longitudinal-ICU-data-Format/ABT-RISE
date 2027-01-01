@@ -58,11 +58,16 @@ All files are in `output_to_share/`. The names of the R files start with `<site>
 
 ## 4. Not yet in the code or the plan
 
-- **Analysis 2 in agreement terms.** `code/helper/agreement.R` reports sensitivity, specificity, PPV, NPV, accuracy, F1, MCC and kappa. Against an imperfect reference standard the same two numbers are called positive and negative percent agreement, not sensitivity and specificity. The output and the paper should use those names, or give both.
-- **One figure of all 14 sensitivity definitions side by side.** The figures show S1 and S2 only.
+Since D-90 the code has two things this list held before. Analysis 2 names its metrics as agreement (`reported_as` in `A2_metrics.csv`: positive, negative and overall percent agreement). One table and one figure show every definition of the trials side by side (`diagnostics/sensitivity_definitions_all.csv`, `fig_sensitivity_definitions.png`). A list of every shared file, with its version and checksum, is in `<site>_shared_files_manifest.csv`.
+
+Still open:
+
 - **A statement for each analysis whether it was in the plan or added later, with the date.** The decision log has the dates.
 - **A negative control outcome.**
-- **How the coordinating center pools the estimates of the sites and reports heterogeneity.**
+- **How the coordinating center pools the estimates of the sites and reports heterogeneity.** No script for it is in the repository yet.
+- **A pooled Table 1.** The sites share medians and quartiles, which cannot be pooled. Means, standard deviations and counts can.
+- **A pooled agreement with the variation between hospitals.** The sites share one 2 by 2 table per site, not one per hospital.
+- **Delivery in each hospital for every definition.** The counts per hospital exist for the main definition and six of the others.
 - **What to do with counts under 10 in shared files.** This is open ([decisions-for-review.md](decisions-for-review.md), section 1.4, point d).
 
 No guideline covers two features of this study: the federated pooling of aggregate results, and a rule-based signature of a care process that is validated by known effects. The paper describes both in its own words.

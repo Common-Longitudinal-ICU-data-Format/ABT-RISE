@@ -470,12 +470,13 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   metric_order <- c("sensitivity", "specificity", "PPV", "NPV",
                     "accuracy", "F1", "MCC", "kappa")
   
+  # The flowsheet is not a gold standard: agreement, not accuracy (REPORTED_AS in code/helper/agreement.R).
   metric_labels <- c(
-    sensitivity = "Sensitivity",
-    specificity = "Specificity",
+    sensitivity = "Positive % agreement",
+    specificity = "Negative % agreement",
     PPV         = "PPV",
     NPV         = "NPV",
-    accuracy    = "Accuracy",
+    accuracy    = "Overall % agreement",
     F1          = "F1 Score",
     MCC         = "MCC",
     kappa       = "Cohen's Kappa"
@@ -850,7 +851,7 @@ a2_primary_metrics <- bind_rows(
   if (!is.null(a2_sbt_results)) a2_sbt_results else NULL
 )
 if (nrow(a2_primary_metrics) > 0)
-  export_csv(a2_primary_metrics, "A2_criterion/models", "A2_metrics.csv")
+  export_csv(mutate(a2_primary_metrics, reported_as = reported_as(metric)), "A2_criterion/models", "A2_metrics.csv")
 
 # Combined confusion matrix (one row per trial)
 a2_confusion <- bind_rows(
@@ -862,7 +863,7 @@ if (nrow(a2_confusion) > 0)
 
 # Combined sensitivity metrics (all sensitivity runs, both trials)
 if (!is.null(a2_sens_results))
-  export_csv(a2_sens_results, "A2_criterion/models", "A2_sensitivity_metrics.csv")
+  export_csv(mutate(a2_sens_results, reported_as = reported_as(metric)), "A2_criterion/models", "A2_sensitivity_metrics.csv")
 
 # Combined sensitivity confusion matrices
 a2_sens_confusion <- bind_rows(

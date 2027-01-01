@@ -42,6 +42,7 @@
 #   5.M      episode means instead of time-zero values
 #   3.K      the known-effect test of the daily model: four narrower comparisons (D-87). Proposed, for review
 #   5.L      the episode models from the landmark (D-88). Proposed as the main episode analysis, for review
+#   5.F      every definition of the trials side by side: one table and one figure (D-90)
 #   6        age under 65
 #   3.7, 4.6, 5.5  no hospital term, for the adjustment figure of Section 7
 #   4.7      beyond the plan: code/helper/outcomes.R
@@ -121,9 +122,10 @@ coefficients_of <- function(fitted, ...) {
          hospital_variance = fitted$hospital_variance, hospital_icc = hospital_icc(fitted), ...)
 }
 
-# The SAT and SBT rows of a model, labelled for a figure.
+# The SAT and SBT rows of a model, labelled for a figure. They carry the name of the model, its rows and its
+# hospitals, so that the coordinating center can combine the files of the sites without another file.
 exposure_rows <- function(model, ...) {
-  model$tidy %>%
+  coefficients_of(model) %>%
     filter(str_detect(term, "^S[AB]T_")) %>%
     mutate(trial = str_sub(term, 1, 3),
            est_label = if_else(is.na(estimate), "not fitted",
@@ -498,6 +500,44 @@ a5_alternatives <- bind_rows(lapply(names(EPISODE_ALTERNATIVES), function(label)
     mutate(sensitivity = paste0("5", label), analysis = "A5") %>%
     select(-est_label)
 }))
+
+# --- 5.F Every definition of the trials side by side (D-90) -------------------------
+# One table and one figure: the main definition and each other definition, for every outcome model that runs them.
+# The coordinating center draws the pooled figure from the table. S8 has a rate and no model.
+
+main_definition <- bind_rows(
+  exposure_rows(a3_dt, analysis = "A3", outcome = "Extubation, per day (OR)"),
+  exposure_rows(a4_alive, analysis = "A4", outcome = "Alive at 28 days (OR)"),
+  exposure_rows(a4_vfd, analysis = "A4", outcome = "Ventilator-free days (ratio)"),
+  exposure_rows(a5_los, analysis = "A5", outcome = "ICU stay (ratio)"),
+  exposure_rows(a5_mortality, analysis = "A5", outcome = "Death or hospice (OR)")) %>%
+  mutate(sensitivity = "Main") %>%
+  select(-est_label)
+all_definitions <- bind_rows(
+  main_definition,
+  mutate(a3_alternatives, outcome = "Extubation, per day (OR)"),
+  mutate(a4_alternatives, outcome = if_else(part == "Part1_alive28d", "Alive at 28 days (OR)", "Ventilator-free days (ratio)")),
+  mutate(a5_alternatives, outcome = if_else(outcome == "ICU_LOS", "ICU stay (ratio)", "Death or hospice (OR)"))) %>%
+  mutate(definition = factor(str_remove(sensitivity, "^[345](?=S)"), levels = rev(c("Main", names(DAY_ALTERNATIVES))))) %>%
+  select(analysis, outcome, definition, trial, model, term, estimate, conf.low, conf.high, log_estimate, std.error, p.value,
+         n, n_hospitals, single_hosp)
+export_csv(all_definitions, "diagnostics", "sensitivity_definitions_all.csv")
+
+fig_definitions <- ggplot(filter(all_definitions, !is.na(estimate)),
+                          aes(x = estimate, xmin = conf.low, xmax = conf.high, y = definition, color = trial)) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "gray50", linewidth = 0.5) +
+  geom_errorbarh(height = 0, linewidth = 0.6, position = position_dodge(width = 0.6)) +
+  geom_point(size = 1.8, position = position_dodge(width = 0.6)) +
+  facet_wrap(~ outcome, nrow = 1, scales = "free_x") +
+  scale_color_manual(values = clr_trial) +
+  scale_x_log10() +
+  labs(title = "Every Definition of the Trials, Side by Side",
+       subtitle = "Main definition and the other definitions; estimate with 95% CI, log scale, reference = 1",
+       x = "Estimate", y = NULL, color = NULL,
+       caption = "Each definition changes one thing (docs/outcomes.md). A definition without a point was not fitted at this site.") +
+  theme_abtrise() +
+  theme(legend.position = "bottom")
+export_png(fig_definitions, "diagnostics", "fig_sensitivity_definitions.png", width = 14, height = 6)
 
 # --- 5.5 Without the hospital term (Section 7) ------------------------------------
 

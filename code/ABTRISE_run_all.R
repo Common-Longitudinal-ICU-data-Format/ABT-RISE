@@ -190,6 +190,23 @@ cat("║  Finished:      ", formatC(format(run_end, "%Y-%m-%d %H:%M:%S"),
                                    width = 44, flag = "-"), "║\n")
 cat("╚══════════════════════════════════════════════════════════════╝\n\n")
 
+# A list of every shared file (D-90): what this run wrote, with which definitions and code. The coordinating center
+# checks it against what it received, and a site reads it before it shares the folder. Step 05 of Python wrote the
+# version and the commit into export_metadata_<site>.json; a site without git has no commit.
+shared_files <- setdiff(list.files(out_dir, recursive = TRUE), paste0(site_id, "_shared_files_manifest.csv"))
+run_metadata <- paste(unlist(lapply(list.files(out_dir, pattern = "^export_metadata_.*[.]json$", full.names = TRUE), readLines, warn = FALSE)),
+                      collapse = " ")
+metadata_field <- function(name) {
+  found <- regmatches(run_metadata, regexec(sprintf('"%s": *"([^"]*)"', name), run_metadata))[[1]]
+  if (length(found) == 2) found[2] else NA_character_
+}
+write.csv(data.frame(site = site_id, definitions_version = metadata_field("definitions_version"),
+                     code_commit = metadata_field("git_commit"), written = format(run_end, "%Y-%m-%d %H:%M:%S"),
+                     file = shared_files, bytes = file.size(file.path(out_dir, shared_files)),
+                     md5 = unname(tools::md5sum(file.path(out_dir, shared_files)))),
+          file.path(out_dir, paste0(site_id, "_shared_files_manifest.csv")), row.names = FALSE)
+cat("List of shared files:", paste0(site_id, "_shared_files_manifest.csv"), "with", length(shared_files), "files\n\n")
+
 # Flag any failures (entire warning block printed in red)
 errors <- Filter(function(r) r$status == "error", results)
 if (length(errors) > 0) {
