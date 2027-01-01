@@ -6,11 +6,18 @@ pass a literal string: code/helper/sync_docs.py finds these calls to write the
 """
 import copy
 import json
+import sys
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Every step loads this file first. A Windows console is not UTF-8, and the tables that the steps print are:
+# without this a step run by hand stops there with a UnicodeEncodeError. run_all.ps1 sets the same for a whole run.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 PARAMS_PATH = ROOT / "config" / "abtrise_params.yaml"
 CONFIG_PATH = ROOT / "clif_config.json"
 

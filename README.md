@@ -284,6 +284,12 @@ A complete run ends with `Passed: 7 / 7`. The console output is also saved as `r
 
 **Run time.** The R step fills gaps in covariates 20 times and fits most models 20 times. macOS and Linux use up to 8 cores, Windows uses one. A machine with more cores and enough memory can use them: set `ABTRISE_CORES` before the run, for example `ABTRISE_CORES=16 ./run_all.sh`. Each core holds its own copy of the data. A large site should plan for hours, and longer on Windows.
 
+**macOS, Linux and Windows.** The code runs on all three. The automated tests run the Python code on all three, and the R code on Linux.
+
+- Windows cannot start several R processes from one, so the models run on one core there.
+- On a Mac, if the models stop responding inside RStudio, set `ABTRISE_CORES=1` or run `Rscript --vanilla code/ABTRISE_run_all.R` in the Terminal. Several R processes and a graphical session do not always go together.
+- No git is needed to run the code: a site that downloaded a zip file gets an empty commit in `export_metadata_<site>.json`.
+
 **One step again.** Run the step that failed, then every step after it:
 
 ```

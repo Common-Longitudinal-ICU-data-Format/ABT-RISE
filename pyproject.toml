@@ -12,6 +12,7 @@ dependencies = [
     "polars>=1.38.1",
     "pyyaml>=6.0.3",
     "scikit-learn>=1.8.0",
+    "tzdata>=2025.2",   # Windows has no time zone database of its own: helper/localtime.py needs this one
     "upsetplot>=0.9",
 ]
 

@@ -122,7 +122,10 @@ def flowsheet_names(charted: pl.DataFrame, p: Params) -> pl.DataFrame:
 # -- export metadata (3.3) ----------------------------------------------------
 def export_metadata(cfg: dict, p: Params) -> dict:
     def git(*args):
-        done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+        try:   # a site that downloaded the code as a zip file may have no git
+            done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+        except OSError:
+            return None
         return done.stdout.strip() if done.returncode == 0 else None
 
     return {
