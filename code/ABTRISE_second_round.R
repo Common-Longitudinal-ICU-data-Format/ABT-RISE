@@ -30,7 +30,7 @@ if (!all(coefficients$definitions_version == SPEC_VERSION))
 # The same eligible days and the same imputed copies as Analysis 6 of the first run: the seeds are fixed.
 copies <- impute_covariates(df_hosp, filter(df_pp, SAT_eligible == 1 | SBT_eligible == 1))$days
 expected <- bind_rows(lapply(unique(coefficients$trial), function(trial) expected_by_hospital(copies, df_pp, coefficients, trial, covariates_a6)))
-expected$coefficients_md5 <- unname(tools::md5sum(arguments[1]))
+expected$coefficients_md5 <- if (nrow(expected)) rep(unname(tools::md5sum(arguments[1])), nrow(expected)) else character(0)
 
 dir.create(results_dir, recursive = TRUE, showWarnings = FALSE)
 write_csv(expected, file.path(results_dir, prefix_file("A6_expected_by_hospital.csv")))

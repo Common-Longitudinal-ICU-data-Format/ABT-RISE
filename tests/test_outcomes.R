@@ -435,14 +435,41 @@ stopifnot(is.na(agreement_metrics(cbind(TP = 0, TN = 5, FP = 1, FN = 0))[1, "sen
 
 # ---- agreement of the hospital rates in Analysis 6 -----------------------------------------
 # The function is in the script, so only its definition is read. epiR gives no Pearson correlation.
+a6_exprs <- parse(scripts[4])
+a6_env <- new.env(parent = globalenv())
+for (e in a6_exprs) if (is.call(e) && identical(e[[1]], quote(`<-`)) && is.call(e[[3]]) &&
+                        identical(e[[3]][[1]], quote(`function`))) eval(e, a6_env)
+# One-way random-effects ANOVA ICC: independent daily residuals give ICC near 0 (not ~0.33); clustered residuals give ICC ~0.5.
+stopifnot(exists("anova_icc", envir = a6_env, inherits = FALSE))
+set.seed(20270102)
+ids_icc <- rep(seq_len(1000), each = 3)
+indep_icc <- a6_env$anova_icc(rnorm(3000), ids_icc)
+clust_icc <- a6_env$anova_icc(rep(rnorm(1000), each = 3) + rnorm(3000), ids_icc)
+# Unbalanced clusters match exact one-way ANOVA MSB, MSW, and effective cluster size n0.
+unbal_g <- rep(c("p1", "p2", "p3", "p4"), c(2, 5, 1, 4))
+unbal_y <- c(1.0, 2.0, 4.0, 5.0, 6.0, 5.0, 4.0, 3.0, 0.5, 1.5, 1.0, 2.0)
+aov_tab <- summary(aov(unbal_y ~ factor(unbal_g)))[[1]]
+msb <- aov_tab["factor(unbal_g)", "Mean Sq"]; msw <- aov_tab["Residuals", "Mean Sq"]
+n0 <- (length(unbal_y) - sum(c(2, 5, 1, 4)^2) / length(unbal_y)) / (4 - 1)
+vp_exact <- max(0, (msb - msw) / n0)
+unbal_icc <- a6_env$anova_icc(unbal_y, unbal_g)
+one_day_icc <- a6_env$anova_icc(rnorm(50), seq_len(50))
+stopifnot(is.finite(indep_icc$icc), indep_icc$icc < 0.05,
+          is.finite(clust_icc$icc), clust_icc$icc > 0.40, clust_icc$icc < 0.60,
+          abs(unbal_icc$icc - vp_exact / (vp_exact + msw)) < 1e-10,
+          is.na(one_day_icc$icc))
+# Script 06 passes observed_days to hospital_rates(), and ABTRISE_second_round.R guards empty expected frames.
+a6_code <- paste(readLines(scripts[4], warn = FALSE), collapse = "\n")
+r2_code <- paste(readLines("code/ABTRISE_second_round.R", warn = FALSE), collapse = "\n")
+invisible(parse("code/ABTRISE_second_round.R"))
+stopifnot(grepl("hospital_rates(label, model, observed_days)", a6_code, fixed = TRUE),
+          grepl("if (nrow(expected))", r2_code, fixed = TRUE))
 if (requireNamespace("epiR", quietly = TRUE)) {
-  is_ccc <- vapply(parse(scripts[4]), function(line) grepl("^run_a6_ccc <- ", paste(deparse(line), collapse = " ")), TRUE)
-  eval(parse(scripts[4])[is_ccc])
   rates <- data.frame(algorithm = c(2, 5, 9), flowsheet = c(4, 5, 6))                       # trials on 10 days, 3 hospitals
   days <- data.frame(hospital_id = rep(c("A", "B", "C"), each = 10), SAT_eligible = 1L,
                      algorithm = unlist(lapply(rates$algorithm, function(k) rep(1:0, c(k, 10 - k)))),
                      flowsheet = unlist(lapply(rates$flowsheet, function(k) rep(1:0, c(k, 10 - k)))))
-  invisible(capture.output(agreement <- run_a6_ccc("SAT", "algorithm", "flowsheet", "SAT_eligible", data = days)$ccc))
+  invisible(capture.output(agreement <- a6_env$run_a6_ccc("SAT", "algorithm", "flowsheet", "SAT_eligible", data = days)$ccc))
   stopifnot(all.equal(agreement$pearson_r, cor(rates$algorithm, rates$flowsheet)),
             all.equal(agreement$CCC, agreement$pearson_r * agreement$cb_coef))               # Lin: CCC = r * Cb
 }
