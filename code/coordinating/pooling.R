@@ -1,6 +1,6 @@
 # Coordinating center: read, check and pool what the sites share.
 #
-# Each site runs the pipeline on its own data and shares one folder of aggregate files, output_to_share/.
+# Each site runs the pipeline on its own data and shares one folder of aggregate files, output/final_no_phi/.
 # The functions here read those folders, compare the sites with each other, and pool. Each function does one
 # thing and gives a table back. None needs patient data, and a file that looks like patient data is refused.
 # None checks a site's small counts: that is the review a site makes before it shares its folder.
@@ -205,18 +205,18 @@ hidden_folder <- function(name) grepl("^([.]|__)", name)
 # The manifests that lie directly in a folder.
 manifests_in <- function(folder) list.files(folder, pattern = "_shared_files_manifest[.]csv$")
 
-# A site's folder holds the shared files itself, or one folder output_to_share with them.
+# A site's folder holds the shared files itself, or one folder final_no_phi with them.
 shared_folder <- function(folder) {
-  inner <- file.path(folder, "output_to_share")
+  inner <- file.path(folder, "final_no_phi")
   if (dir.exists(inner)) inner else folder
 }
 
-# Where the shared files may be: the folder, output_to_share in it, and the same one level deeper.
-# A site that sends "upload/<site>/output_to_share" is then still found.
+# Where the shared files may be: the folder, final_no_phi in it, and the same one level deeper.
+# A site that sends "upload/<site>/final_no_phi" is then still found.
 candidate_folders <- function(folder) {
   deeper <- list.dirs(folder, recursive = FALSE)
   here <- c(folder, deeper[!hidden_folder(basename(deeper))])
-  all <- unique(c(here, file.path(here, "output_to_share")))
+  all <- unique(c(here, file.path(here, "final_no_phi")))
   all[dir.exists(all)]
 }
 
@@ -585,9 +585,28 @@ dropped_covariates <- function(site, model, requested, used, checks) {
   notes <- vapply(seq_along(HARMLESS_DROPS), function(i) {
     if (any(harmless[, i])) paste0("dropped at the site, ", HARMLESS_DROPS[[i]], ": ", paste(dropped[harmless[, i]], collapse = ", ")) else ""
   }, "")
+  harmless_names <- dropped[rowSums(harmless) > 0]
   unexplained <- dropped[rowSums(harmless) == 0]
   list(note = paste(notes[notes != ""], collapse = "; "),
+       harmless = harmless_names,
        problem = if (length(unexplained)) paste("a covariate was dropped for another reason than too few patients:", paste(unexplained, collapse = ", ")) else NA_character_)
+}
+
+# Dropping a sparse ICU indicator merges that type into the site's recorded icu_type reference ("medical+neuro").
+# Strip only ICU types explained by HARMLESS_DROPS so sites with medical ICU still match the majority while sites
+# lacking medical ICU (e.g., "surgical") or with unexplained drops remain distinct.
+comparable_reference_levels <- function(reference, harmless_dropped) {
+  if (is.na(reference) || reference == "") return(reference)
+  dropped_icu <- sub("^icu_", "", harmless_dropped[startsWith(harmless_dropped, "icu_")])
+  if (!length(dropped_icu)) return(reference)
+  parts <- strsplit(reference, "; ", fixed = TRUE)[[1]]
+  normalized <- vapply(parts, function(part) {
+    if (!startsWith(part, "icu_type=")) return(part)
+    types <- strsplit(substring(part, nchar("icu_type=") + 1), "+", fixed = TRUE)[[1]]
+    kept <- setdiff(types, dropped_icu)
+    if (!length(kept)) part else paste0("icu_type=", paste(kept, collapse = "+"))
+  }, character(1), USE.NAMES = FALSE)
+  paste(normalized, collapse = "; ")
 }
 
 # For each model, what more than half of its fitted sites have, and the sites that differ: the model family,
@@ -602,7 +621,10 @@ dropped_covariates <- function(site, model, requested, used, checks) {
 # Without a majority nothing is the reference, and no site of that model is pooled.
 compare_specifications <- function(specs, require_same_covariates = TRUE, checks = NULL) {
   if (!"covariates_requested" %in% names(specs)) specs$covariates_requested <- specs$covariates_used
-  specs$covariate_set <- paste(specs$covariates_requested, specs$reference_levels, sep = " | ")
+  dropped_all <- lapply(seq_len(nrow(specs)), function(i)
+    dropped_covariates(specs$site[i], specs$model[i], specs$covariates_requested[i], specs$covariates_used[i], checks))
+  comparable_refs <- mapply(comparable_reference_levels, specs$reference_levels, lapply(dropped_all, `[[`, "harmless"), USE.NAMES = FALSE)
+  specs$covariate_set <- paste(specs$covariates_requested, comparable_refs, sep = " | ")
   specs$problem <- NA_character_
   specs$note <- ""
   specs$covariates_differ <- FALSE
@@ -625,7 +647,7 @@ compare_specifications <- function(specs, require_same_covariates = TRUE, checks
     covariates <- against_majority(rows, specs$covariate_set, "covariates and reference levels")
     differs(covariates$left, covariates$problem)
     for (row in covariates$keep) {
-      dropped <- dropped_covariates(specs$site[row], model, specs$covariates_requested[row], specs$covariates_used[row], checks)
+      dropped <- dropped_all[[row]]
       specs$note[row] <- dropped$note
       if (!is.na(dropped$problem)) differs(row, dropped$problem)
     }
@@ -1286,7 +1308,8 @@ stop_unless_shares <- function(rows, group) {
 #   share_pooled    the binomial mixed model of the hospitals (hospital_model()), with its main interval (conf.),
 #                   the profile likelihood interval as a sensitivity (profile.), and the variance between the
 #                   hospitals, the median odds ratio and the intraclass correlation, each with its limits
-#   hospital_min, hospital_max   the range of the hospitals with at least `min_total_for_range` in the denominator
+#   hospital_min, _q1, _median, _q3, _max   how the hospitals with at least `min_total_for_range` in the denominator
+#                                are spread. They are not weighted
 #   n_hospitals_left_out         hospitals with an empty count. An empty count is not zero, so such a hospital is
 #                                in no sum and in no model, and the row says how many there are
 # A hospital without anything in the denominator has no share. It is not counted as left out.
@@ -1312,8 +1335,8 @@ pool_shares <- function(rows, keys, level = 0.95, interval_method = "Wilson", mi
                share_overall = if (nrow(part)) 100 * sum(part$events) / sum(part$total) else NA_real_,
                if (nrow(part)) pooled_share(part, level, interval_method, min_hospitals) else no_share(),
                n_hospitals_in_range = length(in_range),
-               hospital_min = if (length(in_range)) min(in_range) else NA_real_,
-               hospital_max = if (length(in_range)) max(in_range) else NA_real_, row.names = NULL, stringsAsFactors = FALSE)
+               setNames(as.list(quantile(if (length(in_range)) in_range else NA_real_, na.rm = TRUE, names = FALSE)),
+                        paste0("hospital_", c("min", "q1", "median", "q3", "max"))), row.names = NULL, stringsAsFactors = FALSE)
   }
   hospitals <- rows[rows$has_share, setdiff(names(rows), c("left_out", "has_share"))]
   list(pooled = bind_rows(lapply(unique(group), one_group)), hospitals = hospitals)
@@ -1349,6 +1372,105 @@ agreement_shares <- function(cells) {
                total = rowSums(cells[parts$total]) + 0 * rowSums(cells[CELLS]), stringsAsFactors = FALSE)
   }
   bind_rows(lapply(names(AGREEMENT_SHARES), one))
+}
+
+# The hospitals of a site with a hidden cell, put together in one row. A site hides the cells of 1 to 10 of a hospital.
+# Without those hospitals the results would miss small hospitals and hospitals with few trials, which is not by chance.
+# The row of the site (`site_rows`) still counts their days: it less the hospitals that are shown gives one row for the
+# others, with `n_hospitals_in_row` hospitals in it. A site whose own row has a hidden cell stays as it is, and is then left out.
+hidden_hospitals_together <- function(cells, site_rows) {
+  id_of <- function(rows) do.call(paste, c(rows[c("site", AGREEMENT_KEYS)], sep = "\r"))
+  cells$n_hospitals_in_row <- rep(1, nrow(cells))
+  ids <- id_of(cells)
+  site_ids <- id_of(site_rows)
+  one_group <- function(id) {
+    rows <- cells[ids == id, ]
+    site <- site_rows[site_ids == id, ]
+    shown <- complete.cases(rows[CELLS])
+    if (all(shown) || nrow(site) != 1) return(rows)
+    rest <- unlist(site[CELLS]) - colSums(rows[shown, CELLS])
+    if (anyNA(rest) || any(rest < 0)) return(rows)
+    together <- rows[!shown, ][1, ]
+    together[CELLS] <- as.list(rest)
+    together$hospital_id <- "hospitals with a hidden count"
+    together$n_pairs <- sum(rest)
+    together$n_hospitalizations <- if (is.null(site$n_hospitalizations)) NA else site$n_hospitalizations - sum(rows$n_hospitalizations[shown])
+    together$n_hospitals_in_row <- sum(!shown)
+    rbind(rows[shown, ], together)
+  }
+  bind_rows(lapply(unique(ids), one_group))
+}
+
+# ---- every measure of agreement --------------------------------------------------------------
+# One number does not describe the agreement of two sources. Of data from an electronic record against a chart, report
+# kappa, how often each source is positive, positive and negative agreement, and the four cells (Chen 2009, PMID 19159474),
+# and the difference between the two sources (Byrt 1993, PMID 8501467).
+#   PABAK               2 * overall agreement - 1: kappa if both sources found a trial on half of the days
+#   agreement on no trial, as an F1 score   2 TN / (2 TN + FP + FN). With the F1 score it is the pair of Cicchetti and
+#                       Feinstein (1990, PMID 2189948)
+# `low` and `high` are the limits of what a measure can be.
+AGREEMENT_MEASURES <- data.frame(
+  measure = c("Days with a trial, signature", "Days with a trial, flowsheet", "Difference, signature minus flowsheet",
+              "Positive percent agreement", "Negative percent agreement", "Overall percent agreement", "Mean of positive and negative agreement",
+              "Positive predictive value", "Negative predictive value", "F1 score", "F1 score of the days without a trial",
+              "Kappa", "PABAK", "Matthews correlation coefficient", "Positive likelihood ratio", "Negative likelihood ratio"),
+  low = c(0, 0, -100, rep(0, 8), rep(-1, 3), 0, 0), high = c(rep(100, 9), 1, 1, rep(1, 3), Inf, Inf),
+  stringsAsFactors = FALSE)
+
+# The measures of each row of `cells`, a matrix with the columns TP, TN, FP and FN: one column for each measure, in the
+# order above. A measure that divides by 0 is NA.
+measures_of_cells <- function(cells) {
+  TP <- cells[, "TP"]; TN <- cells[, "TN"]; FP <- cells[, "FP"]; FN <- cells[, "FN"]
+  n <- TP + TN + FP + FN
+  ratio <- function(top, bottom) ifelse(bottom > 0, top / bottom, NA_real_)
+  positive <- ratio(TP, TP + FN)
+  negative <- ratio(TN, TN + FP)
+  overall <- ratio(TP + TN, n)
+  measures <- cbind(100 * ratio(TP + FP, n), 100 * ratio(TP + FN, n), 100 * ratio(FP - FN, n),
+                    100 * positive, 100 * negative, 100 * overall, 100 * (positive + negative) / 2,
+                    100 * ratio(TP, TP + FP), 100 * ratio(TN, TN + FN), ratio(2 * TP, 2 * TP + FP + FN), ratio(2 * TN, 2 * TN + FP + FN),
+                    kappa_of_cells(TP, TN, FP, FN), 2 * overall - 1,
+                    ratio(TP * TN - FP * FN, sqrt(TP + FP) * sqrt(TP + FN) * sqrt(TN + FP) * sqrt(TN + FN)),
+                    ratio(positive, 1 - negative), ratio(1 - positive, negative))
+  dimnames(measures) <- list(NULL, AGREEMENT_MEASURES$measure)
+  measures
+}
+
+# Every measure of every definition, from the cells of all hospitals added up, with a jackknife interval: each hospital is
+# left out in turn, and the interval is the estimate +/- t(hospitals - 1) * standard error, cut at the limits of the measure.
+# The whole hospital is left out, so days of one patient and of one hospital need not be independent. With few hospitals of
+# unequal size this holds up better than a bootstrap or a normal interval (MacKinnon 2023, doi 10.1002/jae.2969). In made-up
+# studies of 5 to 30 very unequal hospitals it covered the true value 91% to 94% of the time, and a normal interval 81% to 92%.
+# There is no interval below `min_hospitals` hospitals.
+pool_agreement_measures <- function(cells, level = 0.95, min_hospitals = 5) {
+  cells <- cells[complete.cases(cells[CELLS]), ]
+  one_definition <- function(rows) {
+    hospitals <- as.matrix(rows[CELLS])
+    k <- nrow(hospitals)
+    total <- colSums(hospitals)
+    estimate <- measures_of_cells(rbind(total))[1, ]
+    half <- rep(NA_real_, length(estimate))
+    if (k >= min_hospitals) {
+      without_one <- measures_of_cells(rep(total, each = k) - hospitals)
+      half <- qt(1 - (1 - level) / 2, k - 1) * sqrt((k - 1) / k * rowSums((t(without_one) - estimate)^2))
+    }
+    data.frame(rows[1, AGREEMENT_KEYS], n_rows = k, t(total), measure = AGREEMENT_MEASURES$measure, estimate = estimate,
+               conf.low = pmax(estimate - half, AGREEMENT_MEASURES$low), conf.high = pmin(estimate + half, AGREEMENT_MEASURES$high),
+               row.names = NULL, stringsAsFactors = FALSE)
+  }
+  definition <- do.call(paste, c(cells[AGREEMENT_KEYS], sep = "\r"))
+  bind_rows(lapply(unique(definition), function(one) one_definition(cells[definition == one, ])))
+}
+
+# The hospital-years that chart the trial, over all sites: the row "all" of every site, added up. A count that a site hid is
+# not known, and neither is its sum. `n_sites_used` counts the sites with at least one such year.
+pool_documented_years <- function(years) {
+  years <- years[years$hospital_id %in% "all", ]
+  counts <- setdiff(grep("^n_", names(years), value = TRUE), "n_hospitalizations_no_hospital")
+  years %>%
+    group_by(trial) %>%
+    summarise(n_sites = n(), n_sites_used = sum(n_hospitals_used > 0), across(all_of(counts), sum), .groups = "drop") %>%
+    as.data.frame()
 }
 
 # The two rows of the bivariate model when it is not fitted, with the reason.
@@ -1401,7 +1523,8 @@ bivariate_rows <- function(cells, definition, level, min_hospitals) {
 #   Each share is also pooled over the hospitals (pool_shares()), which shows how much the hospitals differ.
 #   Kappa comes from the summed cells only.
 #   A hospital with an empty cell is in none of this. The sums shown are those of the hospitals used, and
-#   n_hospitals_left_out says how many are not among them.
+#   n_hospitals_left_out says how many are not among them. n_hospitals_compared counts the hospitals used, and
+#   n_hospitals_together those among them that share one row of their site (hidden_hospitals_together()).
 #   Sensitivity: the columns bivariate_ hold positive and negative percent agreement from one model (bivariate_model()).
 # A definition is named by trial and sensitivity_label. idx_var alone does not name one.
 pool_agreement <- function(cells, level = 0.95, interval_method = "Wilson", min_total_for_range = 1, min_hospitals = 5,
@@ -1410,9 +1533,11 @@ pool_agreement <- function(cells, level = 0.95, interval_method = "Wilson", min_
   definition <- c("trial", "sensitivity_label", "idx_var")
   shares <- pool_shares(agreement_shares(cells), c(definition, "metric"), level, interval_method, min_total_for_range, min_hospitals)
   cells$complete <- complete.cases(cells[CELLS])
+  if (is.null(cells$n_hospitals_in_row)) cells$n_hospitals_in_row <- 1
   sums <- cells %>%
     group_by(across(all_of(definition))) %>%
-    summarise(n_hospitals_left_out = sum(!complete), n_hospitalizations = sum(n_hospitalizations[complete]),
+    summarise(n_hospitals_left_out = sum(!complete), n_hospitals_compared = sum(n_hospitals_in_row[complete]),
+              n_hospitals_together = sum(n_hospitals_in_row[complete & n_hospitals_in_row > 1]), n_hospitalizations = sum(n_hospitalizations[complete]),
               TP = sum(TP[complete]), TN = sum(TN[complete]), FP = sum(FP[complete]), FN = sum(FN[complete]),
               n_pairs = sum(n_pairs[complete]), .groups = "drop") %>%
     as.data.frame()
@@ -1649,17 +1774,37 @@ with_model_counts <- function(pooled, specs) {
   pooled
 }
 
-# The hospitalizations with a ventilator day in the flow diagram of a site: the last box of its file of
-# ventilator days. NA when the file or the number is not there, or when it cannot be read.
+# One flow diagram of a site as a table: one row for each line of each box, from top to bottom. n is NA where the site
+# hid the number. NULL when the file is not there or cannot be read.
+#   diagram  "cohort", "vent_days", "sat_days" or "sbt_days"
+flow_rows <- function(folder, site, diagram) {
+  path <- file.path(folder, "flow_diagrams", paste0("consort_", diagram, "_", site, ".json"))
+  if (!file.exists(path) || !requireNamespace("jsonlite", quietly = TRUE)) return(NULL)
+  file <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+  one_line <- function(node, line) data.frame(site = site, diagram = diagram, kind = node$kind, step = node$id, line = line$id, label = line$label,
+                                              n = if (is.numeric(line$n)) as.numeric(line$n) else NA_real_, stringsAsFactors = FALSE)
+  bind_rows(lapply(file$nodes, function(node) bind_rows(lapply(node$lines, function(line) one_line(node, line)))))
+}
+
+# The hospitalizations with a ventilator day in the flow diagram of a site. NA when the file or the number is not there.
 flow_diagram_count <- function(folder, site) {
-  path <- file.path(folder, paste0("consort_vent_days_", site, ".json"))
-  if (!file.exists(path) || !requireNamespace("jsonlite", quietly = TRUE)) return(NA_real_)
-  diagram <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
-  for (node in diagram$nodes) {
-    if (!identical(node$id, "vent_days")) next
-    for (line in node$lines) if (identical(line$id, "hospitalizations") && is.numeric(line$n)) return(as.numeric(line$n))
-  }
-  NA_real_
+  rows <- flow_rows(folder, site, "vent_days")
+  n <- rows$n[rows$step == "vent_days" & rows$line == "hospitalizations"]
+  if (length(n) == 1) n else NA_real_
+}
+
+# Adds up the flow diagrams of the sites, line by line. A number that a site hid makes the sum unknown (n is NA), and
+# n_shown is then the sum of the other sites. Stops when the sites do not have the same lines.
+pool_flow <- function(rows) {
+  keys <- c("diagram", "kind", "step", "line", "label")
+  id <- do.call(paste, c(rows[keys], sep = "\r"))
+  sites <- tapply(rows$site, rows$diagram, function(site) length(unique(site)))
+  n_rows <- table(id)
+  if (any(n_rows[id] != sites[rows$diagram])) stop("The flow diagrams of the sites do not have the same steps")
+  pooled <- rows[!duplicated(id), keys]
+  sum_by <- function(x) as.numeric(tapply(x, id, sum)[unique(id)])
+  data.frame(pooled, n = sum_by(rows$n), n_shown = sum_by(ifelse(is.na(rows$n), 0, rows$n)), n_sites = as.numeric(sites[pooled$diagram]),
+             n_sites_hidden = sum_by(is.na(rows$n)), row.names = NULL, stringsAsFactors = FALSE)
 }
 
 # Do two numbers agree? "not compared" when one of them is hidden or missing.

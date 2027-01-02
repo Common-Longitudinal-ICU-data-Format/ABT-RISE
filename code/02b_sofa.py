@@ -13,10 +13,9 @@ def _():
     import polars as pl
 
     from helper import sofa, versions
-    from helper.params import ROOT, load_params, load_site_config
+    from helper.params import PHI, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
-    PHI = ROOT / "output_phi"
     return P, PHI, cfg, pl, sofa, versions
 
 

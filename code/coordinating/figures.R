@@ -12,8 +12,8 @@
 # The devices are chosen by trying them (choose_devices()): a computer without the Cairo devices draws its PDF
 # with pdf() in Helvetica, which has the widths of Arial.
 #
-# The caller attaches ggplot2 and patchwork. code/coordinating/combine_sites.R calls these functions, and
-# tests/test_coordinating.R draws each figure once from made-up numbers.
+# The caller attaches ggplot2 and patchwork. combine_sites.R and manuscript.R of this folder call these functions,
+# and tests/test_coordinating.R and tests/test_manuscript.R draw each figure once from made-up numbers.
 
 # ---- the style ------------------------------------------------------------------------------
 
@@ -389,6 +389,33 @@ definition_forest <- function(pooled, x_title, width = 7, level = 0.95) {
   forest_plot(definition_forest_rows(pooled), x_title, label_title = "Definition", width = width, level = level)
 }
 
+# ---- factors of delivery --------------------------------------------------------------------
+
+# The covariates of Analysis 6, in the order of the figure: the name of the term, its label, and the step for which the
+# odds ratio is shown. The value of the day before is used for all from SOFA on.
+DELIVERY_FACTORS <- data.frame(
+  term  = c("age", "sexMale", "CCI", "SOFA_prior", "FiO2_prior", "PEEP_prior", "sedation_prior", "NEE_prior"),
+  label = c("Age, per 10 y", "Male sex", "Charlson index, per point", "SOFA score, per point", "FiO2, per 0.1", "PEEP, per cm H2O", "Sedative, opioid, or paralytic", "Vasopressor"),
+  step  = c(10, 1, 1, 1, 0.1, 1, 1, 1), stringsAsFactors = FALSE)
+
+# The rows of the forest plot of the factors: a heading for each trial, then the factors. An odds ratio for one unit
+# becomes that for a step: its power.
+factor_forest_rows <- function(pooled) {
+  one_trial <- function(trial) {
+    part <- pooled[pooled$trial == trial, ]
+    part <- part[match(DELIVERY_FACTORS$term, part$term), ]
+    for (column in c("estimate", "conf.low", "conf.high")) part[[column]] <- part[[column]]^DELIVERY_FACTORS$step
+    rbind(data.frame(label = trial, kind = "heading", estimate = NA_real_, conf.low = NA_real_, conf.high = NA_real_, stringsAsFactors = FALSE),
+          data.frame(label = DELIVERY_FACTORS$label, kind = ifelse(part$pooled %in% TRUE, "estimate", "single"), part[c("estimate", "conf.low", "conf.high")]))
+  }
+  bind_rows(lapply(sort(unique(pooled$trial)), one_trial))
+}
+
+# The forest plot of the factors of delivery.
+factor_forest <- function(pooled, x_title, width = 7, level = 0.95) {
+  forest_plot(factor_forest_rows(pooled), x_title, label_title = "Factor", width = width, level = level)
+}
+
 # ---- delivery by hospital -------------------------------------------------------------------
 
 # Breaks at whole numbers for the rank of the hospitals.
@@ -403,22 +430,86 @@ rank_breaks <- function(limits) {
 # One panel for each trial. A dot with its interval for each hospital, ordered from the lowest share to the
 # highest. The solid line is the pooled share and the dashed lines are its 95% CI. The hospitals are numbered
 # by their rank, not named.
-delivery_plot <- function(hospitals, pooled, family = figure_font()) {
+delivery_plot <- function(hospitals, pooled, family = figure_font(), y_title = "Eligible days with a trial, %", n_rows = 1) {
   hospitals <- hospitals %>%
     group_by(trial) %>%
     mutate(rank = rank(share, ties.method = "first")) %>%
     ungroup()
+  pooled_ci <- filter(pooled, !is.na(conf.low), !is.na(conf.high))
+  hospital_ci <- filter(hospitals, !is.na(conf.low), !is.na(conf.high))
   ggplot(hospitals, aes(x = rank, y = share)) +
     geom_hline(data = pooled, aes(yintercept = share_pooled), linewidth = line_width(0.75), colour = "black") +
-    geom_hline(data = pooled, aes(yintercept = conf.low), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
-    geom_hline(data = pooled, aes(yintercept = conf.high), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
-    geom_linerange(aes(ymin = conf.low, ymax = conf.high), linewidth = line_width(0.5), colour = OKABE_ITO[1]) +
+    geom_hline(data = pooled_ci, aes(yintercept = conf.low), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
+    geom_hline(data = pooled_ci, aes(yintercept = conf.high), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
+    geom_linerange(data = hospital_ci, aes(ymin = conf.low, ymax = conf.high), linewidth = line_width(0.5), colour = OKABE_ITO[1]) +
     geom_point(size = 1.2, colour = OKABE_ITO[1]) +
-    facet_wrap(~ trial, nrow = 1, scales = "free_x", axes = "all", axis.labels = "margins") +
+    facet_wrap(~ trial, nrow = n_rows, scales = "free_x", axes = "all", axis.labels = "margins") +
     scale_x_continuous(breaks = rank_breaks, expand = expansion(add = 0.6)) +
     scale_y_continuous(breaks = seq(0, 100, 25), expand = c(0, 0)) +
     coord_cartesian(ylim = c(0, 100), clip = "off") +
-    labs(x = "Hospital, rank by share", y = "Eligible days with a trial, %") +
+    labs(x = "Hospital, rank by share", y = y_title) +
     theme_jama(family) +
     theme(panel.spacing = unit(14, "pt"))
+}
+
+# ---- the flow diagram -----------------------------------------------------------------------
+
+FLOW_LINE <- TEXT_SIZE * 1.2 / 72     # the height of a line of text, in inches
+FLOW_PADDING <- 0.06                  # between the text and the edge of its box
+FLOW_GAP <- 0.16                      # between two boxes
+FLOW_COLUMNS <- list(main = c(0, 3.3), side = c(3.7, 7), left = c(0, 3.3), right = c(3.7, 7))     # where a box starts and ends
+
+# Breaks the lines of a box so that they fit in it. A line that goes on is indented further than it began.
+wrap_box <- function(text, characters = 52) {
+  one_line <- function(line) {
+    start <- nchar(line) - nchar(trimws(line, "left"))
+    strwrap(line, width = characters, indent = start, exdent = start + 2)
+  }
+  paste(unlist(lapply(strsplit(text, "\n")[[1]], one_line)), collapse = "\n")
+}
+
+# The place of each box, in inches from the top left corner of the figure.
+#   boxes  place ("main", "side", "left" or "right") and text, from top to bottom. "right" stands beside "left"
+flow_layout <- function(boxes) {
+  boxes$text <- vapply(boxes$text, wrap_box, "", USE.NAMES = FALSE)
+  boxes$height <- (lengths(strsplit(boxes$text, "\n")) * FLOW_LINE) + 2 * FLOW_PADDING
+  beside <- boxes$place == "right"
+  boxes$height[boxes$place %in% c("left", "right")] <- max(boxes$height[boxes$place %in% c("left", "right")], 0)
+  step <- ifelse(beside, 0, boxes$height + FLOW_GAP)
+  boxes$top <- cumsum(step) - step
+  boxes$top[beside] <- boxes$top[which(beside) - 1]
+  boxes$bottom <- boxes$top + boxes$height
+  boxes$from <- vapply(boxes$place, function(place) FLOW_COLUMNS[[place]][1], numeric(1))
+  boxes$to <- vapply(boxes$place, function(place) FLOW_COLUMNS[[place]][2], numeric(1))
+  boxes
+}
+
+# The flow diagram of the cohort: who stays in the left column, who left and why at the right, and the two trials at
+# the end. Gives the plot and its height in inches. The figure is 7 inches wide.
+flow_figure <- function(boxes, family = figure_font()) {
+  boxes <- flow_layout(boxes)
+  main <- boxes[boxes$place == "main", ]
+  side <- boxes[boxes$place == "side", ]
+  ends <- boxes[boxes$place %in% c("left", "right"), ]
+  middle <- mean(FLOW_COLUMNS$main)
+  last <- main[nrow(main), ]
+  branch <- last$bottom + FLOW_GAP / 2
+  arrows <- rbind(
+    data.frame(x = middle, xend = middle, y = head(main$bottom, -1), yend = main$top[-1]),                                            # down the left column
+    data.frame(x = rep(middle, nrow(side)), xend = side$from, y = (side$top + side$bottom) / 2, yend = (side$top + side$bottom) / 2), # to those who left
+    data.frame(x = (ends$from + ends$to) / 2, xend = (ends$from + ends$to) / 2, y = rep(branch, nrow(ends)), yend = ends$top))        # to the two trials
+  lines <- data.frame(x = c(middle, middle), xend = c(middle, mean(FLOW_COLUMNS$right)), y = c(last$bottom, branch), yend = c(branch, branch))
+  if (!nrow(ends)) lines <- lines[0, ]
+  height <- max(boxes$bottom) + 0.1
+  plot <- ggplot() +
+    geom_segment(data = lines, aes(x = x, xend = xend, y = y, yend = yend), linewidth = line_width(0.75)) +
+    geom_segment(data = arrows, aes(x = x, xend = xend, y = y, yend = yend), linewidth = line_width(0.75),
+                 arrow = grid::arrow(length = unit(4, "pt"), type = "closed")) +
+    geom_rect(data = boxes, aes(xmin = from, xmax = to, ymin = top, ymax = bottom), fill = "white", colour = "black", linewidth = line_width(0.75)) +
+    geom_text(data = boxes, aes(x = from + FLOW_PADDING, y = (top + bottom) / 2, label = text), hjust = 0, vjust = 0.5, size = text_size(), lineheight = 1,
+              family = family) +
+    scale_x_continuous(limits = c(0, 7), expand = expansion(add = 0.05)) +
+    scale_y_reverse(limits = c(height - 0.05, -0.05), expand = c(0, 0)) +
+    theme_void()
+  list(plot = plot, height = height)
 }

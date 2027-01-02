@@ -53,6 +53,7 @@ jobs:
       - name: Install the packages of the coordinating center
         run: Rscript --vanilla -e 'install.packages(setdiff(c("metafor", "bayesmeta"), rownames(installed.packages())), repos = "https://cloud.r-project.org")'
       - run: Rscript --vanilla tests/test_coordinating.R
+      - run: Rscript --vanilla tests/test_manuscript.R
 
   # The same R tests on the other two systems that sites use, with the current packages of CRAN.
   # The job above checks the exact versions of renv.lock; this one checks that nothing depends on Linux.

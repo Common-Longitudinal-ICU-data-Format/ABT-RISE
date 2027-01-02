@@ -26,38 +26,65 @@ add_flowsheet_columns <- function(days, trial) {
 }
 
 # ---- the hospital-years that chart the trial ----------------------------------------
-# Decision of the team, 2026-11-11 and 2026-12-02 (D-61): a hospital-year counts when at least 10% of its hospitalizations
-# have any field of the trial charted on a ventilator day. In the other years an empty chart says nothing about the care.
+# A hospital-year is used when both are true (D-100, settled PI grill 2027-01-01):
+#   - at least 50% of its hospitalizations have any field of the trial charted on a ventilator day (10% is the broader
+#     sensitivity 2S22/2S23);
+#   - at least 10% of its hospitalizations with an eligible day have a delivery field charted on an eligible day, with
+#     any answer. A hospital that charts only screens, or only stray delivery rows, says nothing about delivery and would
+#     enter as a hospital in which trials were almost never done.
 # The year is that of the intubation. SAT and SBT are judged apart.
-MIN_PCT_DOCUMENTED <- 10
+MIN_PCT_DOCUMENTED <- 50
+MIN_PCT_DELIVERY   <- 10
 
 # Days without a hospital cannot be placed in a hospital-year, and are left out. At a site that names no hospital at all,
 # the site is the hospital.
 with_hospital <- function(days) if (all(is.na(days$hospital_id))) days else filter(days, !is.na(hospital_id))
+with_year <- function(days) mutate(days, year = format(as.Date(vent_start_date), "%Y"))
 
-hospital_years <- function(days, trial) {
-  with_hospital(days) %>%
-    group_by(hospital_id, year = format(as.Date(vent_start_date), "%Y"), hospitalization_id) %>%
-    summarise(documented = any(.data[[paste0("flowsheet_", trial, "_documented")]] == "yes"), .groups = "drop") %>%
+hospital_years <- function(days, trial, min_pct = MIN_PCT_DOCUMENTED, min_delivery_pct = MIN_PCT_DELIVERY) {
+  days <- with_year(with_hospital(days))
+  days$any_field <- days[[paste0("flowsheet_", trial, "_documented")]] == "yes"
+  days$eligible_day <- days[[paste0(trial, "_eligible")]] %in% 1
+  days$delivery_field <- is_charted(days, trial, DELIVERY_FIELDS) & days$eligible_day
+  days %>%
+    group_by(hospital_id, year, hospitalization_id) %>%
+    summarise(any_field = any(any_field), eligible_stay = any(eligible_day), delivery_field = any(delivery_field), .groups = "drop") %>%
     group_by(hospital_id, year) %>%
-    summarise(n_hospitalizations = n(), pct_documented = 100 * mean(documented), .groups = "drop") %>%
-    mutate(used = pct_documented >= MIN_PCT_DOCUMENTED)
+    summarise(n_hospitalizations = n(),
+              n_eligible_hospitalizations = sum(eligible_stay),
+              documented = 100 * mean(any_field) >= min_pct,
+              delivery_charted = n_eligible_hospitalizations > 0 & (100 * sum(delivery_field) / n_eligible_hospitalizations >= min_delivery_pct),
+              .groups = "drop") %>%
+    mutate(used = documented & delivery_charted)
 }
 
-in_documented_years <- function(days, trial) {
-  days %>%
-    mutate(year = format(as.Date(vent_start_date), "%Y")) %>%
-    semi_join(filter(hospital_years(days, trial), used), by = c("hospital_id", "year")) %>%
+in_documented_years <- function(days, trial, min_pct = MIN_PCT_DOCUMENTED, min_delivery_pct = MIN_PCT_DELIVERY) {
+  with_year(days) %>%
+    semi_join(filter(hospital_years(days, trial, min_pct, min_delivery_pct), used), by = c("hospital_id", "year")) %>%
     select(-year)
 }
 
-# For the shared folder: per hospital, how many years and hospitalizations stay.
-documented_years_summary <- function(days, trial) {
-  hospital_years(days, trial) %>%
-    group_by(hospital_id = as.character(hospital_id)) %>%
-    summarise(n_years = n(), n_years_used = sum(used), n_hospitalizations_used = sum(n_hospitalizations[used]),
-              n_hospitalizations = sum(n_hospitalizations), .groups = "drop") %>%
-    mutate(trial = trial, min_pct_documented = MIN_PCT_DOCUMENTED, .before = 1) %>%
+# How much of the site is used: one row for the whole site ("all"), then one for each hospital. The eligible days and
+# those with a trial found by the signature (the column `delivered`) show whether the years used are like all years.
+documented_years_summary <- function(days, trial, delivered) {
+  found <- with_year(with_hospital(days)) %>%
+    filter(.data[[paste0(trial, "_eligible")]] == 1) %>%
+    group_by(hospital_id, year) %>%
+    summarise(n_eligible_days = n(), n_delivered = sum(.data[[delivered]] == 1), .groups = "drop")
+  years <- hospital_years(days, trial) %>%
+    left_join(found, by = c("hospital_id", "year")) %>%
+    mutate(across(c(n_eligible_days, n_delivered), ~ coalesce(.x, 0L)))
+  count <- function(years, hospital) {
+    used <- years[years$used, ]
+    tibble::tibble(trial = trial, min_pct_documented = MIN_PCT_DOCUMENTED, min_pct_delivery = MIN_PCT_DELIVERY, hospital_id = hospital,
+                   n_hospitals = n_distinct(years$hospital_id), n_hospitals_used = n_distinct(used$hospital_id),
+                   n_years = nrow(years), n_years_used = nrow(used), n_years_screen_only = sum(years$documented & !years$delivery_charted),
+                   n_hospitalizations = sum(years$n_hospitalizations), n_hospitalizations_used = sum(used$n_hospitalizations),
+                   n_eligible_days = sum(years$n_eligible_days), n_eligible_days_used = sum(used$n_eligible_days),
+                   n_delivered = sum(years$n_delivered), n_delivered_used = sum(used$n_delivered))
+  }
+  by_hospital <- split(years, as.character(years$hospital_id))
+  bind_rows(c(list(count(years, "all")), Map(count, by_hospital, names(by_hospital)))) %>%
     mutate(n_hospitalizations_no_hospital = n_distinct(days$hospitalization_id) - n_distinct(with_hospital(days)$hospitalization_id))
 }
 

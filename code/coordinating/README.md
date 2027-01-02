@@ -2,7 +2,7 @@
 
 A draft, for the statistician's review on 2027-01-06. The statistician owns every statistical choice here. Each choice is one named setting at the top of `combine_sites.R`, marked as a draft default, and the numbered list below states each one.
 
-Each site runs the pipeline on its own data and shares one folder of aggregate files, `output_to_share/`. The coordinating center puts the folders of all sites side by side and runs one script. The script checks the folders, pools what can be pooled, draws the figures, and writes down what it did.
+Each site runs the pipeline on its own data and shares one folder of aggregate files, `output/final_no_phi/`. The coordinating center puts the folders of all sites side by side and runs one script. The script checks the folders, pools what can be pooled, draws the figures, and writes down what it did.
 
 **The script never receives patient data.** It reads counts, means and model estimates. It refuses a file with a column that looks like an identifier of a patient, a date or a time: a name that ends in `_id` (other than `hospital_id` and `site_id`), that holds `dttm`, `mrn`, `csn`, `zip` or `birth`, or that ends in `_date` or `_time`. It refuses a file of raw data by its extension (`parquet`, `rds`, `dta`, `sas7bdat` and the like). Each refused file is listed in `disposition.csv` and is never read.
 
@@ -22,7 +22,7 @@ Two rules hold everywhere in the code:
 
 ## How to run it
 
-Put the folder of each site into one input folder, one sub-folder per site. A sub-folder holds the shared files, or one folder `output_to_share/` with them, or the same one folder deeper. The name of the sub-folder is free: the site's name is read from its manifest. A folder whose name starts with `.` or `__` is skipped. A sub-folder that is not the folder of a site is listed in `disposition.csv` as "not a shared folder".
+Put the folder of each site into one input folder, one sub-folder per site. A sub-folder holds the shared files, or one folder `output/final_no_phi/` with them, or the same one folder deeper. The name of the sub-folder is free: the site's name is read from its manifest. A folder whose name starts with `.` or `__` is skipped. A sub-folder that is not the folder of a site is listed in `disposition.csv` as "not a shared folder".
 
 Check out the version of the study first: the sites must have run the definitions version of this checkout.
 
@@ -57,8 +57,13 @@ It needs `metafor`. With `bayesmeta` it also checks the Bayesian sensitivity; wi
 | `definitions_pooled.csv` | The same as the first for every definition of the trials (Main and S1 to S14) and every outcome |
 | `known_effect_pooled.csv` | The same for the views of the known-effect test (D-87) |
 | `landmark_pooled.csv` | The same for the episode models from the landmark (D-88) |
+| `flow_pooled.csv` | The four flow diagrams, added up line by line. Where a site hid a count, `n` is empty and `n_shown` is the sum of the other sites. When the steps differ between sites, the file is not made |
+| `delivery_factors_pooled.csv` | The coefficients of Analysis 6: how the patient and the day before go with delivery of a trial |
 | `table1_pooled.csv` | Pooled Table 1: the numbers, a text cell as JAMA prints it, "No. (%)" or "Mean (SD)", and the median with its quartiles. `median_n`, `median_n_sites` and `median_note` say whom the median describes: a site with fewer than 11 patients in a group is not in it |
-| `agreement_pooled.csv` | Agreement of the signature with the flowsheet, one row per definition and metric |
+| `agreement_pooled.csv` | Agreement of the signature with the flowsheet, one row per definition and metric. `n_hospitals_together` counts the hospitals of a site that share one row (choice 35) |
+| `agreement_measures.csv` | Every measure of agreement from the summed days, with a jackknife interval: 16 for each definition |
+| `agreement_by_hospital.csv` | Each percent agreement for every hospital, with its interval |
+| `flowsheet_years_pooled.csv` | The hospitals, hospital-years, hospitalizations, eligible days and trials of the years that chart the trial, beside all years |
 | `delivery_pooled.csv` | The share of eligible days with a trial, one row per trial and definition |
 | `delivery_by_hospital.csv` | The same share for every hospital, with its interval |
 | `vfd_los_pooled.csv` | Median and quartiles of ventilator-free days and ICU stay, by delivery group and for all groups |
@@ -93,7 +98,8 @@ After a site's run, a file may be changed for a good reason. Review the file, th
 
 An empty cell is a count that the site hid: a count of 1 to 10, or a second count that would give the first one back. `NA` is a count that was never known. The script keeps the two apart and never takes either as zero:
 
-- A hospital with a hidden count is in no sum and in no model of that definition. `n_hospitals_left_out` says how many there are.
+- Agreement: the hospitals of a site with a hidden cell are kept as one row together (choice 35).
+- Otherwise a hospital with a hidden count is in no sum and in no model of that definition. `n_hospitals_left_out` says how many there are.
 - A hidden level of Table 1 has a range (choice 23), so the row of the whole study is not lost.
 - Days of ventilation and of stay need no hidden count: the sites send ranges of days with at least 11 patients each (choice 39).
 
@@ -132,7 +138,7 @@ The script pools the log of each SAT and SBT ratio (odds ratio, hazard ratio, su
 13. `EXPECTED_DEFINITIONS_VERSION <- "this checkout"` and `POOL_OTHER_VERSIONS <- FALSE`: the sites must have run the definitions version of the checkout that holds this script (`config/abtrise_params.yaml`). A site with another version, with none, or with a run that was not complete is set aside. CLIF-HROHCA stops when the versions differ; here the other sites are still pooled. `NULL` expects the version of more than half of the sites and stops when there is none.
 14. `ACCEPTED_CHECKSUMS <- character(0)`: a file is used only when its checksum is the one in the site's manifest. Two sites with the same expected files are both set aside.
 15. `PRIMARY_MODELS` and `SECONDARY_MODELS`: the discrete-time and Fine-Gray models of Analysis 3, ventilator-free days among survivors and ICU stay are primary; the Cox model, alive at 28 days and mortality are secondary (D-89). The landmark models are pooled in their own file: whether they become the main episode analysis is the statistician's decision (D-88).
-16. Which models are pooled at all (`MODEL_FILES`): the main models, the four other rules for the end of ventilation, the other definitions of death, complete rows and episode means. Only SAT and SBT terms are pooled, not covariates.
+16. Which models are pooled at all (`MODEL_FILES`): the main models, the four other rules for the end of ventilation, the other definitions of death, complete rows and episode means. Only SAT and SBT terms are pooled, not covariates. The one exception is Analysis 6, where the covariates are the question: which patients get a trial. Its coefficients are pooled one by one, without the Bayesian sensitivity (D-99).
 17. The label "Rate ratio" for the negative binomial models of ventilator-free days and ICU stay. For the zero-truncated model it is the ratio of the means before truncation.
 18. No correction for the number of models and definitions.
 19. A site's numbers must be on the right scale: `log_estimate` is the log of `estimate`, and the limits span at least 1.9 standard errors on each side. A row that fails is "not usable". There is no upper limit, because after Rubin's rules with few copies the factor can be large.
@@ -151,7 +157,7 @@ The script pools the log of each SAT and SBT ratio (odds ratio, hazard ratio, su
 
 The flowsheet is an imperfect reference standard. The script reports positive, negative and overall percent agreement, the predictive values and kappa, and gives the four cells, so that a reader can judge the agreement from several sides (McHugh 2012 [15]; Chen 2009 [16]).
 
-27. **Summed cells.** The cells of the hospitals are added up, and each metric and kappa comes from the sums (`from_summed_cells`; percent, and kappa from -1 to 1). These have no interval of their own.
+27. **Summed cells.** The cells of the hospitals are added up, and each metric and kappa comes from the sums (`from_summed_cells`; percent, and kappa from -1 to 1). `agreement_measures.csv` has these and more with a jackknife interval: each hospital is left out in turn, and the interval is the estimate +/- t(hospitals - 1) * standard error, from `MIN_HOSPITALS_FOR_MODEL` hospitals on. Leaving out whole clusters holds up with few clusters of unequal size (MacKinnon 2023 [25]). In 2,000 made-up studies for each setting, with 5 to 30 very unequal hospitals, it covered the true kappa, F1 score and positive agreement 91% to 94% of the time. Kappa stands beside the prevalence and the positive and negative agreement (Byrt 1993 [26]; Cicchetti 1990 [27]). Gwet's AC1 is not reported: it does not replace kappa (Vach 2023 [28]). The statistician confirms.
 28. **Between hospitals: a binomial mixed model on the counts**, with a random intercept for each hospital of each site (Stijnen 2010 [13]), as 021_vasoactive-epi and CLIF_Proning_ICD10_Validation have it. It needs no correction for a hospital with a share of 0% or 100%. `share_pooled` is the share at a hospital with an average effect, which is not the share of all days. `MIN_HOSPITALS_FOR_MODEL <- 5`: with fewer hospitals the variance between them cannot be estimated, and the row gives the summed counts (choice 31).
 29. **Main interval of that share** (`conf.low`, `conf.high`): on the logit scale, estimate +/- t(hospitals - 1) * Wald standard error * sqrt(hospitals / (hospitals - 1)). **Sensitivity**: the profile likelihood interval (`profile.low`, `profile.high`), which CLIF_Proning_ICD10_Validation uses. No paper was found that tests these intervals for a share with few hospitals, so the choice rests on a simulation of the study team on made-up hospitals, at a nominal 95%. Over 12 settings (5, 10 and 20 hospitals; shares of 0.35 and 0.85; a standard deviation between hospitals of 0.3 and 0.8; 600 runs each) the t interval covered the true share 93% to 97% of the time and the profile likelihood interval 89% to 95%. With 5 hospitals a parametric bootstrap covered 84%, so it is not used. With more than 20 hospitals the intervals are close: this matters mostly for Analysis 2, which fewer hospitals can run. The statistician confirms.
 30. **How much the hospitals differ**: the variance between hospitals on the logit scale (`tau2`), the median odds ratio (Larsen 2005 [14]; Austin 2017 [24]) and the intraclass correlation on the latent scale (Merlo 2006, PMID 16537344). Their limits (`.low`, `.high`) come from the profile likelihood interval of the standard deviation between hospitals, carried through the formulas. A lower limit that the profile cannot find is 0, and 1 for the median odds ratio. In the same simulation that interval covered 88% to 94% with 5 hospitals, 92% to 94% with 10 and 94% to 95% with 20: with fewer than 10 hospitals these limits are somewhat too narrow.
@@ -159,9 +165,9 @@ The flowsheet is an imperfect reference standard. The script reports positive, n
 32. **The days of one patient are taken as independent** everywhere here: in the interval of the summed counts, in the interval of each hospital in the figure, and in the mixed model, where it raises tau-squared, the median odds ratio and the intraclass correlation slightly, more so in small hospitals. Only a site can resample its patients.
 33. **Main: each agreement metric has its own model**, as CLIF_Proning_ICD10_Validation has it; it needs fewer hospitals. **Sensitivity**: positive and negative percent agreement in one model with two hospital effects and their correlation (Reitsma 2005 [18]; columns `bivariate_`), with Wald limits on the logit scale, when at least `MIN_HOSPITALS_FOR_BIVARIATE <- 10` hospitals have days of both kinds.
 34. The hospital is the only level of the model. Hospitals are not nested in sites, and no covariate is in it.
-35. A hospital with a hidden cell is left out of every metric of that definition, and the sums shown are those of the hospitals used.
+35. **Hospitals with a hidden cell are kept.** A site hides a cell of 1 to 10 days, so without these hospitals the results would miss small hospitals and those with few trials. The row of the site less the hospitals that are shown gives their days. They enter as one row, and count as one hospital in the models and in the spread of the hospitals. When the row of the site has a hidden cell too, they are left out of every metric of that definition, and `n_hospitals_left_out` says how many.
 36. The hospital rows of Analysis 2 are compared with the site row for the definitions without a hidden cell. A difference, hospital rows without a site row, a cell that was never known, or a check that fails sets the file aside.
-37. `MIN_DAYS_FOR_RANGE <- 30`: the lowest and highest hospital count hospitals with at least 30 days in the denominator. The model uses every hospital.
+37. `MIN_DAYS_FOR_RANGE <- 30`: the lowest and highest hospital, the median and the quartiles count hospitals with at least 30 days in the denominator. The model uses every hospital.
 38. `DELIVERY_FIGURE_DEFINITION <- "Main"`. S8 has a rate and no model, and is pooled here like the other definitions.
 
 ### Ventilator-free days and ICU stay
@@ -179,22 +185,52 @@ The flowsheet is an imperfect reference standard. The script reports positive, n
 - **The pooled estimate is weighted by precision.** It is not the estimate for an average patient of the consortium.
 - **The sites' own releases are safe.** See the statement at the top.
 
-## The flow diagrams
+## The tables and figures of the paper
 
-The flow diagrams are added up in Python, not here. `code/helper/consort.py` has `pool()`, which adds the site files of one diagram and stops when their steps, parameters or definitions versions differ. Run it once for each of the four diagrams:
+`manuscript.R` makes every table and figure of the paper from the pooled results, in the style of JAMA. It estimates nothing: each number comes from a file of `combine_sites.R` or `second_round.R`.
 
 ```bash
-uv run python code/helper/consort.py <site A>/consort_cohort_<A>.json <site B>/consort_cohort_<B>.json --out <output folder>/flow
-uv run python code/helper/consort.py <site A>/consort_vent_days_<A>.json <site B>/consort_vent_days_<B>.json --out <output folder>/flow
-uv run python code/helper/consort.py <site A>/consort_sat_days_<A>.json <site B>/consort_sat_days_<B>.json --out <output folder>/flow
-uv run python code/helper/consort.py <site A>/consort_sbt_days_<A>.json <site B>/consort_sbt_days_<B>.json --out <output folder>/flow
+Rscript code/coordinating/manuscript.R <output folder of combine_sites.R> [<output folder of second_round.R hospitals>]
 ```
 
-Each writes `consort_<diagram>_<sites>.json` and `.png`.
+It makes two folders inside the first one. They need the packages `flextable` and `officer`, which are in `renv.lock`.
+
+| Folder | What it holds |
+|---|---|
+| `manuscript_tables/` | `main_tables.docx`, `supplement_tables.docx`, each table as CSV, and `results_text.docx`: sentences for the Results section with their numbers |
+| `manuscript_figures/` | Each figure as PDF and PNG, and `figure_legends.docx` |
+
+| Item | Content |
+|---|---|
+| Table 1 | The patients: all, and those eligible for each trial |
+| Table 2 | Agreement of the signature with the flowsheet |
+| Table 3 | The outcomes of patients with and without a trial found |
+| Figure 1 | Flow of hospitalizations and ventilator days |
+| Figure 2 | Delivery in each hospital, adjusted for case mix when the second round is given |
+| eTables 1 and 2 | Why a day is not eligible; every line of Table 1 |
+| eTables 3 and 4 | Patients eligible for an SAT or an SBT, with and without a trial found |
+| eTables 5 and 6 | The hospital-years that chart the trial, beside the others; every measure of agreement |
+| eTables 7 and 8 | Agreement and delivery under each definition of the trials |
+| eTables 9 and 10 | The known-effect test and the models from 48 hours; the checks of the outcome models |
+| eTables 11 to 13 | Heterogeneity; each site left out in turn; quartiles of ventilator-free days and ICU stay |
+| eFigure 1 | Agreement with the flowsheet in each hospital |
+| eFigure 2 | The factors that go with delivery of a trial |
+| The next eFigures | One outcome each, under every definition of the trials |
+| The last eFigures | One primary outcome and trial each, site by site |
+
+**Only these two folders may leave the coordinating center.** A count of 1 to 10 is printed as "<11", and a number that would give it back as "NR" (D-98). A hospital with such a count has no dot in the figure of agreement. Sites and hospitals are numbered. `site_numbers.csv`, which names the sites, stays with the pooled results. Look through both folders before you send them.
+
+Figure 1 and eTable 1 count every ventilator day. All analyses, and so every other item, use ventilator days 1 to 28. The items say so. When the two numbers of eligible days differ by 1 to 10, the script prints `LOOK`: leave one of them out.
+
+An item that cannot be made is named with the reason, and the script then ends with status 2. With two sites, eTable 12 cannot be made.
+
+`results_text.docx` is a start for the authors. It states numbers only. The interpretation belongs in the Discussion.
+
+`tests/test_manuscript.R` checks the numbers of the tables on made-up results.
 
 ## Not possible from the shared files
 
-- **An interval for the agreement and the delivery that respects patients.** The sites resample whole hospitalizations. The coordinating center has one table per hospital.
+- **An interval for the agreement and the delivery that respects patients.** The sites resample whole hospitalizations. The coordinating center has one table per hospital, and the jackknife of choice 27 leaves out whole hospitals.
 - **One model of all patients** (a one-stage analysis), and any model with a covariate that the sites did not fit.
 - **Adjusted delivery between hospitals across sites.** The risk-adjusted rates of Analysis 6 come from each site's own model with its own reference patient, so they cannot be compared between sites. The mixed model here is unadjusted.
 - **A joint test of several coefficients across sites.** `model_vcov_a345.csv` holds the covariances, and nothing here uses them yet.
@@ -254,6 +290,10 @@ The DOI or PubMed ID of each was returned by a literature search, by PubMed, or 
 22. Friede T, et al. Res Synth Methods. 2017;8:79. doi:10.1002/jrsm.1217. PMID 27362487
 23. Daniel R, et al. Biom J. 2021;63:528. doi:10.1002/bimj.201900297. PMID 33314251
 24. Austin PC, Merlo J. Stat Med. 2017;36:3257. doi:10.1002/sim.7336. PMID 28543517. Cited for the median odds ratio only
+25. MacKinnon JG, et al. Fast and reliable jackknife and bootstrap methods for cluster-robust inference. J Appl Econom. 2023. doi:10.1002/jae.2969. Found in a literature search; it is not in PubMed
+26. Byrt T, et al. J Clin Epidemiol. 1993. doi:10.1016/0895-4356(93)90018-v. PMID 8501467
+27. Cicchetti DV, Feinstein AR. J Clin Epidemiol. 1990. doi:10.1016/0895-4356(90)90159-m. PMID 2189948
+28. Vach W, Gerke O. MethodsX. 2023. doi:10.1016/j.mex.2023.102212. PMID 37234937
 
 Reference to be confirmed:
 

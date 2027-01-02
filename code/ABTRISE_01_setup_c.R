@@ -17,7 +17,7 @@
 #     Each re-runs setup fresh to ensure a clean environment.
 #
 # WHAT THIS SCRIPT PRODUCES:
-#   output_phi/results/diagnostics/  death window, time-zero covariates, ICU type coding,
+#   output/intermediate_phi/results/diagnostics/  death window, time-zero covariates, ICU type coding,
 #                         delivered vs never delivered (Table 1b), awakening after an SAT,
 #                         cohort_summary diagnostics, missingness,
 #                         exclusion waterfall, impossible values,
@@ -85,7 +85,7 @@ cat("Site:", site_id, "\n")
 cat("Setup started:", format(Sys.time(), "%Y-%m-%d %H:%M:%S"), "\n\n")
 
 # --- 1.1 Output folder structure ---------------------------------------------
-# out_dir is provided by ABTRISE_config.R (output_phi/results). Step 07 makes output_to_share/ from it.
+# out_dir is provided by ABTRISE_config.R (output/intermediate_phi/results). Step 07 makes output/final_no_phi/ from it.
 
 subdirs <- c(
   "diagnostics",
@@ -144,7 +144,7 @@ for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2027-01-01-rules-9"
+SPEC_VERSION <- "2027-01-02-rules-11"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -1101,7 +1101,8 @@ export_csv(icu_coding, "diagnostics", "icu_type_coding.csv")
 cat("-- 2.8 Flowsheet gate detection\n")
 
 documented_days <- lapply(c(SAT = "SAT", SBT = "SBT"), function(trial) in_documented_years(df_pp, trial))
-export_csv(bind_rows(lapply(names(documented_days), function(trial) documented_years_summary(df_pp, trial))),
+SIGNATURE <- c(SAT = "SAT_delivered_primary", SBT = "SBT_delivered_2min")
+export_csv(bind_rows(lapply(names(SIGNATURE), function(trial) documented_years_summary(df_pp, trial, SIGNATURE[[trial]]))),
            "diagnostics", "flowsheet_documented_years.csv")
 
 site_has_flowsheet <- function(trial) {
@@ -1133,9 +1134,9 @@ cat("\n")
 # Sedation variables from df_hosp: episode-level means (proportion of vent
 #   days with each agent delivered)
 # Outputs:
-#   output_phi/results/diagnostics/table1_cohort_characteristics.csv
-#   output_phi/results/diagnostics/table1_cohort_characteristics.html -- formatted for review
-#   output_phi/results/diagnostics/table1_pooling.csv -- the same variables and groups in numbers, for pooling (D-91)
+#   output/intermediate_phi/results/diagnostics/table1_cohort_characteristics.csv
+#   output/intermediate_phi/results/diagnostics/table1_cohort_characteristics.html -- formatted for review
+#   output/intermediate_phi/results/diagnostics/table1_pooling.csv -- the same variables and groups in numbers, for pooling (D-91)
 
 cat("-- 2.10 Table 1: Analytic cohort characteristics\n")
 
@@ -1754,6 +1755,9 @@ t1_for_pooling <- function(d) {
 }
 t1_groups <- lapply(list(Overall = d_all, `SAT-Eligible` = d_sat, `SBT-Eligible` = d_sbt, `Either-Eligible` = d_either),
                     t1_for_pooling)
+# The eligible patients again, in two parts: the signature found the trial on at least one eligible day, or on none (D-99).
+t1_by_trial <- c(split_by_trial(t1_groups[["SAT-Eligible"]], "SAT_prop_final_primary", "SAT"),
+                 split_by_trial(t1_groups[["SBT-Eligible"]], "SBT_prop_final_2min", "SBT"))
 t1_variables <- TABLE1_ROWS %>%
   transmute(variable, kind = if_else(is.na(level), "continuous", "categorical"), column) %>%
   distinct() %>%
@@ -1764,8 +1768,8 @@ t1_text_rows <- trimws(t1_rows$Variable[startsWith(t1_rows$Variable, "  ")])
 stopifnot(identical(t1_text_rows, TABLE1_ROWS$text_row),
           identical(names(t1_rows)[-1], paste0(names(t1_groups), " (N=", vapply(t1_groups, nrow, 0L), ")")))
 
-export_csv(table1_pooling(t1_groups, t1_variables), "diagnostics", "table1_pooling.csv")
-export_csv(table1_ranges(t1_groups, t1_variables), "diagnostics", "table1_ranges.csv")
+export_csv(table1_pooling(c(t1_groups, t1_by_trial), t1_variables), "diagnostics", "table1_pooling.csv")
+export_csv(table1_ranges(c(t1_groups, t1_by_trial), t1_variables), "diagnostics", "table1_ranges.csv")
 
 # --- SA: Table 1 split by age group (<65 vs >=65) ----------------------------
 cat("-- 2.10b Table 1 by age group (sensitivity analysis)\n")

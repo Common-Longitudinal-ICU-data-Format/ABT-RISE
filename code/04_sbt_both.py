@@ -24,10 +24,10 @@ def _():
     from helper import cohort as cohort_rules
     from helper import consort, reports, trials, versions
     from helper import sbt as rules
-    from helper.params import RESULTS, ROOT, load_params, load_site_config
+    from helper.params import PHI, RESULTS, load_params, load_site_config
 
     P = load_params()
-    SITE, PHI = load_site_config()["site_name"], ROOT / "output_phi"
+    SITE = load_site_config()["site_name"]
     (RESULTS / "sbt_both_stabilities").mkdir(parents=True, exist_ok=True)
     return (
         P,
@@ -91,7 +91,7 @@ def _(P, PHI, assessments, icu_days, pl, rules, trials, versions, wide, wide_6h)
         .drop("episode_end").sort("hospitalization_id", "icu_day")
     )
     assert sbt_days["hosp_id_icu_day"].is_unique().all() and sbt_days.height == icu_days.height, "one row per ICU day"
-    # C11: R reads the day-level file from output_phi/analysis
+    # C11: R reads the day-level file from output/intermediate_phi/analysis
     for _folder in (PHI / "sbt_both_stabilities", PHI / "analysis" / "sbt_both_stabilities"):
         _folder.mkdir(parents=True, exist_ok=True)
         versions.write(sbt_days, _folder / "sbt_day_level.parquet", P)
@@ -124,7 +124,7 @@ def _(P, RESULTS, SITE, cohort, cohort_rules, consort, json, pl, reports, rules,
                "pressure support the patient is taken to be on "
                + ("CPAP." if P("sbt.blank_ps_is_cpap") else "a support that is not known.")],
     )
-    print(f"CONSORT: {consort.save(_doc, RESULTS)}")
+    print(f"CONSORT: {consort.save(_doc, RESULTS / 'flow_diagrams')}")
 
     _vent = sbt_days.filter("is_vent_day")
     _table, _raw = reports.table1(_vent, cohort, {

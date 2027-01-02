@@ -1,6 +1,6 @@
 # What changed in the R code since commit 0882f68, and where we need your advice
 
-For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-9`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
+For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-02-rules-11`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
 
 ## Start here
 
@@ -296,7 +296,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
     - **Literature: advises a change in both.** *Days after the outcome.* An exposure built from information after the start of follow-up creates bias (Hernán 2016, Hernán 2024, Fu 2026). Competing risks can make it worse, and leaving out the early time does not fully repair it (Yang 2024). A proportion over the whole ventilation is such an exposure. It also depends on how long the patient was ventilated. In a simulation, exposure over the whole period was biased, and time-varying, landmark and clone-censor-weight methods were not (Duchesneau 2022). An ICU simulation found that a standard Cox model favours the treatment and that logistic regression may be biased too (Jones 2016). Stopping at day 28 is better than now, but does not solve it. The Fine-Gray model cannot simply take a daily exposure instead (Austin 2019). Section 4.7 already has landmark exposures. That model would need the severity covariates. **(2027-01-01)** Section 5.L has them: it fits the plan's episode models from the landmark, with the covariates at time zero (D-88). *Less than one ICU day.* Selecting patients because they survived long enough is selection bias (Yang 2024). We advise (b).
 
 23. **Which hospital-years enter A2 (new).**
-    - Now: a hospital-year is in when at least 10% of its hospitalizations have any field of the trial charted on a ventilator day (D-61). The log asks you to confirm three choices: the year is that of the intubation, any field counts (a screen too), and the agreement in A6 uses the same days. SAT and SBT are judged apart. Days without a hospital are left out, because they belong to no hospital-year. A site that names no hospital at all counts as one hospital.
+    - Now: a hospital-year is in when at least 50% of its hospitalizations have any field of the trial charted on a ventilator day, and at least 10% of its eligible hospitalizations have a delivery field charted on an eligible day, with any answer (D-100, updated 2027-01-01). The broader sensitivity (2S22/2S23) lowers overall charting to 10% while keeping the 10% eligible-hospitalization delivery floor. The year is that of the intubation; a screen counts toward the overall percentage, but screens alone (or stray delivery rows below 10%) do not qualify; and the agreement in A6 uses the same days. SAT and SBT are judged apart. Days without a hospital are left out, because they belong to no hospital-year. A site that names no hospital at all counts as one hospital.
     - Also open: there is no minimum number of hospitalizations in a year. At a site that shifts the dates of each patient, the year is not a real year, so the rule sorts patients by chance there. Options for such a site: (a) as now; (b) judge the hospital as a whole.
     - **Literature: no limit found.** No paper in our search gives 10% or any other limit. Checking only some records can bias sensitivity and specificity strongly (Bhasin 2024). A hospital that never charts gives no information on agreement, so a rate of 0 should not enter it. This supports the same rule in A6.
 
@@ -311,7 +311,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 
 25. **What the coordinating center reads.**
     - **(2027-01-01)** A draft of a coordinating center script is now in `code/coordinating/` (section 2.13, item M11). Its setting for the version is `EXPECTED_DEFINITIONS_VERSION`.
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-9` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-02-rules-11` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
     - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT`, `3S12_hours_added_up`, `3S13_carry_6h` and `3S14_nee_01_SBT` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT`, `2S18_hours_added_up_SBT`, `2S19_carry_6h_SAT`, `2S20_carry_6h_SBT` and `2S21_nee_01_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
     - **(2027-01-01)** Two more new files, from the proposed additions of section 2.10: `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/` (section 3.K, D-87) and `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/` (section 5.L, D-88).
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
@@ -409,7 +409,7 @@ Words used below:
 | A4, A5 | **(new)** When `glm.nb` fails in a model without the hospital term and quasi-Poisson replaces it, the log line and `warnings` say on how many copies it failed and what it reported | Before, the second fit replaced the messages of the first, so the reason was lost | `fit_model()` in `models.R` | Choice | M4 in section 1.0 |
 | A3 Fine-Gray, A4, A5 | **(2027-01-01)** The episode models are fitted again from the landmark: the patients still on the first ventilation at 48 hours, with the trials counted up to then (section 2.10) | D-88. The proportion over the whole ventilation is known only when the ventilation is over | Section 5.L of script 345, `at_landmark()` in `outcomes.R` | Proposal | M1 |
 | A4 part 1, A5 mortality | **(2027-01-01)** Mortality is reported as a secondary outcome. The models are unchanged | D-89. The trials do not support mortality as a reliable known effect | Labels and text only | PI decision | None |
-| All | The specification version is `2027-01-01-rules-9` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
+| All | The specification version is `2027-01-02-rules-11` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
 
@@ -531,6 +531,8 @@ The three models now:
 | What changed | Why | Where | Kind | Question |
 |---|---|---|---|---|
 | **(new)** Only hospital-years in which at least 10% of the hospitalizations have any field of the trial charted on a ventilator day. SAT and SBT apart, year of the intubation. `flowsheet_documented_years.csv` counts the years and hospitalizations that stay, and the hospitalizations without a hospital | D-61. In the other years an empty chart says nothing about the care | `hospital_years()` and `in_documented_years()` in `flowsheet.R`, script 01 | Choice | 23 |
+| **(2027-01-01)** A delivery field must be charted on an eligible day of the hospital-year, with any answer. `flowsheet_documented_years.csv` also has a row for each hospital, the eligible days and the trials found | D-100. A hospital that charts only screens entered as one in which no trial was ever done | `hospital_years()` and `documented_years_summary()` in `flowsheet.R`. Test: `test_outcomes.R` | Choice | 23 |
+| **(2027-01-01)** 2S22 and 2S23, hospital-years in which at least 10% of hospitalizations have the trial charted (broader sensitivity to the 50% primary gate; both require >=10% of eligible hospitalizations with a delivery field) | D-100 (updated 2027-01-01). No paper sets a standard threshold | Script 02 | Choice | 23 |
 | A site is in when a delivery field is charted on an eligible day of those years. Before, it needed at least one charted delivery | MV r33-34. A site that charts only "No" was left out | `site_has_flowsheet()` in script 01 | Correction | None |
 | The script runs at a site without flowsheets. Before, it stopped with an error | OV r3 | Script 02 | Correction | None |
 | No confidence interval below 20 eligible days or 5 hospitalizations. The reason is in `bootstrap_note` | The old script announced this rule but did not apply it | Script 02 | Correction | None |
@@ -734,7 +736,7 @@ PI decisions of 2027-01-01 (D-93 to D-96). They had to come before the other sit
 
 | Change | Where | What you see |
 |---|---|---|
-| The R scripts write to `output_phi/results/`, which stays at the site. Step 07 makes `output_to_share/` from it | `out_dir` in `ABTRISE_config.R`; `code/07_share.py`, `code/helper/disclosure.py` | In the shared files an empty cell is hidden, and `NA` was never known. PNG files and the text versions of Table 1 stay at the site. `n.event` is gone from the cumulative incidence files |
+| The R scripts write to `output/intermediate_phi/results/`, which stays at the site. Step 07 makes `output/final_no_phi/` from it | `out_dir` in `ABTRISE_config.R`; `code/07_share.py`, `code/helper/disclosure.py` | In the shared files an empty cell is hidden, and `NA` was never known. PNG files and the text versions of Table 1 stay at the site. `n.event` is gone from the cumulative incidence files |
 | `ABTRISE_run_all.R` writes `run_status.json`. The manifest comes from step 07 | End of `ABTRISE_run_all.R` | A run with a failed script gives no folder to share. The manifest has the new columns `run_status` and `uncommitted_changes` |
 | Counts in ranges | `range_grid()`, `count_in_ranges()` and `counts_by_group()` in `outcomes.R`, in place of `counts_by_value()` | `A4_vfd_counts.csv` and `A5_los_counts.csv` have the columns `group`, `from`, `to`, `n`. `to` is empty for an open range. Sites have different ranges, because small neighbours are merged |
 | Table 1 in ranges, and who the patients are | `table1_ranges()` and `TABLE1_GRIDS` in `site_summaries.R`; `TABLE1_PEOPLE` in script 01 | New file `diagnostics/table1_ranges.csv`. New rows Race, Ethnicity and Preferred language in `table1_pooling.csv`. No model uses them |
@@ -752,13 +754,44 @@ PI decision of 2027-01-01 (D-97), after the method of the CLIF proning study. It
 | Step | Who | Command | Result |
 |---|---|---|---|
 | 1 | Coordinating center, after the first run | `Rscript code/coordinating/second_round.R coefficients <sites> <new folder>` | `global_coefficients.csv`, one set of coefficients for the SAT and one for the SBT. Send it to every site. It is a result of the study: never commit it |
-| 2 | Each site | `Rscript --vanilla code/ABTRISE_second_round.R <file>`, then `uv run python code/08_share_second_round.py` | `output_to_share_second_round/`: for each hospital the eligible days, the trials and the expected rate |
+| 2 | Each site | `Rscript --vanilla code/ABTRISE_second_round.R <file>`, then `uv run python code/08_share_second_round.py` | `output/final_no_phi_second_round/`: for each hospital the eligible days, the trials and the expected rate |
 | 3 | Coordinating center | `Rscript code/coordinating/second_round.R hospitals <sites> <new folder>` | `hospital_variation_adjusted.csv`, `hospitals_adjusted.csv` and a figure |
 
 - **Where the calculations are:** `code/helper/second_round.R` for a site, `code/coordinating/second_round_model.R` for the coordinating center.
 - **What it assumes:** the days of one patient are independent, as in the other hospital models. A covariate that no site could estimate has the coefficient 0.
 - **For you:** (a) the last model is fitted by maximum likelihood. The proning study uses Stan with weakly informative priors. With more than 20 hospitals the two should be close. Which do you want? (b) Should this comparison, or the adjusted rates with one reference patient (D-96), be the one in the paper? (c) The comment of section 6.3 of script 06 says that the hospital summary with mean covariates is for a pooled model. This round does the same with the patients themselves. Is the hospital summary still needed?
 - **Test:** `tests/test_second_round.R`, against one model on all made-up days of 12 sites together.
+
+### 2.16 The output folders, and the tables and figures of the paper (2027-01-01)
+
+PI decision of 2027-01-01 (D-99). No model and no definition changed.
+
+| Change | Where | What you see |
+|---|---|---|
+| The folders of the CLIF project template | `out_dir` in `ABTRISE_config.R` | `output/intermediate_phi/` and `output/final_no_phi/`. [output/README.md](../output/README.md) lists every shared file and its use in the paper |
+| Patients with and without a trial found | `split_by_trial()` in `site_summaries.R`, called in script 01 | Four more groups in `table1_pooling.csv` and `table1_ranges.csv`: `SAT-Found`, `SAT-Not found`, `SBT-Found`, `SBT-Not found`. The two groups of a trial add up to its eligible patients |
+| The flow diagrams are pooled | `pool_flow()` in `pooling.R` | `flow_pooled.csv` |
+| The factors that go with delivery are pooled | `pool_delivery_factors()` in `combine_sites.R` | `delivery_factors_pooled.csv`, from `A6_SAT_glmm_coefs.csv` and `A6_SBT_glmm_coefs.csv` |
+| The tables, figures and Results sentences of the paper | `manuscript.R`, `paper_tables.R` and `results_text.R` in `code/coordinating/` | Word, CSV, PDF and PNG files. [The list](../code/coordinating/README.md#the-tables-and-figures-of-the-paper) |
+
+- **For you:** (a) the table of patients with and without a trial found is a description. It has no test, because a longer ventilation gives more days on which a trial can be found. Should it stay in the supplement? (b) Each coefficient of Analysis 6 is pooled on its own, like the outcome models. The second round pools them together with their covariances. Is the simpler way enough for a figure? (c) The F1 score stands beside positive and negative agreement in Table 2. It ignores the days without a trial in both sources.
+- **Tests:** `tests/test_manuscript.R`, and new parts of `tests/test_site_summaries.R` and `tests/test_coordinating.R`.
+
+### 2.17 Table 2, the agreement with the flowsheet (2027-01-01)
+
+PI decision of 2027-01-01 (D-100). The metrics of a site and their bootstrap intervals are computed as before. Which hospital-years enter is stricter, so **every site runs again**, and the version is `2027-01-02-rules-11`.
+
+| Change | Where | What you see |
+|---|---|---|
+| A hospital-year needs a delivery field charted on an eligible day | `hospital_years()` in `flowsheet.R` | Section 2.6 and question 23 |
+| Hospitals with a hidden cell stay in the results | `hidden_hospitals_together()` in `pooling.R` | `n_hospitals_together` in `agreement_pooled.csv`. Before, a hospital with a cell of 1 to 10 days was left out |
+| All measures of agreement, with an interval | `pool_agreement_measures()` in `pooling.R` | `agreement_measures.csv`: 16 measures for each definition |
+| The hospitals one by one | `pool_the_agreement()` in `combine_sites.R` | `agreement_by_hospital.csv`, and the median and quartiles in `agreement_pooled.csv` |
+| The hospital-years that were used, beside the others | `pool_documented_years()` in `pooling.R` | `flowsheet_years_pooled.csv` |
+| Table 2, two tables of the supplement and a figure | `paper_tables.R` and `manuscript.R` | Table 2, eTable 5, eTable 6 and eFigure 1 |
+
+- **For you:** (a) question 23. (b) The interval of κ, F1 and the other measures from the summed days is a jackknife over the hospitals with Student's t. In 2,000 made-up studies for each setting, with 5 to 30 very unequal hospitals, it covered the true value 91% to 94% of the time, and a normal interval 81% to 92%. Is that enough, or do you prefer another interval? (c) The percents of agreement come from a model of the hospitals, as before. They describe a hospital with an average effect, so they can differ from the share of the days in the same table. A footnote says so. (d) The prevalence-adjusted κ (PABAK) is in the supplement only.
+- **Tests:** new parts of `tests/test_outcomes.R`, `tests/test_coordinating.R` and `tests/test_manuscript.R`.
 
 ## 3. How the shared functions work
 

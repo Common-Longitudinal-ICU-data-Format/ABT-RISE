@@ -206,6 +206,15 @@ for (i in seq_len(nrow(TABLE1_ROWS))) for (g in seq_along(t1_groups)) {
              else paste0(row$n, " (", one_decimal(100 * row$n / row$n_group), "%)")
   stopifnot(row$n_group == sizes[[g]], identical(as_text, text[[g + 1]][i]))
 }
+# The eligible patients by whether the signature found the trial: two groups that add up to the eligible patients, level by level.
+# An eligible patient whose share is not known has no trial found.
+parts <- from_script("t1_by_trial")
+split <- table1_pooling(c(t1_groups, parts), variables)
+in_group <- function(group) split[split$group == group & split$kind == "categorical", ]$n
+stopifnot(identical(names(parts), c("SAT-Found", "SAT-Not found", "SBT-Found", "SBT-Not found")),
+          nrow(parts[["SAT-Found"]]) == sum(d_sat$SAT_prop_final_primary > 0, na.rm = TRUE),
+          all(in_group("SAT-Found") + in_group("SAT-Not found") == in_group("SAT-Eligible")),
+          all(in_group("SBT-Found") + in_group("SBT-Not found") == in_group("SBT-Eligible")))
 # The levels that the text table does not show are there too: the other sex, the other hospital type, No.
 stopifnot(pooled_row(pooled, "Sex", "Overall", "Female")$n == sum(df_t1$sex == "Female", na.rm = TRUE),
           pooled_row(pooled, "Sex", "Overall", "Female")$n_missing == 15,

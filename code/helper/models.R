@@ -394,13 +394,14 @@ same_categories <- function(copies, covariates) {
 
 # The category every other one is compared with, for the record. Without a dropped indicator the ICU types are
 # compared with medical units. A dropped type joins the reference, and at a site without medical units it is the reference.
+# Record icu_type whenever ICU adjustment was requested (`requested`), including when every ICU indicator was dropped (S5).
 # data holds the rows of all copies: an imputed type can be in the reference of one copy only.
-reference_levels <- function(covariates, data) {
+reference_levels <- function(covariates, data, requested = covariates) {
   categories <- covariates[vapply(data[covariates], function(v) is.factor(v) || is.character(v), logical(1))]
   levels <- vapply(categories, function(name) levels(factor(data[[name]]))[1], character(1))
   indicators <- covariates[startsWith(covariates, "icu_")]
-  if (length(indicators)) {
-    others <- data[rowSums(data[indicators]) == 0, , drop = FALSE]
+  if (any(startsWith(requested, "icu_"))) {
+    others <- if (length(indicators)) data[rowSums(data[indicators]) == 0, , drop = FALSE] else data
     types <- if (is.null(others$icu_type)) "medical" else intersect(ICU_TYPES, as.character(others$icu_type))
     levels <- c(levels, icu_type = paste(types, collapse = "+"))
   }
@@ -692,7 +693,7 @@ fit_model <- function(name, kind, outcome, exposures, covariates, data, response
       covariates_requested = paste(covariates, collapse = "; "), covariates_used = paste(used, collapse = "; "),
       covariates_dropped = paste(setdiff(covariates, used), collapse = "; "),
       not_estimable = paste(names(unknown), collapse = "; "),
-      reference_levels = reference_levels(used, bind_rows(lapply(copies, select, any_of(c(used, "icu_type"))))), family = unname(FAMILY[kind]), estimator = result$estimator,
+      reference_levels = reference_levels(used, bind_rows(lapply(copies, select, any_of(c(used, "icu_type")))), requested = covariates), family = unname(FAMILY[kind]), estimator = result$estimator,
       random_effects = if (is.null(cluster)) "none" else cluster, se_method = "model-based",
       missing_data = if (length(copies) > 1) "multiple imputation" else "complete rows", n_copies = length(copies),
       n_copies_fitted = n_fitted, n_rows = nrow(d),

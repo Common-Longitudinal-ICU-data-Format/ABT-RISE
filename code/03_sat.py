@@ -21,10 +21,10 @@ def _():
     from helper import cohort as cohort_rules
     from helper import consort, reports, sofa, trials, versions
     from helper import sat as rules
-    from helper.params import RESULTS, ROOT, load_params, load_site_config
+    from helper.params import PHI, RESULTS, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
-    SITE, PHI = cfg["site_name"], ROOT / "output_phi"
+    SITE = cfg["site_name"]
     (RESULTS / "sat_standard").mkdir(parents=True, exist_ok=True)
     return (
         P,
@@ -109,7 +109,7 @@ def _(P, PHI, pl, sat, sofa, trials, versions, wide):
         .drop("episode_end", "extubation_time").sort(_key)
     )
     assert sat_days["hosp_id_icu_day"].is_unique().all() and sat_days.height == sat.height, "one row per ICU day"
-    # C11: R reads the day-level file from output_phi/analysis
+    # C11: R reads the day-level file from output/intermediate_phi/analysis
     for _folder in (PHI / "sat_standard", PHI / "analysis" / "sat_standard"):
         _folder.mkdir(parents=True, exist_ok=True)
         versions.write(sat_days, _folder / "sat_day_level.parquet", P)
@@ -129,7 +129,7 @@ def _(P, RESULTS, SITE, cohort, cohort_rules, consort, json, pl, reports, rules,
                f"Conditions: invasive ventilation, continuous sedative or opioid, no paralytic, between "
                f"{P('night_window.start_hour'):02d}:00 and {P('night_window.end_hour'):02d}:00."],
     )
-    print(f"CONSORT: {consort.save(_doc, RESULTS)}")
+    print(f"CONSORT: {consort.save(_doc, RESULTS / 'flow_diagrams')}")
 
     _vent = sat_days.filter("is_vent_day")
     _table, _raw = reports.table1(_vent, cohort, {

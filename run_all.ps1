@@ -129,7 +129,7 @@ if ($RAvailable) {
     Write-Log "    1. Start a new R session in RStudio."
     Write-Log "    2. Run:  setwd(`"$($ProjectRoot -replace '\\', '/')`")"
     Write-Log "    3. Run:  source(`"code/ABTRISE_run_all.R`")"
-    Write-Log "    4. Then, in this terminal:  uv run python code/07_share.py   (makes output_to_share/)"
+    Write-Log "    4. Then, in this terminal:  uv run python code/07_share.py   (makes output/final_no_phi/)"
     Write-Log ""
     Write-Log "  That single source() will run all four analysis scripts in order:"
     Write-Log "    - code/ABTRISE_01_setup_c.R          (auto-sourced by the next three)"

@@ -12,12 +12,14 @@
 #
 # ANALYSIS 2 DESIGN NOTES:
 #   - Denominator: eligible days only (SAT_eligible==1 / SBT_eligible==1)
-#   - Only hospital-years in which at least 10% of hospitalizations have the trial charted (documented_days, D-61)
+#   - Only hospital-years in which at least 10% of hospitalizations have the trial charted, and a delivery
+#     field is charted (documented_days, D-61 and D-100)
 #   - Bootstrap: BCa, hospitalization-level clustering, B = 10,000
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
 #   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
-#     2S7 to 2S21 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
+#     2S7 to 2S21 the other definitions (docs/outcomes.md), 2S22/2S23 hospital-years with at least 10% charted (broader sensitivity),
+#     2G patients ventilated for at least 24 h
 #   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
 #
 # WHY, WITH SOURCES (PMID): code/helper/agreement.R. The flowsheet is the reference because it is what a
@@ -50,10 +52,16 @@ a2_age_results <- NULL
 a2_age_cm <- NULL
 a2_age_boot <- NULL
 
-# Gate check -- skip entire section if no flowsheet data at this site
-if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
+# Evaluate the broader 10% charting sensitivity (2S22/2S23) independently of the 50% primary gate (S4).
+broader_documented_days <- lapply(c(SAT = "SAT", SBT = "SBT"), function(trial) in_documented_years(df_pp, trial, min_pct = 10))
+site_has_broader_sat <- any(is_charted(filter(broader_documented_days$SAT, SAT_eligible == 1), "SAT", DELIVERY_FIELDS))
+site_has_broader_sbt <- any(is_charted(filter(broader_documented_days$SBT, SBT_eligible == 1), "SBT", DELIVERY_FIELDS))
+any_a2_flowsheet <- site_has_flowsheet_sat || site_has_flowsheet_sbt || site_has_broader_sat || site_has_broader_sbt
+
+# Gate check -- skip entire section if no flowsheet data meets either the 50% primary or 10% broader gate
+if (!any_a2_flowsheet) {
   cat("SKIP: No flowsheet data detected at this site (site_has_flowsheet_sat = FALSE,\n")
-  cat("  site_has_flowsheet_sbt = FALSE). Analysis 2 not run.\n")
+  cat("  site_has_flowsheet_sbt = FALSE, 10% broader gate FALSE). Analysis 2 not run.\n")
   cat("  Placeholder output files will NOT be created -- CC expects no A2 outputs\n")
   cat("  from this site.\n\n")
 } else {
@@ -387,7 +395,10 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   # The runs that need the raw flowsheet fields of File 1.
   #   2S3/2S4: the reference also counts a day on which only the screen was charted (internal QC)
   #   2S5/2S6: only days with a delivery field charted. An empty day counts as "not delivered" in the
-  #            main analysis, which can flatter the agreement (Begg & Greenes 1983)
+  #            main analysis, which can flatter the agreement (Begg & Greenes 1983). The positive percent agreement
+  #            is the same as in the main analysis: a day with a charted trial is always a charted day
+  #   2S22/2S23: broader sensitivity using hospital-years with >=10% overall charting (and >=10% eligible hospitalizations
+  #              with a delivery entry), evaluated independently of the 50% primary gate (D-100, S4)
   TRIALS <- list(
     SAT = list(run = site_has_flowsheet_sat, delivered = "SAT_delivered_primary", union = "2S3_screen_union_SAT", charted = "2S5_charted_days_SAT"),
     SBT = list(run = site_has_flowsheet_sbt, delivered = "SBT_delivered_2min", union = "2S4_screen_union_SBT", charted = "2S6_charted_days_SBT")
@@ -402,6 +413,17 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     sens_list[[run$union]] <- run_a2_analysis(trial, paste0(trial, "_screen_union"), run$delivered, eligible, run$union, df_fs)
     sens_list[[run$charted]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$charted,
                                                 df_fs[df_fs[[paste0(trial, "_delivery_charted")]], ])
+  }
+
+  BROADER_TRIALS <- list(
+    SAT = list(run = site_has_broader_sat, delivered = "SAT_delivered_primary", label = "2S22_10pct_charted_SAT"),
+    SBT = list(run = site_has_broader_sbt, delivered = "SBT_delivered_2min",    label = "2S23_10pct_charted_SBT")
+  )
+  for (trial in names(BROADER_TRIALS)) {
+    run <- BROADER_TRIALS[[trial]]
+    if (!run$run) next
+    sens_list[[run$label]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered,
+                                              paste0(trial, "_eligible"), run$label, broader_documented_days[[trial]])
   }
 
   if (length(sens_list) > 0) {
@@ -419,25 +441,27 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   # ---------------------------------------------------------------------------
 
   # Coverage is about every ventilator day, also in the hospital-years that Analysis 2 leaves out.
-  export_csv(bind_rows(lapply(names(TRIALS), function(trial) flowsheet_coverage(add_flowsheet_columns(df_pp, trial), trial))),
-             "A2_criterion/models", "A2_flowsheet_coverage.csv")
-  export_csv(bind_rows(lapply(names(TRIALS), function(trial) multiplicity(flowsheet_days[[trial]], trial, TRIALS[[trial]]$delivered))),
-             "A2_criterion/models", "A2_multiplicity_assessment.csv")
+  if (length(TRIALS) > 0) {
+    export_csv(bind_rows(lapply(names(TRIALS), function(trial) flowsheet_coverage(add_flowsheet_columns(df_pp, trial), trial))),
+               "A2_criterion/models", "A2_flowsheet_coverage.csv")
+    export_csv(bind_rows(lapply(names(TRIALS), function(trial) multiplicity(flowsheet_days[[trial]], trial, TRIALS[[trial]]$delivered))),
+               "A2_criterion/models", "A2_multiplicity_assessment.csv")
 
-  # Point estimates only: all patients against those ventilated for at least 24 h.
-  ventilated_24h <- df_hosp$hospitalization_id[which(df_hosp$index_imv_hours >= 24)]
-  metrics_of <- function(days, trial) {
-    eligible <- days[which(days[[paste0(trial, "_eligible")]] == 1), ]
-    unlist(compute_a2_metrics(eligible[[paste0("flowsheet_", trial)]], eligible[[TRIALS[[trial]]$delivered]]))
+    # Point estimates only: all patients against those ventilated for at least 24 h.
+    ventilated_24h <- df_hosp$hospitalization_id[which(df_hosp$index_imv_hours >= 24)]
+    metrics_of <- function(days, trial) {
+      eligible <- days[which(days[[paste0(trial, "_eligible")]] == 1), ]
+      unlist(compute_a2_metrics(eligible[[paste0("flowsheet_", trial)]], eligible[[TRIALS[[trial]]$delivered]]))
+    }
+    gate <- bind_rows(lapply(names(TRIALS), function(trial) {
+      everyone <- metrics_of(flowsheet_days[[trial]], trial)
+      longer   <- metrics_of(filter(flowsheet_days[[trial]], hospitalization_id %in% ventilated_24h), trial)
+      tibble(trial = trial, metric = names(everyone), all_patients = everyone, ventilated_24h = longer)
+    }))
+    export_csv(gate, "A2_criterion/models", "A2_cohort_gate_sensitivity_wide.csv")
+    export_csv(transmute(gate, trial, metric, delta = ventilated_24h - all_patients),
+               "A2_criterion/models", "A2_cohort_gate_sensitivity_delta.csv")
   }
-  gate <- bind_rows(lapply(names(TRIALS), function(trial) {
-    everyone <- metrics_of(flowsheet_days[[trial]], trial)
-    longer   <- metrics_of(filter(flowsheet_days[[trial]], hospitalization_id %in% ventilated_24h), trial)
-    tibble(trial = trial, metric = names(everyone), all_patients = everyone, ventilated_24h = longer)
-  }))
-  export_csv(gate, "A2_criterion/models", "A2_cohort_gate_sensitivity_wide.csv")
-  export_csv(transmute(gate, trial, metric, delta = ventilated_24h - all_patients),
-             "A2_criterion/models", "A2_cohort_gate_sensitivity_delta.csv")
 
   # ---------------------------------------------------------------------------
   # 2.A AGE-STRATIFIED CRITERION VALIDITY
@@ -507,10 +531,12 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   if (!is.null(a2_sbt_results))
     plot_data_list[["sbt_primary"]] <- a2_sbt_results %>%
     mutate(run_type = "primary")
-  if (!is.null(a2_sens_results))
-    plot_data_list[["sensitivity"]] <- a2_sens_results %>%
-    filter(sensitivity_label %in% c("2S1_modified_SAT", "2S2_5min_SBT")) %>%
-    mutate(run_type = "sensitivity")
+  if (!is.null(a2_sens_results)) {
+    sens_plot <- a2_sens_results %>%
+      filter(sensitivity_label %in% c("2S1_modified_SAT", "2S2_5min_SBT")) %>%
+      mutate(run_type = "sensitivity")
+    if (nrow(sens_plot) > 0) plot_data_list[["sensitivity"]] <- sens_plot
+  }
   
   if (length(plot_data_list) > 0) {
     
@@ -599,7 +625,7 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   age_metric_labels <- c(sensitivity = "Sensitivity", specificity = "Specificity",
                          PPV = "PPV", NPV = "NPV",
                          kappa = "Cohen's Kappa", MCC = "MCC")
-  if (!is.null(a2_age_results)) 
+  if (!is.null(a2_age_results)) {
     # Pull full-cohort primary estimates to display alongside age groups so
     # readers can see how each stratum compares to the overall result.
     age_primary_rows <- bind_rows(
@@ -609,75 +635,76 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
         a2_sbt_results %>% filter(sensitivity_label == "primary") else NULL
     ) %>% mutate(age_group_label = "Overall (full cohort)")
   
-  plot_data_age <- bind_rows(
-    age_primary_rows %>% rename(age_group_label_tmp = age_group_label),
-    a2_age_results %>% mutate(age_group_label_tmp = case_when(
-      sensitivity_label == "age_lt65" ~ "Age < 65",
-      sensitivity_label == "age_ge65" ~ "Age \u2265 65",
-      TRUE ~ sensitivity_label
-    ))
-  ) %>%
-    filter(metric %in% age_metric_order) %>%
-    mutate(
-      metric_f  = factor(metric, levels = rev(age_metric_order),
-                         labels = rev(age_metric_labels[age_metric_order])),
-      trial_f   = factor(trial, levels = c("SAT", "SBT")),
-      age_group = factor(age_group_label_tmp,
-                         levels = c("Overall (full cohort)",
-                                    "Age < 65", "Age \u2265 65"))
-    )
-  panels_age <- unique(as.character(plot_data_age$trial_f))
+    plot_data_age <- bind_rows(
+      age_primary_rows %>% rename(age_group_label_tmp = age_group_label),
+      a2_age_results %>% mutate(age_group_label_tmp = case_when(
+        sensitivity_label == "age_lt65" ~ "Age < 65",
+        sensitivity_label == "age_ge65" ~ "Age \u2265 65",
+        TRUE ~ sensitivity_label
+      ))
+    ) %>%
+      filter(metric %in% age_metric_order) %>%
+      mutate(
+        metric_f  = factor(metric, levels = rev(age_metric_order),
+                           labels = rev(age_metric_labels[age_metric_order])),
+        trial_f   = factor(trial, levels = c("SAT", "SBT")),
+        age_group = factor(age_group_label_tmp,
+                           levels = c("Overall (full cohort)",
+                                      "Age < 65", "Age \u2265 65"))
+      )
+    panels_age <- unique(as.character(plot_data_age$trial_f))
   
-  fig_list_age <- purrr::map(panels_age, function(tr) {
-    pd <- plot_data_age %>% filter(trial == tr)
-    ggplot(pd, aes(x = estimate, xmin = ci_lo, xmax = ci_hi,
-                   y = metric_f, color = age_group)) +
-      geom_vline(xintercept = c(0.8, 0.9), linetype = "dotted",
-                 color = "gray70", linewidth = 0.4) +
-      geom_errorbarh(height = 0.25, linewidth = 0.7,
-                     position = position_dodge(width = 0.6)) +
-      geom_point(aes(shape = age_group), size = 3,
-                 position = position_dodge(width = 0.6)) +
-      scale_color_manual(values = c(
-        "Overall (full cohort)" = JAMA_COLORS[1],  # dark slate
-        "Age < 65"              = JAMA_COLORS[5],  # sage green
-        "Age \u2265 65"         = JAMA_COLORS[2]   # muted orange
-      )) +
-      scale_shape_manual(values = c(
-        "Overall (full cohort)" = 15L,
-        "Age < 65"              = 16L,
-        "Age \u2265 65"         = 17L
-      )) +
-      scale_x_continuous(limits = c(0, 1.05),
-                         breaks = c(0, 0.25, 0.5, 0.75, 0.8, 0.9, 1.0),
-                         labels = c("0", "0.25", "0.50", "0.75",
-                                    "0.80", "0.90", "1.0")) +
-      labs(title    = paste0(tr, " Criterion Validity -- Overall and by Age Group"),
-           subtitle = "BCa bootstrap 95% CI | Eligible days only | Cutpoint: age 65 | Overall = full cohort",
-           x        = "Metric Value (0\u20131)",
-           y        = NULL,
-           color    = NULL,
-           shape    = NULL,
-           caption  = paste0(
-             "Reference standard: nurse flowsheet (", tr, ").\n",
-             "Index test: algorithm (primary definition).\n",
-             "Overall (square) = full cohort primary analysis; age groups are additional stratification.\n",
-             "Dotted lines at 0.80 and 0.90 for reference."
-           )) +
-      theme_abtrise() +
-      theme(panel.grid.minor = element_blank())
-  })
+    fig_list_age <- purrr::map(panels_age, function(tr) {
+      pd <- plot_data_age %>% filter(trial == tr)
+      ggplot(pd, aes(x = estimate, xmin = ci_lo, xmax = ci_hi,
+                     y = metric_f, color = age_group)) +
+        geom_vline(xintercept = c(0.8, 0.9), linetype = "dotted",
+                   color = "gray70", linewidth = 0.4) +
+        geom_errorbarh(height = 0.25, linewidth = 0.7,
+                       position = position_dodge(width = 0.6)) +
+        geom_point(aes(shape = age_group), size = 3,
+                   position = position_dodge(width = 0.6)) +
+        scale_color_manual(values = c(
+          "Overall (full cohort)" = JAMA_COLORS[1],  # dark slate
+          "Age < 65"              = JAMA_COLORS[5],  # sage green
+          "Age \u2265 65"         = JAMA_COLORS[2]   # muted orange
+        )) +
+        scale_shape_manual(values = c(
+          "Overall (full cohort)" = 15L,
+          "Age < 65"              = 16L,
+          "Age \u2265 65"         = 17L
+        )) +
+        scale_x_continuous(limits = c(0, 1.05),
+                           breaks = c(0, 0.25, 0.5, 0.75, 0.8, 0.9, 1.0),
+                           labels = c("0", "0.25", "0.50", "0.75",
+                                      "0.80", "0.90", "1.0")) +
+        labs(title    = paste0(tr, " Criterion Validity -- Overall and by Age Group"),
+             subtitle = "BCa bootstrap 95% CI | Eligible days only | Cutpoint: age 65 | Overall = full cohort",
+             x        = "Metric Value (0\u20131)",
+             y        = NULL,
+             color    = NULL,
+             shape    = NULL,
+             caption  = paste0(
+               "Reference standard: nurse flowsheet (", tr, ").\n",
+               "Index test: algorithm (primary definition).\n",
+               "Overall (square) = full cohort primary analysis; age groups are additional stratification.\n",
+               "Dotted lines at 0.80 and 0.90 for reference."
+             )) +
+        theme_abtrise() +
+        theme(panel.grid.minor = element_blank())
+    })
   
-  if (length(fig_list_age) == 1) {
-    fig_A2_age <- fig_list_age[[1]]
-  } else {
-    fig_A2_age <- wrap_plots(fig_list_age, ncol = 2)
+    if (length(fig_list_age) == 1) {
+      fig_A2_age <- fig_list_age[[1]]
+    } else {
+      fig_A2_age <- wrap_plots(fig_list_age, ncol = 2)
+    }
+  
+    export_png(fig_A2_age, "A2_criterion/figures", "fig_A2_age_stratified.png",
+               width = if (length(panels_age) == 2) 14 else 8,
+               height = 6)
+    cat("  Age-stratified figure exported.\n\n")
   }
-  
-  export_png(fig_A2_age, "A2_criterion/figures", "fig_A2_age_stratified.png",
-             width = if (length(panels_age) == 2) 14 else 8,
-             height = 6)
-  cat("  Age-stratified figure exported.\n\n")
   
 } 
 

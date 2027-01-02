@@ -236,6 +236,47 @@ stopifnot(nrow(agreement) == 6, agreement$TP == sum(cells$TP), agreement$FN == s
           near(metric("Negative predictive value"), 100 * mean(days$ref[days$idx == 0] == 0)),
           near(metric("Kappa"), (observed - chance) / (1 - chance)))
 
+# ---- agreement: the hospitals with a hidden cell stay, as one row of their site -------------------------
+hidden <- cells
+hidden[1, c("TP", "n_pairs")] <- NA                                               # two hospitals of site A hid a cell
+hidden[2, c("FN", "n_pairs")] <- NA
+site_totals <- cells %>% group_by(site, trial, sensitivity_label) %>% summarise(across(all_of(CELLS), sum), n_hospitalizations = 30, .groups = "drop") %>% as.data.frame()
+kept <- hidden_hospitals_together(hidden, site_totals)
+from_kept <- pool_agreement(kept)$pooled
+unknown_site <- hidden_hospitals_together(hidden, transform(site_totals, TP = ifelse(site == "A", NA, TP)))          # the site hid its own row
+stopifnot(nrow(kept) == 3, kept$n_hospitals_in_row == c(1, 2, 1), kept$n_hospitalizations == c(10, 20, 10), colSums(kept[CELLS]) == colSums(cells[CELLS]),
+          kept$n_pairs == c(100, 200, 200), from_kept$n_pairs == 500, from_kept$n_hospitals_compared == 4, from_kept$n_hospitals_together == 2, from_kept$n_hospitals_left_out == 0,
+          near(from_kept$from_summed_cells, agreement$from_summed_cells), identical(hidden_hospitals_together(cells, site_totals)[names(cells)], cells),
+          identical(unknown_site[names(hidden)], hidden), pool_agreement(unknown_site)$pooled$n_hospitals_left_out == 2)
+
+# ---- every measure of agreement: by hand, and the jackknife ---------------------------------------------
+# TP 20, TN 15, FP 5, FN 10: agreement 0.70, by chance 0.50.
+by_hand <- measures_of_cells(cbind(TP = 20, TN = 15, FP = 5, FN = 10))[1, ]
+stopifnot(identical(names(by_hand), AGREEMENT_MEASURES$measure),
+          near(by_hand, c(50, 60, -10, 200 / 3, 75, 70, (200 / 3 + 75) / 2, 80, 60, 40 / 55, 30 / 45, 0.4, 0.4, 250 / sqrt(25 * 30 * 20 * 25), (2 / 3) / 0.25, (1 / 3) / 0.75)),
+          is.na(measures_of_cells(cbind(TP = 0, TN = 5, FP = 1, FN = 0))[1, c("Positive percent agreement", "Positive likelihood ratio")]))
+measures <- pool_agreement_measures(cells, min_hospitals = 4)
+of_measure <- function(name) measures[measures$measure == name, ]
+loo <- vapply(1:4, function(i) { one <- colSums(cells[-i, CELLS]); kappa_of_cells(one[["TP"]], one[["TN"]], one[["FP"]], one[["FN"]]) }, 1)
+half <- qt(0.975, 3) * sqrt(3 / 4 * sum((loo - metric("Kappa"))^2))
+in_shares <- measures$estimate[match(names(AGREEMENT_SHARES), measures$measure)]
+stopifnot(nrow(measures) == 16, measures$n_rows == 4, near(of_measure("Kappa")$estimate, metric("Kappa")), near(in_shares, vapply(names(AGREEMENT_SHARES), metric, 1)),
+          near(c(of_measure("Kappa")$conf.low, of_measure("Kappa")$conf.high), metric("Kappa") + c(-1, 1) * half),
+          all(is.na(pool_agreement_measures(cells)$conf.low)),                                                       # 4 hospitals: no interval
+          near(pool_agreement_measures(transform(cells, TN = 1e6, FP = 0), min_hospitals = 4)$conf.high[5], 100))    # not above 100%
+# The jackknife of a mean is the interval of Student: hospitals of one size, and the share of days with a trial.
+equal <- data.frame(trial = "SAT", sensitivity_label = "primary", TP = c(10, 20, 30, 40, 25), TN = 100 - c(10, 20, 30, 40, 25), FP = 0, FN = 0)
+student <- t.test(equal$TP)
+stopifnot(near(unlist(pool_agreement_measures(equal)[1, c("estimate", "conf.low", "conf.high")]), c(student$estimate, student$conf.int)))
+
+# ---- the hospital-years that chart the trial ------------------------------------------------------------
+charted_years <- function(site, used) data.frame(site, trial = "SAT", hospital_id = c("all", "H1"), n_hospitals = c(3, 1), n_hospitals_used = used, n_years = c(9, 3), n_years_used = 2 * used,
+                                                 n_years_screen_only = 1, n_hospitalizations = 900, n_hospitalizations_used = 200 * used, n_eligible_days = 2000,
+                                                 n_eligible_days_used = 400 * used, n_delivered = 500, n_delivered_used = 100 * used, n_hospitalizations_no_hospital = 0)
+both <- pool_documented_years(rbind(charted_years("A", 1), charted_years("B", 0)))
+stopifnot(nrow(both) == 1, both$n_sites == 2, both$n_sites_used == 1, both$n_hospitals == 6, both$n_hospitals_used == 1, both$n_years == 18, both$n_hospitalizations == 1800,
+          both$n_hospitalizations_used == 200, both$n_delivered == 1000, is.null(both$n_hospitalizations_no_hospital))
+
 # ---- shares of hospitals: the mixed model, and the summed counts when it cannot be fitted ---------------
 # Six hospitals that differ. The model is fitted here once more, directly, and must give the same share.
 delivery <- data.frame(site = rep(c("A", "B"), each = 3), hospital_id = as.character(1:6), trial = "SBT", definition = "Main",
@@ -527,6 +568,34 @@ dropped_rows <- row_status(transform(coefficients[1:4, ], estimate = exp(log_est
 stopifnot(all(dropped_rows$status == "received"), all(grepl("dropped at the site", dropped_rows$reason[dropped_rows$site == "B"])),
           all(dropped_rows$reason[dropped_rows$site == "A"] == ""))
 
+# Realistic ICU-type reference merging: sites dropping sparse ICU indicators record "icu_type=medical+<dropped>".
+# Sites with medical ICU whose dropped ICU types are harmless (including a medical-only site dropping all ICU indicators, S5)
+# still pool; a site lacking medical ICU (including surgical-only) or with an unexplained drop does not.
+icu_asked <- "age; sex; icu_surgical; icu_neuro; icu_cardiac; icu_other"
+icu_specs <- data.frame(
+  site = c("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"), model = "M1", status = "fitted", family = "binomial (logit)",
+  covariates_requested = icu_asked,
+  covariates_used = c(icu_asked, "age; sex; icu_surgical; icu_cardiac; icu_other", "age; sex; icu_surgical; icu_neuro; icu_other",
+                      "age; sex; icu_surgical; icu_other", "age; sex; icu_surgical; icu_neuro; icu_cardiac; icu_other",
+                      "age; sex; icu_surgical; icu_cardiac; icu_other", "age; sex", "age; sex"),
+  reference_levels = c("sex=Female; icu_type=medical", "sex=Female; icu_type=medical+neuro", "sex=Female; icu_type=medical+cardiac",
+                       "sex=Female; icu_type=medical+neuro+cardiac", "sex=Female; icu_type=surgical", "sex=Female; icu_type=medical+neuro",
+                       "sex=Female; icu_type=medical", "sex=Female; icu_type=surgical"),
+  stringsAsFactors = FALSE)
+icu_checks <- data.frame(
+  site = c("S2", "S3", "S4", "S4", "S6", rep("S7", 4), rep("S8", 4)), model = "M1",
+  covariate = c("icu_neuro", "icu_cardiac", "icu_neuro", "icu_cardiac", "icu_neuro",
+                rep(c("icu_surgical", "icu_neuro", "icu_cardiac", "icu_other"), 2)),
+  action = "dropped",
+  reason = c("fewer than 10 patients in the smaller group", "one value only", "fewer than 10 patients in the smaller group",
+             "one value only", "determined by the other terms", rep("one value only", 8)),
+  stringsAsFactors = FALSE)
+icu_compared <- compare_specifications(icu_specs, checks = icu_checks)
+stopifnot(identical(is.na(icu_compared$problem), c(TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, TRUE, FALSE)),
+          grepl("icu_neuro", icu_compared$note[2]), grepl("icu_cardiac", icu_compared$note[3]),
+          grepl("reference levels", icu_compared$problem[5]), grepl("reference levels", icu_compared$problem[6]),
+          grepl("icu_surgical", icu_compared$note[7]), grepl("reference levels", icu_compared$problem[8]))
+
 # ---- the folders of the sites: files, checksums, versions, and files that are refused -------------------
 write_file <- function(table, folder, file) {
   dir.create(dirname(file.path(folder, file)), recursive = TRUE, showWarnings = FALSE)
@@ -542,17 +611,17 @@ write_manifest <- function(folder, site, version) {
 checks <- file.path(tempfile("coordinating_checks_"))
 small <- data.frame(group = "Both", VFD_28 = 3, n = 12)
 for (site in c("A", "B", "C")) {
-  folder <- file.path(checks, paste0("from_", site), "output_to_share")
+  folder <- file.path(checks, paste0("from_", site), "final_no_phi")
   write_file(small, folder, paste0("counts_", site, ".csv"))
   write_file(small, folder, paste0("other_", site, ".csv"))
   if (site == "B") write_file(data.frame(hospitalization_id = 1, recorded_dttm = "2020-01-01 10:00", n = 1), folder, "rows_B.csv")
   write_manifest(folder, site, if (site == "C") "rules-7" else "rules-8")
 }
-write_file(transform(small, n = 13), file.path(checks, "from_A", "output_to_share"), "other_A.csv")       # changed after the run
+write_file(transform(small, n = 13), file.path(checks, "from_A", "final_no_phi"), "other_A.csv")       # changed after the run
 sites <- site_folders(checks)
 checked <- check_sites(sites, c("counts_{site}.csv", "other_{site}.csv", "absent_{site}.csv", "rows_{site}.csv"), expected_sites = c("A", "B", "C", "D"))
 status <- function(site, item) checked$status[checked$site == site & checked$item == item]
-stopifnot(identical(sites$site, c("A", "B", "C")), all(basename(sites$folder) == "output_to_share"),
+stopifnot(identical(sites$site, c("A", "B", "C")), all(basename(sites$folder) == "final_no_phi"),
           status("A", "counts_{site}.csv") == "received", status("A", "other_{site}.csv") == "checksum differs",
           status("A", "absent_{site}.csv") == "missing", status("A", "manifest") == "received",
           status("B", "rows_{site}.csv") == "refused", grepl("hospitalization_id, recorded_dttm", checked$reason[checked$status == "refused"]),
@@ -730,10 +799,26 @@ stopifnot(identical(unique(agree$check), c("flow diagram = Table 1", "no model h
           result_of("B", "no model has more hospitalizations than Table 1") == "agree",
           result_of("C", "no model has more hospitalizations than Table 1") == "differ", nrow(agree) == 8)
 # The number of the flow diagram is read from the site's file of ventilator days.
-diagram <- list(diagram = "vent_days", nodes = list(list(kind = "box", id = "icu_days", lines = list(list(id = "days", n = 9000))),
-                                                    list(kind = "box", id = "vent_days", lines = list(list(id = "days", n = 4000), list(id = "hospitalizations", n = 300)))))
-writeLines(jsonlite::toJSON(diagram, auto_unbox = TRUE), file.path(reading, "A", "consort_vent_days_A.json"))
+flow_line <- function(id, label, n) list(id = id, label = label, n = n)
+flow_file <- function(site_folder, site, few, left, diagram = "vent_days") {
+  nodes <- list(list(kind = "box", id = "icu_days", lines = list(flow_line("days", "Days in the ICU", 9000))),
+                list(kind = "exclusion", id = "not_vent_day", lines = list(flow_line("total", "Excluded", 9000 - left), flow_line("few", "A rare reason", few))),
+                list(kind = "box", id = "vent_days", lines = list(flow_line("days", "Ventilator days", left), flow_line("hospitalizations", "Hospitalizations", 300))))
+  folder <- file.path(site_folder, "flow_diagrams")
+  dir.create(folder, recursive = TRUE, showWarnings = FALSE)
+  writeLines(jsonlite::toJSON(list(diagram = diagram, nodes = nodes), auto_unbox = TRUE, null = "null"), file.path(folder, paste0("consort_", diagram, "_", site, ".json")))
+}
+flow_file(file.path(reading, "A"), "A", 20, 4000)
 stopifnot(flow_diagram_count(file.path(reading, "A"), "A") == 300, is.na(flow_diagram_count(file.path(reading, "B"), "B")))
+
+# The flow diagrams are added up line by line. A number that one site hid makes the sum unknown, and the sum of the others is kept.
+flow_file(file.path(reading, "B"), "B", NULL, 5000)
+both <- bind_rows(flow_rows(file.path(reading, "A"), "A", "vent_days"), flow_rows(file.path(reading, "B"), "B", "vent_days"))
+flow <- pool_flow(both)
+stopifnot(identical(flow$line, c("days", "total", "few", "days", "hospitalizations")), identical(flow$n, c(18000, 9000, NA, 9000, 600)),
+          identical(flow$n_shown, c(18000, 9000, 20, 9000, 600)), identical(flow$n_sites_hidden, c(0, 0, 1, 0, 0)), all(flow$n_sites == 2),
+          is.null(flow_rows(file.path(reading, "C"), "C", "vent_days")),
+          inherits(try(pool_flow(both[-1, ]), silent = TRUE), "try-error"))        # the sites must have the same steps
 
 # ---- the figures: each one is drawn once and saved at its final size ------------------------------------
 figures <- tempfile("coordinating_figures_")
@@ -822,10 +907,17 @@ write_site <- function(root, site, log_sat, version = checkout_version(), site_c
   site_row <- site_cells %>% group_by(trial, sensitivity_label) %>% summarise(across(c(TP, TN, FP, FN), sum), .groups = "drop")
   if (site == "B") site_row$TP <- site_row$TP + 1                               # the hospitals of site B do not add up to its site row
   write_file(site_row, folder, paste0("A2_criterion/models/", site, "_A2_confusion_matrix.csv"))
+  write_file(charted_years(site, 1)[-1], folder, paste0("diagnostics/", site, "_flowsheet_documented_years.csv"))
   write_file(site_delivery, folder, paste0("diagnostics/", site, "_delivery_counts_by_hospital.csv"))
   write_file(by_tens[-1], folder, paste0("diagnostics/", site, "_table1_ranges.csv"))
   write_file(data.frame(group = c("Both", "Neither"), from = c(20, 0), to = c(20, 0), n = c(30, 12)), folder, paste0("A4_VFD_outcomes/models/", site, "_A4_vfd_counts.csv"))
   if (site != "C") write_file(stays[stays$site == "A", -1], folder, paste0("A5_mort_outcomes/models/", site, "_A5_los_counts.csv"))
+  for (diagram in names(FLOW_FILES)) flow_file(folder, site, 20, 4000, diagram)
+  for (trial in c("SAT", "SBT")) {
+    factors <- c("(Intercept)", "age", if (trial == "SBT") "sedation_prior")                    # every SAT-eligible day has a sedative: no estimate
+    write_file(transform(model_rows_of("", log_sat)[seq_along(factors), ], term = factors, trial = trial, model = NULL), folder,
+               paste0("A6_benchmark_outcomes/models/", site, "_A6_", trial, "_glmm_coefs.csv"))
+  }
   writeLines(sprintf('{"site": "%s", "definitions_version": "%s"}', site, version), file.path(folder, paste0("export_metadata_", site, ".json")))
   write_manifest(folder, site, version)
 }
@@ -837,7 +929,8 @@ invisible(capture.output(run <- main(input, output)))
 BAYES_TAU_PRIOR_SCALE <- NA
 
 read_output <- function(file) read.csv(file.path(output, file), stringsAsFactors = FALSE)
-expected <- c("disposition.csv", "table1_pooled.csv", "agreement_pooled.csv", "outcome_models_pooled.csv", "outcome_models_by_site.csv",
+expected <- c("disposition.csv", "flow_pooled.csv", "delivery_factors_pooled.csv", "table1_pooled.csv", "agreement_pooled.csv", "agreement_measures.csv", "agreement_by_hospital.csv",
+              "flowsheet_years_pooled.csv", "outcome_models_pooled.csv", "outcome_models_by_site.csv",
               "definitions_pooled.csv", "known_effect_pooled.csv", "landmark_pooled.csv", "delivery_pooled.csv", "delivery_by_hospital.csv",
               "vfd_los_pooled.csv", "methods_as_run.txt")
 figure_files <- list.files(file.path(output, "figures"))
@@ -887,15 +980,16 @@ stopifnot(stops(main(input, output)))
 # A site that sends none of the count files: those products are skipped with the reason, and the run ends.
 only_models <- tempfile("coordinating_models_only_")
 for (i in 1:2) write_site(only_models, c("A", "B")[i], y[i])
-count_files <- FILES[c("table1", "agreement", "delivery", "vfd_counts", "los_counts")]
+count_files <- c(FILES[c("table1", "agreement", "delivery", "vfd_counts", "los_counts")], FLOW_FILES)
 for (site in c("A", "B")) unlink(site_file(file.path(only_models, site), site, count_files))
 output_models <- tempfile("coordinating_output_models_")
 invisible(capture.output(second <- main(only_models, output_models)))
-stopifnot(length(second$skipped) == 6, all(vapply(unname(count_files), function(file) any(grepl(file, second$skipped, fixed = TRUE)), logical(1))),
+stopifnot(length(second$skipped) == 7, any(grepl("no site sent a flow diagram", second$skipped)),
+          all(vapply(unname(FILES[c("table1", "agreement", "delivery", "vfd_counts", "los_counts")]), function(file) any(grepl(file, second$skipped, fixed = TRUE)), logical(1))),
           file.exists(file.path(output_models, c("outcome_models_pooled.csv", "disposition.csv", "methods_as_run.txt"))),
           nrow(read.csv(file.path(output_models, "outcome_models_leave_one_out.csv"))) == 0,        # two sites: nobody to leave out
           !file.exists(file.path(output_models, c("table1_pooled.csv", "delivery_pooled.csv", "vfd_los_pooled.csv"))),
-          any(grepl("^SKIPPED \\(6\\)", readLines(file.path(output_models, "methods_as_run.txt")))))
+          any(grepl("^SKIPPED \\(7\\)", readLines(file.path(output_models, "methods_as_run.txt")))))
 
 # The sites must have run the definitions version of this checkout: the one in config/abtrise_params.yaml, which
 # script 01 carries as SPEC_VERSION. Sites with another version are set aside, and nothing of theirs is pooled.
@@ -970,7 +1064,7 @@ stopifnot(recorded("N", "manifest") == "missing", all(record$status[record$site 
           recorded("T1", "content") == "same content", recorded("T2", "content") == "same content", grepl("T2", recorded("T1", "content", "reason")),
           recorded("K", FILES[["agreement"]]) == "cannot be checked", recorded("G1", FILES[["agreement"]]) == "received",
           recorded("S", FILES[["agreement"]]) == "received", grepl("1 of 1 definitions not compared", recorded("S", FILES[["agreement"]], "reason")),
-          all(read_trouble("agreement_pooled.csv")$n_hospitals_left_out == 1),                       # the hospital of S with the hidden cell
+          all(read_trouble("agreement_pooled.csv")$n_hospitals_left_out == 0),                       # the site row of S gives the hidden cell
           recorded("G1", "patients.parquet") == "refused", recorded("S", "A3_primary_discrete_time") == "specification differs",
           recorded("notes", "folder") == "not a shared folder", !"__MACOSX" %in% record$site, !"upload" %in% record$site)
 
@@ -989,7 +1083,7 @@ stopifnot(trouble_sat$sites == "G1; G2; K", near(trouble_sat$estimate, exp(mean(
 trouble_methods <- readLines(file.path(output_trouble, "methods_as_run.txt"))
 said <- function(text) any(grepl(text, trouble_methods, fixed = TRUE))
 settings_in_script <- sub(" <-.*$", "", grep("^[A-Z][A-Z0-9_]+ <- ", readLines("code/coordinating/combine_sites.R", warn = FALSE), value = TRUE))
-settings_in_script <- setdiff(settings_in_script, c("MODEL_FILES", "FILES", "EXPECTED_FILES", "COEFFICIENT_COLUMNS", "REQUIRED_COLUMNS", "COORDINATING", "SETTINGS"))
+settings_in_script <- setdiff(settings_in_script, c("MODEL_FILES", "FILES", "FLOW_FILES", "EXPECTED_FILES", "COEFFICIENT_COLUMNS", "REQUIRED_COLUMNS", "COORDINATING", "SETTINGS"))
 stopifnot(said(paste("Input folder:", normalizePath(trouble))), said("Commit of this checkout:"),
           any(grepl("^  G1: .*manifest written 2027-01-01 12:00:00.*md5 of the manifest [0-9a-f]{32}", trouble_methods)),
           setequal(settings_in_script, SETTINGS), all(vapply(SETTINGS, function(name) said(paste0("  ", name, " <- ")), logical(1))),
@@ -1010,6 +1104,40 @@ stopifnot(is.na(trouble_sat$pi.low), nrow(left_out) == 6, setequal(left_out$site
 # Every product is made. The prediction interval is there, and so are the estimate without each site in turn, the
 # estimate over all sites whatever their covariates, the mixed model of 24 hospitals and the bivariate model of agreement.
 # (The Bayesian sensitivity takes 3 seconds for each estimate of 12 sites: the run of three sites above checks it.)
+# They send what the paper needs as well: Table 1 from the code of the sites (code/helper/site_summaries.R), a check of the
+# outcome models, and whole flow diagrams.
+site_code <- new.env()
+for (file in c("outcomes.R", "site_summaries.R")) sys.source(file.path("code", "helper", file), site_code)
+paper <- new.env()
+sys.source(file.path("code", "coordinating", "paper_tables.R"), paper)
+paper_files <- function(folder, site, n = 400) {
+  lines <- paper$TABLE1_LINES
+  variables <- data.frame(variable = lines$variable, kind = ifelse(lines$show == "median", "continuous", "categorical"), column = lines$variable)
+  values <- function(variable, show) switch(show, median = sample(site_code$TABLE1_GRIDS[[variable]]$from, n, TRUE), yes = site_code$yes_no(rbinom(n, 1, 0.4)),
+                                            levels = factor(sample(c("first", "second"), n, TRUE)))
+  patients <- data.frame(Map(values, lines$variable, lines$show))
+  names(patients) <- lines$variable
+  patients$share <- runif(n) * rbinom(n, 1, 0.5)
+  groups <- list(Overall = patients, `SAT-Eligible` = patients[1:300, ], `SBT-Eligible` = patients[101:400, ])
+  groups <- c(groups, site_code$split_by_trial(groups[[2]], "share", "SAT"), site_code$split_by_trial(groups[[3]], "share", "SBT"))
+  write_file(site_code$table1_pooling(groups, variables), folder, paste0("diagnostics/", site, "_table1_pooling.csv"))
+  write_file(site_code$table1_ranges(groups, variables), folder, paste0("diagnostics/", site, "_table1_ranges.csv"))
+  write_file(model_rows_of("A5_mortality_anydeath", 0.1), folder, paste0("A5_mort_outcomes/models/", site, "_A5_mortality_anydeath_coefs.csv"))
+
+  box <- function(id, ..., kind = "box") list(kind = kind, id = id, lines = list(...))
+  trial_days <- function(delivery) list(
+    box("vent_days", flow_line("days", "Ventilator days", 4000)),
+    box("not_eligible", flow_line("total", "Excluded", 2500), flow_line("early", "First day", 1500), flow_line("other", "Another reason", 1000), kind = "exclusion"),
+    box("eligible", flow_line("days", "Eligible days", 1500), flow_line("hospitalizations", "Hospitalizations", 300)),
+    box(delivery, flow_line("delivered", "Trial found", 600), flow_line("none", "No trial", 900), kind = "panel"))
+  diagrams <- list(
+    cohort = list(box("all", flow_line("hospitalizations", "Hospitalizations", 900), flow_line("patients", "Patients", 800)),
+                  box("age", flow_line("total", "Excluded", 400), flow_line("young", "Younger than 18 y", 400), kind = "exclusion"),
+                  box("cohort", flow_line("hospitalizations", "Hospitalizations", 500), flow_line("patients", "Patients", 450))),
+    vent_days = list(box("vent_days", flow_line("days", "Ventilator days", 4000), flow_line("hospitalizations", "Hospitalizations", n), flow_line("patients", "Patients", 380))),
+    sat_days = trial_days("primary_delivery"), sbt_days = trial_days("SBT_delivery_2min_primary"))
+  for (diagram in names(diagrams)) writeLines(jsonlite::toJSON(list(diagram = diagram, nodes = diagrams[[diagram]]), auto_unbox = TRUE), site_file(folder, site, FLOW_FILES[[diagram]]))
+}
 study <- tempfile("coordinating_study_")
 study_sites <- sprintf("S%02d", 1:12)
 study_log_sat <- round(rnorm(12, 0.3, 0.25), 3)
@@ -1022,6 +1150,9 @@ for (i in 1:12) {
                               eligible_column = "SBT_eligible", n_vent_days = 900, n_eligible_days = eligible,
                               n_delivered = rbinom(2, eligible, plogis(rnorm(2, -0.5, 0.7))))
   write_site(study, study_sites[i], study_log_sat[i], site_cells = two_hospitals, site_delivery = two_delivered)
+  paper_files(file.path(study, study_sites[i]), study_sites[i])
+  change_file(file.path(study, study_sites[i]), study_sites[i], FILES[["specifications"]], function(table) rbind(table, transform(table[1, ], model = "A5_mortality_anydeath")))
+  write_manifest(file.path(study, study_sites[i]), study_sites[i], version)
 }
 change_file(file.path(study, "S12"), "S12", FILES[["specifications"]], function(table) transform(table, covariates_used = "age; sex"))   # other covariates
 write_manifest(file.path(study, "S12"), "S12", version)
@@ -1034,6 +1165,9 @@ eleven <- pool_estimates(study_log_sat[1:11], rep(se, 11), study_sites[1:11], se
 twelve <- pool_estimates(study_log_sat, rep(se, 12), study_sites)$summary
 study_agreement <- read_study("agreement_pooled.csv")
 study_delivery <- read_study("delivery_pooled.csv")
+study_factors <- read_study("delivery_factors_pooled.csv")
+study_found <- subset(read_study("table1_pooled.csv"), variable == "Sex" & level == "first")
+of_group <- function(group) study_found$n[study_found$group == group]
 stopifnot(length(studied$skipped) == 0, file.exists(file.path(output_study, c(expected, "outcome_models_leave_one_out.csv"))),
           study_sat$n_sites == 11, near(study_sat$estimate, exp(eleven$estimate), 1e-5),                               # S12 has other covariates
           near(c(study_sat$pi.low, study_sat$pi.high), exp(c(eleven$pi.low, eleven$pi.high)), 1e-5),                   # 11 sites: a prediction interval
@@ -1042,7 +1176,21 @@ stopifnot(length(studied$skipped) == 0, file.exists(file.path(output_study, c(ex
           all(study_agreement$n_hospitals[study_agreement$metric != "Kappa"] == 24), study_delivery$n_hospitals == 24,
           grepl("mixed model", study_delivery$method), !is.na(study_delivery$tau2),
           all(!is.na(study_agreement$bivariate_share[study_agreement$metric %in% two])),
-          study_seconds < 30)
+          # The factors of delivery are pooled like the outcome models, without the intercept. All 12 sites have one model.
+          identical(study_factors$term, c("age", "age", "sedation_prior")), identical(study_factors$trial, c("SAT", "SBT", "SBT")),
+          all(study_factors$n_sites == 12), near(study_factors$estimate[1], exp(0.2), 1e-5), all(study_factors$measure == "Odds ratio"),
+          of_group("SAT-Found") + of_group("SAT-Not found") == of_group("SAT-Eligible"),
+          study_seconds < 40)
+
+# The tables and figures of the paper come from the pooled results with the script manuscript.R, as the coordinating
+# center runs it. tests/test_manuscript.R checks the numbers in them.
+if (requireNamespace("flextable", quietly = TRUE)) {
+  paper <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", "code/coordinating/manuscript.R", shQuote(output_study)), stdout = TRUE, stderr = TRUE))
+  cat(grep("NOT MADE|Error", paper, value = TRUE), sep = "\n")
+  stopifnot(is.null(attr(paper, "status")), any(paper == "Every table and figure was made."),
+            file.exists(file.path(output_study, "manuscript_tables", c("main_tables.docx", "supplement_tables.docx", "results_text.docx", "table_3.csv", "etable_3.csv"))),
+            file.exists(file.path(output_study, "manuscript_figures", c("figure_1.pdf", "figure_2.png", "figure_legends.docx"))))
+} else cat("The package flextable is not installed: manuscript.R was not run\n")
 
 # The output folder is checked before anything is written: not inside the input, and nothing is created when the run stops early.
 given_twice <- tempfile("coordinating_given_twice_")
@@ -1052,6 +1200,24 @@ never_made <- tempfile("coordinating_never_made_")
 stopifnot(stops(main(trouble, file.path(trouble, "pooled"))), !dir.exists(file.path(trouble, "pooled")),
           stops(main(trouble, file.path(trouble, "G1", "pooled"))),
           stops(main(given_twice, never_made)), !dir.exists(never_made))
+
+# The totals of a site are used only from a file that can be used: with another checksum, the hospitals of the site are set aside too.
+changed_total <- new.env()
+changed_total$sites <- troubled$sites[troubled$sites$site %in% c("G1", "S"), ]
+changed_total$checked <- check_sites(changed_total$sites, EXPECTED_FILES, expected_version = version)
+changed_total$checked <- mark_file(changed_total$checked, FILES[["agreement_main"]], "S", "checksum differs", "the file was changed")
+check_agreement_sums(changed_total)
+status_of_hospitals <- with(changed_total$checked, status[item == FILES[["agreement"]]][match(c("G1", "S"), site[item == FILES[["agreement"]]])])
+stopifnot(identical(status_of_hospitals, c("received", "cannot be checked")))
+# Every site hid a cell in its own total too: there is no agreement to pool, and the product says so.
+nothing_shown <- new.env()
+nothing_shown$sites <- troubled$sites[troubled$sites$site == "S", ]
+nothing_shown$checked <- check_sites(nothing_shown$sites, EXPECTED_FILES, expected_version = version)
+change_file(nothing_shown$sites$folder, "S", FILES[["agreement"]], function(table) transform(table, TP = ""))
+change_file(nothing_shown$sites$folder, "S", FILES[["agreement_main"]], function(table) transform(table, TP = ""))
+nothing_shown$skipped <- nothing_shown$errors <- character(0)
+invisible(capture.output(product(nothing_shown, "agreement", function() pool_the_agreement(nothing_shown))))
+stopifnot(length(nothing_shown$errors) == 0, grepl("hid a cell", nothing_shown$skipped))
 
 # A product that stops for an error ends the script with status 2. A product that no site sent does not.
 outcome <- new.env()

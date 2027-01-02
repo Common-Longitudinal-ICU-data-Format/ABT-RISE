@@ -3,7 +3,7 @@
 #
 #   Rscript code/coordinating/combine_sites.R <folder with one sub-folder per site> <output folder>
 #
-# Each sub-folder is the output_to_share/ of one site. The script reads aggregate files only. It refuses a
+# Each sub-folder is the output/final_no_phi/ of one site. The script reads aggregate files only. It refuses a
 # file that looks like patient data, and it does not check a site's small counts. It writes the tables and
 # figures of the pooled results into the output folder, which must be new or empty and outside the input.
 # It runs to the end when a product cannot be made: methods_as_run.txt lists what was skipped and why.
@@ -151,11 +151,21 @@ FILES <- c(
   agreement      = "A2_criterion/models/{site}_A2_confusion_by_hospital.csv",
   agreement_main = "A2_criterion/models/{site}_A2_confusion_matrix.csv",
   agreement_more = "A2_criterion/models/{site}_A2_sensitivity_confusion_matrix.csv",
+  charted_years  = "diagnostics/{site}_flowsheet_documented_years.csv",
   delivery       = "diagnostics/{site}_delivery_counts_by_hospital.csv",
+  factors_sat    = "A6_benchmark_outcomes/models/{site}_A6_SAT_glmm_coefs.csv",
+  factors_sbt    = "A6_benchmark_outcomes/models/{site}_A6_SBT_glmm_coefs.csv",
   vfd_counts     = "A4_VFD_outcomes/models/{site}_A4_vfd_counts.csv",
   los_counts     = "A5_mort_outcomes/models/{site}_A5_los_counts.csv")
 
-EXPECTED_FILES <- unique(c(unlist(MODEL_FILES, use.names = FALSE), unname(FILES)))
+# The flow diagrams: hospitalizations, ventilator days, and the days eligible for each trial.
+FLOW_FILES <- c(
+  cohort    = "flow_diagrams/consort_cohort_{site}.json",
+  vent_days = "flow_diagrams/consort_vent_days_{site}.json",
+  sat_days  = "flow_diagrams/consort_sat_days_{site}.json",
+  sbt_days  = "flow_diagrams/consort_sbt_days_{site}.json")
+
+EXPECTED_FILES <- unique(c(unlist(MODEL_FILES, use.names = FALSE), unname(FILES), unname(FLOW_FILES)))
 
 # The columns that each kind of file must have. A file without one of them cannot be used, and disposition.csv names the column.
 COEFFICIENT_COLUMNS <- c("model", "term", "estimate", "std.error", "conf.low", "conf.high", "log_estimate")
@@ -170,7 +180,11 @@ REQUIRED_COLUMNS <- list(
   agreement        = c("trial", "sensitivity_label", "idx_var", "hospital_id", "n_hospitalizations", "TP", "TN", "FP", "FN", "n_pairs"),
   agreement_main   = c("trial", "sensitivity_label", "TP", "TN", "FP", "FN"),
   agreement_more   = c("trial", "sensitivity_label", "TP", "TN", "FP", "FN"),
+  charted_years    = c("trial", "hospital_id", "n_hospitals", "n_hospitals_used", "n_years", "n_years_used", "n_years_screen_only", "n_hospitalizations",
+                       "n_hospitalizations_used", "n_eligible_days", "n_eligible_days_used", "n_delivered", "n_delivered_used"),
   delivery         = c("hospital_id", "trial", "definition", "n_vent_days", "n_eligible_days", "n_delivered"),
+  factors_sat      = c("trial", setdiff(COEFFICIENT_COLUMNS, "model")),
+  factors_sbt      = c("trial", setdiff(COEFFICIENT_COLUMNS, "model")),
   vfd_counts       = c("group", "from", "to", "n"),
   los_counts       = c("group", "from", "to", "n"))
 
@@ -368,9 +382,10 @@ without_repeated_hospitals <- function(run, pattern, table, keys) {
 
 # ---- the checks -----------------------------------------------------------------------------
 
-# The site rows of Analysis 2 of every site. Without any, an empty table with the columns that are compared.
+# The site rows of Analysis 2, from the files that can be used. Without any, an empty table with the columns that are compared.
 agreement_site_rows <- function(run, by_hospital) {
-  site_rows <- bind_rows(read_kind(run, FILES[["agreement_main"]]), read_kind(run, FILES[["agreement_more"]]))
+  rows_of <- function(pattern) read_kind(run, pattern, run$sites[is.na(aside(run, pattern)), ])
+  site_rows <- bind_rows(rows_of(FILES[["agreement_main"]]), rows_of(FILES[["agreement_more"]]))
   if (nrow(site_rows)) site_rows else by_hospital[0, c("site", AGREEMENT_KEYS, CELLS)]
 }
 
@@ -498,6 +513,23 @@ draw_definition_forests <- function(run) {
   }
 }
 
+# The covariates of Analysis 6: how the patient and the day before go with delivery of a trial on an eligible day. Each
+# site adjusts every covariate for the others and for the hospital. A site without an estimate for one is not in its row.
+# The Bayesian sensitivity is left out: it is for the outcome models.
+pool_delivery_factors <- function(run) {
+  rows <- bind_rows(lapply(unname(FILES[c("factors_sat", "factors_sbt")]), function(pattern) with_aside(run, pattern)))
+  rows <- rows[!rows$term %in% "(Intercept)", ]
+  if (!nrow(rows)) skip("no site sent a coefficient file of Analysis 6")
+  rows$model <- paste0("A6_", rows$trial)
+  same_model <- data.frame(unique(rows[c("site", "model")]), problem = NA_character_, note = "")      # one model in one version of the code
+  rows <- row_status(rows, rows$aside, same_model)
+  settings <- run$settings
+  settings$bayes_tau_scale <- NA
+  result <- pool_ratios(rows, c("trial", "model", "term"), settings)
+  run$model_rows[[length(run$model_rows) + 1]] <- result$by_site[c("site", "model", "term", "status", "reason")]
+  write_output(run, mutate(result$pooled, measure = "Odds ratio", .after = term), "delivery_factors_pooled.csv")
+}
+
 # ---- the tables of counts -------------------------------------------------------------------
 
 # The ranges of values of Table 1 from the sites that can be used, for the medians. NULL when there are none.
@@ -514,8 +546,18 @@ pool_the_table1 <- function(run) {
 pool_the_agreement <- function(run) {
   pattern <- FILES[["agreement"]]
   cells <- without_repeated_hospitals(run, pattern, usable(run, pattern), AGREEMENT_KEYS)
+  cells <- hidden_hospitals_together(cells, agreement_site_rows(run, cells))
+  if (!any(complete.cases(cells[CELLS]))) skip("every site hid a cell of 1 to 10 days in each definition")
   result <- pool_agreement(cells, CONFIDENCE_LEVEL, COUNT_INTERVAL, MIN_DAYS_FOR_RANGE, MIN_HOSPITALS_FOR_MODEL, MIN_HOSPITALS_FOR_BIVARIATE)
   write_output(run, result$pooled, "agreement_pooled.csv")
+  write_output(run, pool_agreement_measures(cells, CONFIDENCE_LEVEL, MIN_HOSPITALS_FOR_MODEL), "agreement_measures.csv")
+  columns <- c("site", "hospital_id", "n_hospitals_in_row", AGREEMENT_KEYS, "metric", "events", "total", "share", "conf.low", "conf.high", "in_range")
+  write_output(run, result$hospitals[columns], "agreement_by_hospital.csv")
+}
+
+# Which hospital-years chart the trial, and so are in the agreement.
+pool_the_charted_years <- function(run) {
+  write_output(run, pool_documented_years(usable(run, FILES[["charted_years"]])), "flowsheet_years_pooled.csv")
 }
 
 pool_the_delivery <- function(run) {
@@ -540,6 +582,16 @@ draw_delivery <- function(run) {
 # The ranges of days of one outcome, added up. Ventilator-free days and ICU stay share one output file.
 pool_the_counts <- function(run, pattern, outcome) {
   run$counts[[outcome]] <- pool_counts(usable(run, pattern), outcome)
+}
+
+# The flow diagrams of the sites, added up.
+pool_the_flow <- function(run) {
+  rows <- bind_rows(lapply(names(FLOW_FILES), function(diagram) {
+    used <- run$sites[is.na(aside(run, FLOW_FILES[[diagram]])), ]
+    bind_rows(lapply(seq_len(nrow(used)), function(i) flow_rows(used$folder[i], used$site[i], diagram)))
+  }))
+  if (!nrow(rows)) skip("no site sent a flow diagram that can be read")
+  write_output(run, pool_flow(rows), "flow_pooled.csv")
 }
 
 # The patients of Table 1 of each site: the group Overall.
@@ -715,8 +767,13 @@ write_methods <- function(run, disposition, inputs_unchanged) {
     "AGREEMENT OF THE SIGNATURE WITH THE FLOWSHEET, AND DELIVERY OF THE TRIALS",
     "The flowsheet is an imperfect reference standard: positive, negative and overall percent agreement are reported.",
     "The cells of the 2x2 tables of the hospitals are added up, and each metric and kappa is computed from the sums.",
+    "  The hospitals of a site with a hidden cell are one row together: the row of the site less the hospitals that are shown. They",
+    "  count as one hospital in the models and in the spread of the hospitals. The column n_hospitals_together says how many there are.",
+    paste0("  agreement_measures.csv: every measure from the sums, with a ", percent, " jackknife interval from ", MIN_HOSPITALS_FOR_MODEL, " hospitals on:"),
+    "  estimate +/- t(hospitals - 1) * standard error, each hospital left out in turn. In made-up studies of 5 to 30 very unequal",
+    "  hospitals it covered the true value 91% to 94% of the time.",
     "Delivery is the share of eligible days with a trial; the overall share is all days with a trial over all eligible days.",
-    "A hospital with a hidden count is in no sum and in no model: the column n_hospitals_left_out says how many.",
+    "Otherwise a hospital with a hidden count is in no sum and in no model: the column n_hospitals_left_out says how many.",
     "The hospital rows of Analysis 2 are compared with the site row for the definitions without a hidden cell.",
     paste0("Between hospitals: a binomial mixed model on the counts, with a random intercept for each hospital (lme4::glmer), from ",
            MIN_HOSPITALS_FOR_MODEL, " hospitals on."),
@@ -736,7 +793,12 @@ write_methods <- function(run, disposition, inputs_unchanged) {
     paste0("Agreement, sensitivity: positive and negative percent agreement in one model with two hospital effects and their correlation (columns"),
     paste0("  bivariate_), with Wald limits on the logit scale, when at least ", MIN_HOSPITALS_FOR_BIVARIATE, " hospitals have days of both kinds."),
     paste0("Interval of each hospital in the figure: ", COUNT_INTERVAL, ". It takes the days as independent."),
-    paste0("Range between hospitals: hospitals with at least ", MIN_DAYS_FOR_RANGE, " days in the denominator."),
+    paste0("Range, quartiles and median of the hospitals: hospitals with at least ", MIN_DAYS_FOR_RANGE, " days in the denominator."),
+    "",
+    "FACTORS OF DELIVERY",
+    "The covariates of each site's model of Analysis 6 (eligible days, a random intercept for the hospital), pooled like the model",
+    "estimates above, without the Bayesian sensitivity. Each odds ratio is for one unit of the covariate, adjusted for the others.",
+    "The site models take the days of one patient as independent, so the intervals are somewhat too narrow.",
     "",
     "VENTILATOR-FREE DAYS AND ICU STAY",
     "Each site sends how many patients have a number of days in each range, and merges neighbouring days until a range holds at",
@@ -793,8 +855,12 @@ main <- function(input, output) {
   product(run, "known-effect test", function() pool_one_file(run, FILES[["known_effect"]], c("trial", "view", "question", "model", "term"), "known_effect_pooled.csv"))
   product(run, "landmark models", function() pool_one_file(run, FILES[["landmark"]], c("model", "term"), "landmark_pooled.csv"))
 
+  product(run, "factors of delivery", function() pool_delivery_factors(run))
+
+  product(run, "flow diagrams", function() pool_the_flow(run))
   product(run, "Table 1", function() pool_the_table1(run))
   product(run, "agreement", function() pool_the_agreement(run))
+  product(run, "hospital-years that chart the trial", function() pool_the_charted_years(run))
   product(run, "delivery", function() pool_the_delivery(run))
   product(run, "figure of delivery by hospital", function() draw_delivery(run))
   product(run, "ventilator-free days", function() pool_the_counts(run, FILES[["vfd_counts"]], "VFD_28"))

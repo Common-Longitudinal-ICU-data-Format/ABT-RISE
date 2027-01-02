@@ -7,21 +7,46 @@
 # study fits the model of the hospitals with Stan and weakly informative priors, and this one by maximum likelihood, like
 # the other hospital models here. With more than 20 hospitals the two are close. The statistician decides.
 
-# One set of coefficients from those of the sites. Each site counts by its precision, the inverse of its covariance
-# matrix, so that coefficients that depend on each other are pooled together.
+# One set of coefficients from those of the sites. Slopes are pooled jointly by the inverse of their marginal
+# covariance submatrix so site-level baseline differences and single-hospital glm intercept variances cannot leak
+# into or shrink the pooled slopes. When "(Intercept)" is present, it is pooled separately with DerSimonian-Laird
+# random-effects inverse-variance weights across sites.
 #   models  one list per site: estimate, a named vector, and covariance, a matrix with the same names
 # A site that dropped a covariate adds nothing to its coefficient.
 pool_coefficients <- function(models) {
   terms <- unique(unlist(lapply(models, function(model) names(model$estimate))))
-  precision <- matrix(0, length(terms), length(terms), dimnames = list(terms, terms))
-  weighted <- setNames(numeric(length(terms)), terms)
-  for (model in models) {
-    own <- names(model$estimate)
-    weight <- solve(model$covariance[own, own, drop = FALSE])
-    precision[own, own] <- precision[own, own] + weight
-    weighted[own] <- weighted[own] + drop(weight %*% model$estimate)
+  pool_block <- function(block) {
+    precision <- matrix(0, length(block), length(block), dimnames = list(block, block))
+    weighted <- setNames(numeric(length(block)), block)
+    for (model in models) {
+      own <- intersect(names(model$estimate), block)
+      if (!length(own)) next
+      weight <- solve(model$covariance[own, own, drop = FALSE])
+      precision[own, own] <- precision[own, own] + weight
+      weighted[own] <- weighted[own] + drop(weight %*% model$estimate[own])
+    }
+    solve(precision, weighted)
   }
-  solve(precision, weighted)
+  if (!"(Intercept)" %in% terms || length(terms) == 1) return(pool_block(terms))
+
+  slopes <- setdiff(terms, "(Intercept)")
+  pooled_slopes <- pool_block(slopes)
+
+  has_int <- vapply(models, function(m) "(Intercept)" %in% names(m$estimate), logical(1))
+  y <- vapply(models[has_int], function(m) unname(m$estimate[["(Intercept)"]]), numeric(1))
+  v <- vapply(models[has_int], function(m) unname(m$covariance["(Intercept)", "(Intercept)"]), numeric(1))
+  if (length(y) == 1 || !all(is.finite(v) & v > 0)) {
+    pooled_int <- mean(y)
+  } else {
+    w0 <- 1 / v
+    ybar <- sum(w0 * y) / sum(w0)
+    q <- sum(w0 * (y - ybar)^2)
+    denom <- sum(w0) - sum(w0^2) / sum(w0)
+    tau2 <- if (denom > 0) max(0, (q - (length(y) - 1)) / denom) else 0
+    w <- 1 / (v + tau2)
+    pooled_int <- sum(w * y) / sum(w)
+  }
+  c(`(Intercept)` = pooled_int, pooled_slopes)[terms]
 }
 
 # Every term of the model of Analysis 6, in the order of the file for the sites. A term that no site could estimate, because
@@ -43,7 +68,9 @@ every_term <- function(estimate) {
 #              patient of all sites. The limits hold the uncertainty of the hospital effect only, so they compare hospitals
 # The days of one patient are taken as independent, which raises the variation slightly.
 compare_hospitals <- function(rows, level = 0.95, min_hospitals = 5) {
-  known <- !is.na(rows$n_delivered) & !is.na(rows$expected_rate) & !is.na(rows$n_eligible_days) & rows$n_eligible_days > 0
+  known <- !is.na(rows$n_delivered) & !is.na(rows$expected_rate) & !is.na(rows$n_eligible_days) &
+    rows$n_eligible_days > 0 & rows$expected_rate > 0 & rows$expected_rate < 1 &
+    rows$n_delivered >= 0 & rows$n_delivered <= rows$n_eligible_days
   used <- rows[known, ]
   median_odds_ratio <- function(sd) exp(sqrt(2) * sd * qnorm(0.75))
   summary <- data.frame(n_sites = length(unique(used$site)), n_hospitals = nrow(used), n_hospitals_left_out = sum(!known), n_eligible_days = sum(used$n_eligible_days),
@@ -54,11 +81,20 @@ compare_hospitals <- function(rows, level = 0.95, min_hospitals = 5) {
 
   used$hospital <- factor(paste(used$site, used$hospital_id, sep = ": "))
   said <- character(0)
-  fit <- withCallingHandlers(
+  fit <- tryCatch(withCallingHandlers(
     lme4::glmer(cbind(n_delivered, n_eligible_days - n_delivered) ~ 1 + offset(qlogis(expected_rate)) + (1 | hospital), used, family = binomial,
                 control = lme4::glmerControl(optimizer = "bobyqa")),
     warning = function(w) { said <<- c(said, conditionMessage(w)); invokeRestart("muffleWarning") },
-    message = function(m) { said <<- c(said, trimws(conditionMessage(m))); invokeRestart("muffleMessage") })
+    message = function(m) { said <<- c(said, trimws(conditionMessage(m))); invokeRestart("muffleMessage") }),
+    error = function(e) e)
+  if (inherits(fit, "error")) {
+    summary$method <- paste("not fitted:", conditionMessage(fit))
+    return(list(summary = summary, hospitals = none))
+  }
+  if (!is.null(fit@optinfo$conv$opt) && any(fit@optinfo$conv$opt != 0)) {
+    summary$method <- paste(c("not fitted: optimizer did not converge", unique(said)), collapse = " | ")
+    return(list(summary = summary, hospitals = none))
+  }
   # The effects and the mean are read before the profile: confint() changes the fitted model in memory, and the effects read
   # after it are wrong (lme4 2.1-0).
   effects <- lme4::ranef(fit, condVar = TRUE)$hospital

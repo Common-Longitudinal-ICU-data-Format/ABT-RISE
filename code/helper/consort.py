@@ -227,6 +227,6 @@ def save(doc: dict, folder: Path) -> Path:
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description="Pool site CONSORT files into one JSON and PNG")
     cli.add_argument("files", nargs="+", type=Path)
-    cli.add_argument("--out", type=Path, default=Path("output_to_share/pooled"))
+    cli.add_argument("--out", type=Path, default=Path("output/pooled"))
     args = cli.parse_args()
     print(save(pool([json.loads(f.read_text(encoding="utf-8")) for f in args.files]), args.out))

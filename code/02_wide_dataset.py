@@ -16,10 +16,9 @@ def _():
     from helper import versions
     from helper import wide as rules
     from helper.elements import site_wall_clock
-    from helper.params import RESULTS, ROOT, load_params, load_site_config
+    from helper.params import PHI, RESULTS, load_params, load_site_config
 
     P, SITE = load_params(), load_site_config()["site_name"]
-    PHI = ROOT / "output_phi"
     versions.require_current(P, PHI / "cohort.parquet")
     cohort = pl.read_parquet(
         PHI / "cohort.parquet",
@@ -65,7 +64,7 @@ def _(P, PHI, RESULTS, SITE, cohort, pl, rules):
     print(f"Medications: {meds.height:,} times")
     # Shared file, counts only: how long running doses go without a newer entry (DEV-18)
     _gaps = rules.entry_gaps(meds, P)
-    _gaps.write_csv(RESULTS / f"dose_entry_gaps_{SITE}.csv")
+    _gaps.write_csv(RESULTS / "data_checks" / f"dose_entry_gaps_{SITE}.csv")
     print(_gaps)
     return (meds,)
 

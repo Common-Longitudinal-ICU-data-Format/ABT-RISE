@@ -13,8 +13,9 @@ data/
 clif_config*.json
 !clif_config_template.json
 
-# Results
-output/
+# Results. Only the guide to the folder is tracked. The last three names are those of versions before 2027-01-01
+output/*
+!output/README.md
 output_phi/
 output_to_share/
 output_to_share_second_round/

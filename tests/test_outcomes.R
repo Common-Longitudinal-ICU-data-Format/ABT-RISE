@@ -230,6 +230,9 @@ scripts <- file.path("code", c("ABTRISE_01_setup_c.R", "ABTRISE_02_criterion_c.R
                                "ABTRISE_06_benchmarking_c.R"))
 for (script in scripts) invisible(parse(script))
 stopifnot(!any(grepl('"cluster(hospital_id)"', readLines(scripts[3], warn = FALSE), fixed = TRUE)))  # crr() reads it as a covariate
+a2_code <- paste(readLines(scripts[2], warn = FALSE), collapse = "\n")
+stopifnot(grepl("any_a2_flowsheet <- site_has_flowsheet_sat || site_has_flowsheet_sbt || site_has_broader_sat || site_has_broader_sbt", a2_code, fixed = TRUE),
+          grepl("BROADER_TRIALS <- list(", a2_code, fixed = TRUE))
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
           grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE),
@@ -253,18 +256,40 @@ stopifnot(several$n_days_several_deliveries == 1, several$day_level_recall == 1,
 bare <- add_flowsheet_columns(charted[c("hospital_id", "SAT_eligible", "flowsheet_SAT")], "SAT")
 stopifnot(!bare$SAT_any_charted, bare$SAT_screen_union == bare$flowsheet_SAT)
 
-# Hospital A charts 1 of 10 patients in 2023 (10%: used) and 1 of 11 in 2024 (not used). Hospital B charts nobody.
-years <- data.frame(hospital_id = rep(c("A", "A", "B"), c(10, 11, 5)), hospitalization_id = 1:26,
-                    vent_start_date = as.Date(rep(c("2023-12-31", "2024-01-01", "2023-05-05"), c(10, 11, 5))),
-                    flowsheet_SAT_documented = "missing")
-years$flowsheet_SAT_documented[c(1, 11)] <- "yes"
-stopifnot(in_documented_years(years, "SAT")$hospitalization_id == 1:10, hospital_years(years, "SAT")$used == c(TRUE, FALSE, FALSE))
-kept <- documented_years_summary(years, "SAT")
-stopifnot(kept$n_years == c(2, 1), kept$n_years_used == c(1, 0), kept$n_hospitalizations_used == c(10, 0), kept$n_hospitalizations == c(21, 5))
+# Hospital A charts >=50% overall and >=10% of eligible hospitalizations' delivery in 2023 (used);
+# in 2024 it charts only 1 of 11 overall (9.1%: not used even at the 10% sensitivity).
+# Hospital B charts a screen for 100% of patients and a delivery on only 1 of 11 eligible hospitalizations (9.1% < 10%: not used).
+# Hospital C charts 20% overall and 50% of eligible hospitalizations' delivery (used in the 10% sensitivity, not the 50% primary).
+years <- data.frame(
+  hospital_id = rep(c("A", "A", "B", "C"), c(10, 11, 11, 10)),
+  hospitalization_id = 1:42,
+  vent_start_date = as.Date(rep(c("2023-12-31", "2024-01-01", "2023-05-05", "2023-06-06"), c(10, 11, 11, 10))),
+  SAT_eligible = c(rep(c(1, 0), 5), rep(c(1, 0), 5), 1, rep(1, 11), rep(c(1, 0), 5)),
+  SAT_delivered_primary = rep(c(1, 0, 0, 0), length.out = 42),
+  flowsheet_SAT_documented = c(rep("yes", 5), rep("missing", 5), "yes", rep("missing", 10), rep("yes", 11), rep("yes", 2), rep("missing", 8)),
+  sat_delivery_performed_raw = NA_character_)
+years$sat_delivery_performed_raw[c(1, 11, 22, 33, 35)] <- "No"   # A 2023: 1/5 elig (20%); A 2024: 1/6 (16.7%); B 2023: 1/11 (9.1% < 10%); C 2023: 2/5 (40%)
+stopifnot(identical(in_documented_years(years, "SAT")$hospitalization_id, 1:10),
+          identical(hospital_years(years, "SAT")$used, c(TRUE, FALSE, FALSE, FALSE)),
+          identical(in_documented_years(years, "SAT", min_pct = 10)$hospitalization_id, c(1:10, 33:42)),
+          identical(hospital_years(years, "SAT", min_pct = 10)$used, c(TRUE, FALSE, FALSE, TRUE)))
+# A delivery charted only on a day that is not eligible: no day of that year could be compared for its delivery.
+not_eligible <- mutate(years, sat_delivery_performed_raw = if_else(hospitalization_id == 2, "No", NA_character_))
+stopifnot(!any(hospital_years(not_eligible, "SAT")$used), !any(hospital_years(mutate(not_eligible, SAT_eligible = NA), "SAT")$used))
+# The summary: the whole site first, then each hospital (primary 50% + 10% eligible delivery gate).
+kept <- documented_years_summary(years, "SAT", "SAT_delivered_primary")
+stopifnot(identical(kept$hospital_id, c("all", "A", "B", "C")), kept$min_pct_documented[1] == 50, kept$min_pct_delivery[1] == 10,
+          kept$n_hospitals == c(3, 1, 1, 1), kept$n_hospitals_used == c(1, 1, 0, 0),
+          kept$n_years == c(4, 2, 1, 1), kept$n_years_used == c(1, 1, 0, 0), kept$n_years_screen_only == c(1, 0, 1, 0),
+          kept$n_hospitalizations == c(42, 21, 11, 10), kept$n_hospitalizations_used == c(10, 10, 0, 0),
+          kept$n_eligible_days == c(27, 11, 11, 5), kept$n_eligible_days_used == c(5, 5, 0, 0),
+          kept$n_delivered == c(11, 6, 2, 3), kept$n_delivered_used == c(3, 3, 0, 0))
 # Patients without a hospital are not a hospital of their own, unless the site names no hospital at all.
-unnamed <- mutate(years, hospital_id = na_if(hospital_id, "B"), flowsheet_SAT_documented = "yes")
-stopifnot(in_documented_years(unnamed, "SAT")$hospitalization_id == 1:21, documented_years_summary(unnamed, "SAT")$n_hospitalizations_no_hospital == 5,
-          nrow(in_documented_years(mutate(unnamed, hospital_id = NA_character_), "SAT")) == 26)
+unnamed <- mutate(years, hospital_id = na_if(hospital_id, "B"), flowsheet_SAT_documented = "yes", sat_delivery_performed_raw = "No")
+no_hospital <- mutate(unnamed, hospital_id = NA_character_)
+stopifnot(identical(in_documented_years(unnamed, "SAT")$hospitalization_id, c(1:21, 33:42)),
+          documented_years_summary(unnamed, "SAT", "SAT_delivered_primary")$n_hospitalizations_no_hospital == 11,
+          nrow(in_documented_years(no_hospital, "SAT")) == 42, documented_years_summary(no_hospital, "SAT", "SAT_delivered_primary")$n_hospitals[1] == 1)
 
 # Four eligible days: delivered, charted as not delivered, and two without any entry, whose label is 0. The fifth is not eligible.
 five_days <- data.frame(hospitalization_id = 1:5, hospital_id = c("A", "A", "B", "B", "B"), SBT_eligible = c(1, 1, 1, 1, 0),
