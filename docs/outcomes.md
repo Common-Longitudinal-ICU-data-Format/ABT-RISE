@@ -113,6 +113,10 @@ The death or hospice model of A5 and part 1 of A4, alive at 28 days, are reporte
 | `A3_tte_outcomes/models/A3_known_effect_tests.csv` | 3.K | Six rows, four for the SBT and two for the SAT: trial, view, question, odds ratio with its limits, rows, hospitals |
 | `A5_mort_outcomes/models/A345_landmark_coefs.csv` | 5.L | The coefficients of the five episode models from the landmark |
 
+### Files that can be added up across sites (D-91)
+
+Percentiles of the sites cannot be combined, so two files hold counts: `A4_VFD_outcomes/models/A4_vfd_counts.csv` has the hospitalizations per whole day of ventilator-free days, and `A5_mort_outcomes/models/A5_los_counts.csv` those per whole day of ICU stay, both by delivery group. ICU stays above 60 days are one row. [changes-r.md](changes-r.md), section 2.12, has the other three files.
+
 ## Statistical interpretation
 
 The analysis plan v8 (SBTSAP_Analysis_Plan_v8.xlsx, 2026-12-08) decides the models. The PI confirmed this on 2026-12-30. The R scripts were corrected to the plan's text on 2026-12-31 (D-53). What the plan asks for and the scripts lacked was added the same day (D-54): covariates at time zero, ICU type, multiple imputation and the records for pooling. A review of that code led to D-55. Section 4.7 of `ABTRISE_345_outcomes_c.R` adds sensitivity analyses that the plan does not list. None of them replaces a model of the plan. Sections 3.K and 5.L are the two proposed additions of 2027-01-01 (D-87, D-88), described above. They replace no model of the plan either, and the statistician decides which analysis is the main one.

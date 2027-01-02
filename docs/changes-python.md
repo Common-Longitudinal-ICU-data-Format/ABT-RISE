@@ -131,7 +131,7 @@ R, V and S are the numbers of the work list for the rules document. P1 to P3 are
 | C14 | Started trials are counted by how they went on. None is called "failed" | output (added) | D-85 |
 | C15 | File 1 says which started SBTs the end of the ventilation cut short, for the known-effect test in R | column (added) | D-85, D-87 |
 
-D-86 fixes the bounds of a later check of the median weight. It is not coded, so it has no entry (section 9, point 3). D-87 is a proposed addition to the outcome analysis in R, for the statistician's review: C15 is its Python part. D-88, the episode models from the landmark, and D-89, mortality as a secondary outcome and the reporting guidelines, change no Python code. D-88 reads the `*_landmark` columns that File 2 has since A13. [changes-r.md](changes-r.md), section 2.10, has all three.
+D-86 fixes the bounds of a later check of the median weight. It is not coded, so it has no entry (section 9, point 3). D-87 is a proposed addition to the outcome analysis in R, for the statistician's review: C15 is its Python part. D-88, the episode models from the landmark, and D-89, mortality as a secondary outcome and the reporting guidelines, change no Python code. D-88 reads the `*_landmark` columns that File 2 has since A13. [changes-r.md](changes-r.md), section 2.10, has all three. D-90 and D-91 change the R output only: sections 2.11 and 2.12 there.
 
 Part C also has three small changes without a decision, for Windows and for a site without git. They are at the end of section 8.
 

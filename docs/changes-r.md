@@ -49,7 +49,7 @@ Contents: [1 Open questions](#1-open-questions) · [2 Changes in each analysis](
 
 ### 1.0 Items for the meeting of 2027-01-06
 
-Ten items, M1 to M10. M2 is a proposal, and nothing of it is coded. M1 has two proposed additions that are coded since 2027-01-01, and a proposal that is not coded. M3 to M10 ask about code that exists. The PI decides after your advice. In M1 you decide which analysis is the main one.
+Eleven items, M1 to M11. M11 is the draft of the coordinating center's script. M2 is a proposal, and nothing of it is coded. M1 has two proposed additions that are coded since 2027-01-01, and a proposal that is not coded. M3 to M10 ask about code that exists. The PI decides after your advice. In M1 you decide which analysis is the main one.
 
 **M1. What the outcome models are for: two proposed additions (coded), and the flowsheet trial as the exposure (not coded).**
 
@@ -120,6 +120,12 @@ The rest of this item is the earlier proposal on the flowsheet trial. It stays o
 An independent review of the models found the points of M9 and M10.
 
 **Also still due from you (D-80):** the test of the two options for a patient without any weight: a stand-in weight, which the code now uses, or a minimum dose (section 1.3).
+
+**M11. (2027-01-01) The draft of the coordinating center's script (D-92).**
+
+- **Now:** `code/coordinating/` holds a first draft that checks the folders of the sites, pools them and draws the figures (section 2.13). Its README lists 27 choices, each a named setting.
+- **Questions:** (a) do you want to use this draft, change it, or keep your own script? (b) Random effects with REML and the modified Hartung-Knapp interval: with 2 to 4 sites this interval is very wide. Is it the interval to report, and from how many sites on do you report a prediction interval? (c) A site that dropped a covariate is left out of the pooled estimate by default (`REQUIRE_SAME_COVARIATES`). Should it be pooled with a note instead? (d) The hospitals are the only level of the mixed model of agreement and delivery: hospitals are not nested in sites. Do you agree? (e) Which models are primary in the pooled tables (`PRIMARY_MODELS`)?
+- **Not built, for your view:** the pooled models of Analysis 6, leaving one site out in turn, and a Bayesian interval for few sites.
 
 ### 1.1 Six changes that the literature advises (five not implemented)
 
@@ -290,6 +296,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 **Files and pooling**
 
 25. **What the coordinating center reads.**
+    - **(2027-01-01)** A draft of a coordinating center script is now in `code/coordinating/` (section 2.13, item M11). Its setting for the version is `EXPECTED_DEFINITIONS_VERSION`.
     - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-8` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
     - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT`, `3S12_hours_added_up`, `3S13_carry_6h` and `3S14_nee_01_SBT` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT`, `2S18_hours_added_up_SBT`, `2S19_carry_6h_SAT`, `2S20_carry_6h_SBT` and `2S21_nee_01_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
     - **(2027-01-01)** Two more new files, from the proposed additions of section 2.10: `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/` (section 3.K, D-87) and `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/` (section 5.L, D-88).
@@ -613,19 +620,6 @@ The PI made these decisions on 2027-01-01. The log has each one with its reason 
 
 **Questions for you.** Three, all in section 1.0: M7 (the checks use the imputed copies of the main rule), M8 (one competing level for five kinds of ending) and M1 (the flowsheet trial as the exposure).
 
-### 2.11 What the reporting guidelines asked for (2027-01-01)
-
-PI decision of 2027-01-01 (D-90). No model and no number changes.
-
-| Change | Where | What you see |
-|---|---|---|
-| Analysis 2 names its metrics as agreement, because the flowsheet is an imperfect reference standard | `REPORTED_AS` in `agreement.R`; the two exports and the figure labels of script 02 | `A2_metrics.csv` and `A2_sensitivity_metrics.csv` have a new column `reported_as`: positive, negative and overall percent agreement. `metric` keeps `sensitivity`, `specificity` and `accuracy`, so your code still reads the files |
-| Every definition of the trials side by side | Section 5.F of script 345 | `diagnostics/sensitivity_definitions_all.csv` and `diagnostics/fig_sensitivity_definitions.png`: the main definition and S1 to S14, for each outcome model |
-| The exposure rows carry their model | `exposure_rows()` in script 345 now starts from `coefficients_of()` | `A3_`, `A4_` and `A5_sensitivity_coefs.csv` have the new columns `model`, `n`, `n_hospitals`, `single_hosp`, `hospital_variance` and `hospital_icc` |
-| A list of the shared files | End of `ABTRISE_run_all.R` | `<site>_shared_files_manifest.csv`: site, definitions version, code commit, file, size and checksum |
-
-Not done, and for your view: a pooled Table 1 needs means, standard deviations and counts from each site; a pooled agreement needs the 2 by 2 table of each hospital; the delivery table has the counts per hospital for the main definition and six of the others. [reporting.md](reporting.md), section 4, lists them.
-
 ### 2.10 Two proposed additions to the outcome analysis, and mortality as secondary (2027-01-01)
 
 PI decisions of 2027-01-01 (D-87 to D-89). Each answers a problem that biases toward the expected result. An independent review of the models found the first, and the second is the advised change 1 of section 1.1. The two additions are proposals for your review on 2027-01-06. They replace no model of the plan, and **you decide which analysis is the main one**. Both came after commit `1641fab`.
@@ -664,6 +658,60 @@ What the models are for: the paper validates the EHR signature and moves away fr
 **Reporting (D-89).** The paper follows STROBE with RECORD, and STARD 2015 for Analysis 2. [reporting.md](reporting.md) has the guidelines with their PubMed IDs, the place of each output in the paper, and what is not yet in the code or the plan.
 
 **Questions for you.** Which analysis is the main one (item M1 of section 1.0). Two further questions on Analysis 5 from the same review are items M9 and M10.
+
+### 2.11 What the reporting guidelines asked for (2027-01-01)
+
+PI decision of 2027-01-01 (D-90). No model and no number changes.
+
+| Change | Where | What you see |
+|---|---|---|
+| Analysis 2 names its metrics as agreement, because the flowsheet is an imperfect reference standard | `REPORTED_AS` in `agreement.R`; the two exports and the figure labels of script 02 | `A2_metrics.csv` and `A2_sensitivity_metrics.csv` have a new column `reported_as`: positive, negative and overall percent agreement. `metric` keeps `sensitivity`, `specificity` and `accuracy`, so your code still reads the files |
+| Every definition of the trials side by side | Section 5.F of script 345 | `diagnostics/sensitivity_definitions_all.csv` and `diagnostics/fig_sensitivity_definitions.png`: the main definition and S1 to S14, for each outcome model |
+| The exposure rows carry their model | `exposure_rows()` in script 345 now starts from `coefficients_of()` | `A3_`, `A4_` and `A5_sensitivity_coefs.csv` have the new columns `model`, `n`, `n_hospitals`, `single_hosp`, `hospital_variance` and `hospital_icc` |
+| A list of the shared files | End of `ABTRISE_run_all.R` | `<site>_shared_files_manifest.csv`: site, definitions version, code commit, file, size and checksum |
+
+Section 2.12 adds what was still missing for pooling.
+
+### 2.12 Files for the coordinating center (2027-01-01)
+
+PI decision of 2027-01-01 (D-91). Five new files, so that the coordinating center can add the sites up without going back to a site. No model and no existing file changes.
+
+| File | Written by | What it holds |
+|---|---|---|
+| `diagnostics/table1_pooling.csv` | `table1_pooling()` in `code/helper/site_summaries.R`, script 01 | Table 1 in numbers, for the groups Overall, SAT-Eligible, SBT-Eligible and Either-Eligible: counts, means and standard deviations for every variable. The medians stay for the site itself |
+| `A2_criterion/models/A2_confusion_by_hospital.csv` | `hospital_cells()` in `code/helper/agreement.R`, script 02 | The 2 by 2 table of the signature against the flowsheet, for each hospital and each definition. Script 02 stops when the hospital rows do not add up to the site row |
+| `diagnostics/delivery_counts_by_hospital.csv` | `delivery_counts_by_hospital()` in `code/helper/site_summaries.R`, script 01 | Eligible days and trials per hospital, for the main definition and S1 to S14, each on its own eligible days |
+| `A4_VFD_outcomes/models/A4_vfd_counts.csv` | `counts_by_value()` in `code/helper/outcomes.R`, script 345 | Hospitalizations per whole day of ventilator-free days, by delivery group |
+| `A5_mort_outcomes/models/A5_los_counts.csv` | The same function | Hospitalizations per whole day of ICU stay, by delivery group. Stays above 60 days are one row |
+
+**Why counts.** Medians and quartiles of the sites cannot be combined. Counts, means and standard deviations can. From the counts per day the coordinating center gets the exact quartiles of all sites together.
+
+**Small counts.** These files hold counts per hospital and per day, so they hold more small counts than the others. Question 27, whether counts under 10 must be hidden, matters most here.
+
+**Tests.** `tests/test_site_summaries.R`, which runs in CI.
+
+### 2.13 A draft of the coordinating center's script (2027-01-01)
+
+PI decision of 2027-01-01 (D-92). **A draft for your review: you own every statistical choice in it, and you decide whether it is used, changed or replaced by your own script.** No site runs it, and it changes no site output.
+
+- **Where:** `code/coordinating/combine_sites.R` (the script, with every choice as a named setting at the top), `pooling.R`, `figures.R` and a [README](../code/coordinating/README.md) that lists the 27 choices with their sources.
+- **What it reads:** one folder per site, as the site shared it. It never reads patient data, and it refuses a file with a column that identifies a patient or holds a date and time.
+- **What it checks:** the definitions version of each site, the checksum of each file against the site's manifest (D-90), the model family and covariates of each model (`model_specs_a345.csv`), and that the hospital rows of Analysis 2 add up to the site row (D-91). `disposition.csv` has every site, file and model with its status and reason. A model that a site could not fit is never counted as zero.
+- **What it pools:**
+
+| Product | Method, as a draft default |
+|---|---|
+| The SAT and SBT estimates of the outcome models, of every definition, of the known-effect test and of the landmark models | Random effects on the log scale, REML, the modified Hartung-Knapp interval (`metafor::rma.uni(method = "REML", test = "adhoc")`), tau-squared, I-squared, Q, a prediction interval from 3 sites, and the common-effect estimate beside it |
+| Table 1 | Counts added up; means weighted by the patients with a value; an SD that holds the spread within and between the sites |
+| Agreement with the flowsheet, and delivery, between hospitals | A binomial mixed model on the counts with a random intercept for each hospital, with the median odds ratio and the intraclass correlation; the summed counts beside it |
+| Ventilator-free days and ICU stay | Median and quartiles from the added-up counts of D-91 |
+
+- **Figures:** a forest plot of the sites for each association, one of all definitions for each outcome, and delivery by hospital, as vector PDF and PNG in the style that JAMA asks for.
+- **What it needs:** the package `metafor`, which is not in `renv.lock`, because the sites do not need it.
+- **Not built:** the pooled models of Analysis 6, leaving one site out in turn, a Bayesian interval for 2 to 4 sites.
+- **Tested on:** made-up tables (`tests/test_coordinating.R`, which runs in CI on Linux) and copies of one synthetic site folder. It has never read results of a site.
+
+**Question for you: M11** in section 1.0.
 
 ## 3. How the shared functions work
 

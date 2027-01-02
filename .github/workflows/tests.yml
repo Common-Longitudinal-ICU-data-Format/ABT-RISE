@@ -48,6 +48,10 @@ jobs:
       - run: Rscript --vanilla tests/test_outcomes.R
       - run: Rscript --vanilla tests/test_models.R
       - run: Rscript --vanilla tests/test_site_summaries.R
+      # The coordinating center pools the sites with metafor. The sites do not need it, so renv.lock does not hold it.
+      - name: Install metafor for the test of the coordinating center
+        run: Rscript --vanilla -e 'if (!requireNamespace("metafor", quietly = TRUE)) install.packages("metafor", repos = "https://cloud.r-project.org")'
+      - run: Rscript --vanilla tests/test_coordinating.R
 
   # The same R tests on the other two systems that sites use, with the current packages of CRAN.
   # The job above checks the exact versions of renv.lock; this one checks that nothing depends on Linux.

@@ -155,6 +155,7 @@ The PI also decided outside a meeting on 2026-12-30 and 2026-12-31. Section 2 ma
 | d | Whether counts under 10 in the shared files must be hidden. The code shows them as they are | D-75; [changes-r.md](changes-r.md), question 27 |
 | e | A check of the median weight: the same doses treated as "not known", and a low and a high weight in place of the median. The bounds are fixed: 50 kg and 120 kg, or the 5th and 95th percentile of weight by sex at the site. It will be added only if the counts at the sites are not small | D-80, D-86 |
 | f | How each site charts a T-piece: as a device, as a mode name or as the mode category Blow by | D-34, D-70 |
+| h | How the sites are pooled. A draft script exists, and every statistical choice in it waits for the statistician: the pooling model and its interval, when a prediction interval is reported, and which sites are left out of a pooled estimate | D-92; [changes-r.md](changes-r.md), item M11 |
 | g | Which outcome analysis is the main one: the models of the plan, or the two proposed additions, the known-effect test of the daily model and the episode models from the landmark. Both are coded, and they replace no model of the plan. The statistician decides on 2027-01-06 | D-87, D-88; [changes-r.md](changes-r.md), section 2.10 |
 
 ## 2. Every clinical decision, with its evidence and its meeting
@@ -298,6 +299,8 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 | Section 2.6 | Analysis 2: the lines 2S7 to 2S21 for the other definitions of the trials. 2S17 and 2S18 are the SAT and the SBT with the hours added up (S12). 2S19 and 2S20 are the SAT and the SBT with every running dose carried for 6 hours (S13). 2S21 is the SBT with a vasopressor limit of 0.1 (S14) |
 | Section 2.9 | The decisions of 2027-01-01, the four checks, the new files, and three questions for you |
 | Section 2.10 | The two proposed additions: the known-effect test of the daily model (section 3.K of script 345, D-87) and the episode models from the landmark (section 5.L, D-88). You decide which analysis is the main one |
+| Sections 2.11 and 2.12 | What the reporting guidelines asked for (D-90), and the five new files for the coordinating center (D-91). No model changes |
+| Section 2.13 and item M11 | A draft of the coordinating center's script, in `code/coordinating/` (D-92). Every statistical choice in it is a draft default for you to confirm, change or replace |
 | Section 5.1 | The 14 definitions S1 to S14. S3 is now "dexmedetomidine must stop". S8 has no model. S10 and S11 replace one PEEP sensitivity. S12, S13 and S14 are new |
 
 **What changed in the R files**
@@ -316,7 +319,7 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 
 **Mortality is a secondary outcome (D-89).** The models are unchanged: only labels and text change. [reporting.md](reporting.md) names the reporting guidelines and what is not yet in the code or the plan.
 
-**The coordinating center** must read `2027-01-01-rules-8` as the version, and `competing` in the cumulative incidence files. Two files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`.
+**The coordinating center** must read `2027-01-01-rules-8` as the version, and `competing` in the cumulative incidence files. Two result files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`. Since D-90 every run writes `<site>_shared_files_manifest.csv`, the list of its shared files with the version and a checksum. Since D-91 five files hold what can be added up across sites: `diagnostics/table1_pooling.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A4_vfd_counts.csv` and `A5_los_counts.csv`.
 
 ## 5. For a site that runs the code
 
@@ -327,6 +330,7 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
   - `sat_standard/sat_eligibility_hours_<site>.csv` and `sbt_both_stabilities/sbt_eligibility_hours_<site>.csv`: ventilator days that are eligible with the six hours in a row, with the six hours added up, or with both (D-82).
   - `sbt_both_stabilities/sbt_rule_counts_<site>.csv`, `a3_endings_<site>.csv`, `a3_death_records_<site>.csv`, `a3_trials_followed_<site>.csv` and `a3_reintubation_<site>.csv` (D-75).
   - `sbt_both_stabilities/sbt_started_trials_<site>.csv`: per hospital, the trials that started, that held 30 minutes, that ended with the ventilation, and that were started, not sustained to 30 minutes (D-85).
+- New files from the R scripts, also in `output_to_share/` (D-90, D-91): `<site>_shared_files_manifest.csv`, `diagnostics/table1_pooling.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `A4_VFD_outcomes/models/A4_vfd_counts.csv` and `A5_mort_outcomes/models/A5_los_counts.csv`. The last five hold counts per hospital or per day: look for small counts in them first.
 - Step 02 now writes a second table for the sensitivity S13, `output_phi/wide_dataset_carry_6h.parquet` (D-83). It is row-level: never share it. `dose_entry_gaps_<site>.csv` shows how often your running doses go 6, 12 and 24 hours without a newer entry.
 - Please tell the PI how your site charts a T-piece: as a device, as a mode name or as the mode category Blow by (section 1.4, point f).
 - Share counts only, and review small counts before sharing: the code does not hide them. Do not put results of a site in this repository, an issue or a pull request.

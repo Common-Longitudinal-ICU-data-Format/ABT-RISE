@@ -16,7 +16,7 @@ Definitions version: `2027-01-01-rules-8`. See [When the version changes](#when-
 | A site analyst who runs the code | This page: [the required tables](#required-clif-tables-and-fields), [the five steps](#detailed-instructions-for-running-the-project) and [If something goes wrong](#if-something-goes-wrong) | The [changelog](CHANGELOG.md), for the version you run |
 | A clinical co-author | [Decisions for review](docs/decisions-for-review.md), sections 1 and 2 | [Reporting](docs/reporting.md) and [outcome definitions](docs/outcomes.md). The [decision log](docs/DECISION_LOG.md), to look up one decision by its ID, such as `D-73` |
 | A data scientist | [Decisions for review](docs/decisions-for-review.md), section 3 | [Changes in Python](docs/changes-python.md), part C, and [Contributing](CONTRIBUTING.md) |
-| A statistician | [Decisions for review](docs/decisions-for-review.md), section 4 | [Changes in R](docs/changes-r.md), sections 1.0, 2.2, 2.9 and 2.10, [Outcome definitions](docs/outcomes.md) and [Reporting](docs/reporting.md) |
+| A statistician | [Decisions for review](docs/decisions-for-review.md), section 4 | [Changes in R](docs/changes-r.md), sections 1.0, 2.2 and 2.9 to 2.13, [Outcome definitions](docs/outcomes.md) and [Reporting](docs/reporting.md) |
 
 ## CLIF VERSION
 
@@ -49,6 +49,7 @@ The paper validates this EHR signature and moves away from the human flowsheet a
 | [Variable crosswalk](docs/variable_crosswalk.csv) | Each variable of the analysis plan, its column and the line of code that makes it |
 | [Changes in Python](docs/changes-python.md), [changes in R](docs/changes-r.md) | What changed in the code since December 2026, and why |
 | [Changelog](CHANGELOG.md) | The versions of the definitions, and which results can be pooled |
+| [Coordinating center](code/coordinating/README.md) | How the folders of the sites are checked and combined, and the statistical choices that wait for the statistician. A draft |
 | [Contributing](CONTRIBUTING.md) | How to change the code, and how to run the tests |
 
 ## Required CLIF tables and fields
@@ -465,7 +466,8 @@ ABT-RISE/
 ├── pyproject.toml, uv.lock       Python packages
 ├── renv.lock                     R packages
 ├── code/                         steps 01 to 05 (Python) and the R analysis
-│   └── helper/                   the rules, one file per topic
+│   ├── helper/                   the rules, one file per topic
+│   └── coordinating/             combines the folders of the sites. A draft, and no site runs it
 ├── config/abtrise_params.yaml    study settings, the same at every site
 ├── docs/                         changes, decisions, definitions
 └── tests/                        tests on made-up data
