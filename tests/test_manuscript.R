@@ -261,6 +261,26 @@ split_table3 <- outcomes_table(split_models)
 stopifnot(identical(unname(unlist(split_table3$rows[2, 2:3])), c("2000 / 1800[^split_n]", "1400 / 1250[^split_n]")),
           "split_n" %in% names(split_table3$notes))
 
+# eTable 9 known_effect_table prints distinct non-NA labels for the 4-level sbt_breakdown view alongside existing views.
+ke_rows <- made_up(
+  trial = c("SAT", "SBT", "SBT", "SBT", "SBT"),
+  view = c("eligible_days", "eligible_days", "sbt_breakdown", "sbt_breakdown", "sbt_breakdown"),
+  model = c("A3_known_effect_SAT_eligible_days", "A3_known_effect_SBT_eligible_days",
+            rep("A3_known_effect_SBT_sbt_breakdown", 3)),
+  term = c("SAT_trial", "SBT_trial", "SBT_held_30min", "SBT_short_not_cut_short", "SBT_cut_short"),
+  measure = "Odds ratio", n_hospitalizations = 1000, n_events = 600,
+  n_sites = 3, pooled = TRUE, estimate = 1.4, conf.low = 1.1, conf.high = 1.8, p.value = 0.004)
+lm_rows <- made_up(
+  model = c("A3_finegray_landmark", "A3_finegray_landmark"),
+  term = c("SAT_prop_final_primary", "SBT_prop_final_2min"),
+  measure = "Subdistribution hazard ratio", n_hospitalizations = 700, n_events = 400,
+  n_sites = 3, pooled = TRUE, estimate = 1.2, conf.low = 1.0, conf.high = 1.4, p.value = 0.04)
+ke_tab <- known_effect_table(ke_rows, lm_rows)
+stopifnot(!anyNA(ke_tab$rows$Test),
+          any(grepl("held >=30 min vs no SBT", ke_tab$rows$Test, fixed = TRUE)),
+          any(grepl("<30 min not cut short vs no SBT", ke_tab$rows$Test, fixed = TRUE)),
+          any(grepl("cut short by ventilation end vs no SBT", ke_tab$rows$Test, fixed = TRUE)))
+
 # ---- the factors of delivery: an odds ratio per unit becomes that for the step of its label ----
 factors <- made_up(trial = rep(c("SAT", "SBT"), each = 2), term = c("age", "sexMale"), pooled = c(TRUE, FALSE, TRUE, TRUE), estimate = c(0.99, 1.2, 1.01, 1), conf.low = 0.98, conf.high = 1.3)
 factor_rows <- factor_forest_rows(factors)

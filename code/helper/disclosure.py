@@ -46,9 +46,12 @@ class Rule:
     parts: tuple = ()               # (part, total): the rest of the total is a count as well
     sums: tuple = ()                # columns of one row that add up, the total last
     over: tuple | None = None       # (keys, columns): the rows with the same keys add up to a total shown elsewhere
+    nested: tuple | None = None     # (slice_keys, item_key, gate_col, (inner, outer), columns): outer is a superset of inner
+    paired: tuple = ()              # (match_col, inner_re, outer_repl, key_cols, columns): matched inner/outer total rows
     shares: tuple = ()              # (percent, total): the percent gives a count back
     ranges: tuple | None = None     # keys of a table of ranges: from, to, n
     drop: tuple = ()                # columns that stay at the site
+    min_patients: str | None = None # dropped patient-count column that still hides the row's counts when 1 to 10
 
 
 # ---- one table ------------------------------------------------------------------------------------------------------
@@ -81,8 +84,136 @@ def protect_sums(values: dict, hidden: set, sums: list[list]) -> set:
     return hidden
 
 
+def nested_pairs(table: list[dict], nested: tuple) -> list[tuple[dict, tuple]]:
+    """Group matching (inner, outer) row indices by slice and item for a nested-gate rule."""
+    slice_keys, item_key, gate_col, (inner_val, outer_val), columns = nested
+    slices: dict = {}
+    for i, row in enumerate(table):
+        gate = row.get(gate_col)
+        if gate not in (inner_val, outer_val):
+            continue
+        s_key = tuple(row.get(k) for k in slice_keys)
+        item = row.get(item_key)
+        entry = slices.setdefault(s_key, {}).setdefault(item, [None, None])
+        entry[0 if gate == inner_val else 1] = i
+    return [(items, columns) for items in slices.values()
+            if any(p[0] is not None for p in items.values()) and any(p[1] is not None for p in items.values())]
+
+
+def _hide_nested_diffs(diffs: dict, items: dict, col: str, hidden: set) -> None:
+    """Hide outer cells for `col` when total or per-item nested differences expose a count of 1 to 10."""
+    diff_total = sum(diffs.values())
+    if small(diff_total):
+        for _, i_out in items.values():
+            if i_out is not None:
+                hidden.add((i_out, col))
+    elif diff_total > LARGEST_HIDDEN:
+        hidden_diffs = {item for item, d in diffs.items() if small(d)}
+        while hidden_diffs and (len(hidden_diffs) == 1 or small(sum(diffs[k] for k in hidden_diffs))):
+            candidates = [k for k, d in diffs.items() if k not in hidden_diffs and d > 0]
+            if not candidates:
+                break
+            hidden_diffs.add(min(candidates, key=lambda k: diffs[k]))
+        for item in hidden_diffs:
+            i_out = items[item][1]
+            if i_out is not None:
+                hidden.add((i_out, col))
+
+
+def protect_nested(table: list[dict], values: dict, hidden: set, nested: tuple, parts: tuple = ()) -> set:
+    """Hide outer-gate cells when outer minus inner (for counts or part/total remainders) exposes 1 to 10."""
+    hidden = set(hidden)
+    for items, columns in nested_pairs(table, nested):
+        for col in columns:
+            diffs = {}
+            for item, (i_in, i_out) in items.items():
+                v_in = 0 if i_in is None else values.get((i_in, col))
+                v_out = 0 if i_out is None else values.get((i_out, col))
+                if v_in is None or v_out is None or v_out < v_in:
+                    diffs = None
+                    break
+                diffs[item] = v_out - v_in
+            if diffs is not None:
+                _hide_nested_diffs(diffs, items, col, hidden)
+        for part, total in parts:
+            if part not in columns or total not in columns:
+                continue
+            diffs = {}
+            for item, (i_in, i_out) in items.items():
+                p_in = 0 if i_in is None else values.get((i_in, part))
+                t_in = 0 if i_in is None else values.get((i_in, total))
+                p_out = 0 if i_out is None else values.get((i_out, part))
+                t_out = 0 if i_out is None else values.get((i_out, total))
+                if None in (p_in, t_in, p_out, t_out) or (t_out - p_out) < (t_in - p_in):
+                    diffs = None
+                    break
+                diffs[item] = (t_out - p_out) - (t_in - p_in)
+            if diffs is not None:
+                _hide_nested_diffs(diffs, items, part, hidden)
+    return hidden
+
+
+def mirror_nested(table: list[dict], values: dict, hidden: set, nested: tuple) -> set:
+    """Keep an outer cell with zero difference from restoring a hidden inner cell."""
+    hidden = set(hidden)
+    for items, columns in nested_pairs(table, nested):
+        for col in columns:
+            for i_in, i_out in items.values():
+                if i_in is not None and i_out is not None and (i_in, col) in hidden:
+                    if values.get((i_in, col)) == values.get((i_out, col)):
+                        hidden.add((i_out, col))
+    return hidden
+
+
+def paired_rows(table: list[dict], spec: tuple) -> list[tuple[int, int, tuple]]:
+    """Find (inner_idx, outer_idx, columns) row pairs matched by regex rewrite on match_col plus key_cols."""
+    match_col, inner_re, outer_repl, key_cols, columns = spec
+    pat = re.compile(inner_re)
+    index = {(row.get(match_col), tuple(row.get(k) for k in key_cols)): i for i, row in enumerate(table)}
+    pairs = []
+    for i_in, row in enumerate(table):
+        text = row.get(match_col) or ""
+        if pat.fullmatch(text):
+            outer_val = pat.sub(outer_repl, text)
+            i_out = index.get((outer_val, tuple(row.get(k) for k in key_cols)))
+            if i_out is not None and i_out != i_in:
+                pairs.append((i_in, i_out, columns))
+    return pairs
+
+
+def protect_paired(table: list[dict], values: dict, hidden: set, paired: tuple, parts: tuple = ()) -> set:
+    """Hide outer totals when outer minus inner (for counts or part/total remainders) exposes 1 to 10."""
+    hidden = set(hidden)
+    for spec in paired:
+        for i_in, i_out, columns in paired_rows(table, spec):
+            for col in columns:
+                v_in, v_out = values.get((i_in, col)), values.get((i_out, col))
+                if v_in is not None and v_out is not None and small(v_out - v_in):
+                    hidden.add((i_out, col))
+            for part, total in parts:
+                if part not in columns or total not in columns:
+                    continue
+                p_in, t_in = values.get((i_in, part)), values.get((i_in, total))
+                p_out, t_out = values.get((i_out, part)), values.get((i_out, total))
+                if None not in (p_in, t_in, p_out, t_out) and small((t_out - p_out) - (t_in - p_in)):
+                    hidden.add((i_out, part))
+    return hidden
+
+
+def mirror_paired(table: list[dict], values: dict, hidden: set, paired: tuple) -> set:
+    """Keep an outer total with zero difference from restoring a hidden inner total."""
+    hidden = set(hidden)
+    for spec in paired:
+        for i_in, i_out, columns in paired_rows(table, spec):
+            for col in columns:
+                if (i_in, col) in hidden and values.get((i_in, col)) == values.get((i_out, col)):
+                    hidden.add((i_out, col))
+    return hidden
+
+
 def protect(table: list[dict], rule: Rule) -> list[dict]:
     """The rows as they may leave the site. Every value is text, as in the file."""
+    too_few = {i for i, row in enumerate(table) if rule.min_patients and small(number(row.get(rule.min_patients) or ""))}
     table = [{name: text for name, text in row.items() if name not in rule.drop} for row in table]
     if not table:
         return table
@@ -91,12 +222,16 @@ def protect(table: list[dict], rule: Rule) -> list[dict]:
     names = list(table[0])
     counts = [name for name in names if is_count(name)]
     values = {(i, name): number(row[name]) for i, row in enumerate(table) for name in counts}
-    hidden = {cell for cell, n in values.items() if small(n)}
+    hidden = {cell for cell, n in values.items() if small(n)} | {(i, name) for i in too_few for name in counts}
     for part, total in rule.parts:
         for i in range(len(table)):
             n, whole = values.get((i, part)), values.get((i, total))
             if n is not None and whole is not None and small(whole - n):
                 hidden.add((i, part))
+    if rule.nested:
+        hidden = protect_nested(table, values, hidden, rule.nested, rule.parts)
+    if rule.paired:
+        hidden = protect_paired(table, values, hidden, rule.paired, rule.parts)
 
     sums = [[(i, name) for name in columns] for columns in rule.sums if set(columns) <= set(names) for i in range(len(table))]
     if rule.over:
@@ -110,6 +245,13 @@ def protect(table: list[dict], rule: Rule) -> list[dict]:
                 values[elsewhere] = sum(values.get((i, name)) or 0 for i in members)
                 sums.append([(i, name) for i in members] + [elsewhere])
     hidden = {cell for cell in protect_sums(values, hidden, sums) if cell[0] != "total"}
+    mirrored = hidden
+    if rule.nested:
+        mirrored = mirror_nested(table, values, mirrored, rule.nested)
+    if rule.paired:
+        mirrored = mirror_paired(table, values, mirrored, rule.paired)
+    if mirrored != hidden:
+        hidden = {cell for cell in protect_sums(values, mirrored, sums) if cell[0] != "total"}
 
     for i, name in hidden:
         table[i][name] = ""
@@ -207,6 +349,12 @@ SHARED = {
     "A2_criterion/figures/A2_*boot_dist.csv": Rule(),
     "A2_criterion/figures/A2_D4_kappa_by_ventday*_data.csv": Rule(shares=(("pct_fs_pos", "n_pairs"), ("pct_alg_pos", "n_pairs"))),
     # Analyses 3 to 6: coefficients, variances and curves
+    "A3_tte_outcomes/models/A3_discordant_validity_coefs.csv": Rule(
+        paired=(("gate", r"^primary$", "10pct", ("trial", "model_role", "term"), ("n",)),)),
+    "A3_tte_outcomes/models/A3_discordant_cell_counts.csv": Rule(
+        parts=(("n_events", "n_days"), ("n_events", "n_hospitalizations"), ("n_hospitalizations", "n_days")),
+        over=(("trial", "gate"), ("n_days", "n_events", "n_hospitalizations")),
+        nested=(("trial",), "discordant_group", "gate", ("primary", "10pct"), ("n_days", "n_events", "n_hospitalizations"))),
     "A[3456]_*/models/*_coefs.csv": Rule(),
     "A3_tte_outcomes/models/A3_known_effect_tests.csv": Rule(),
     "A3_tte_outcomes/models/A3_dt_primary_re_variance.csv": Rule(),
@@ -227,13 +375,20 @@ SHARED = {
     "A6_benchmark_outcomes/models/*A6_hospital_aggregate_summary.csv": Rule(
         parts=DELIVERED, over=(("trial", "age_group"), ("n_eligible_days", "n_delivered", "n_hospitalizations")),
         shares=tuple((name, "n_eligible_days") for name in ("sex_pct_male", "sedation_prior_pct", "NEE_prior_pct"))),
-    "A6_expected_by_hospital.csv": Rule(parts=DELIVERED, over=(("trial",), ("n_eligible_days", "n_delivered"))),     # second round (D-97)
+    "A6_expected_by_hospital.csv": Rule(
+        parts=DELIVERED,
+        over=(("trial",), ("n_eligible_days", "n_delivered")),
+        drop=("n_patients", "deff_cluster"),
+        min_patients="n_patients"),     # second round (D-97); patient counts and deff_cluster stay local
     "A6_benchmark_outcomes/models/A6_*re_variance_mor.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_*ccc_results.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_icc_patient_diagnostic.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_reference_profile.csv": Rule(),
     # Diagnostics
-    "diagnostics/model_specs_a*.csv": Rule(parts=(("n_events", "n_rows"), ("n_events", "n_hospitalizations"))),
+    "diagnostics/model_specs_a*.csv": Rule(
+        parts=(("n_events", "n_rows"), ("n_events", "n_hospitalizations"), ("n_hospitalizations", "n_rows")),
+        paired=(("model", r"^(A3_discordant_.+)_primary_(.+)$", r"\1_10pct_\2", (),
+                 ("n_rows", "n_rows_certain", "n_hospitalizations", "n_events")),)),
     "diagnostics/model_vcov_a*.csv": Rule(),
     "diagnostics/covariate_checks_a*.csv": Rule(),
     "diagnostics/sensitivity_definitions_all.csv": Rule(),

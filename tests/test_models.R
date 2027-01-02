@@ -22,12 +22,13 @@ set.seed(20261231)
 
 # ---- time zero ------------------------------------------------------------------
 # The first patient was intubated on 1 January, so the row of 2 January holds the values of time zero.
-days <- data.frame(hospitalization_id = c("a", "a", "b"), vent_start_date = as.Date("2100-01-01"),
-                   icu_day_date = as.Date(c("2100-01-02", "2100-01-03", "2100-01-03")),
-                   SOFA_prior = c(9, 4, 7), FiO2_prior = c(.8, .4, .5), PEEP_prior = c(10, 5, 8),
-                   NEE_prior = c(1L, 0L, 1L), sedation_prior = c(1L, 1L, 0L))
+# Duplicate time-zero rows for one hospitalization collapse to a single row so left joins never fan out.
+days <- data.frame(hospitalization_id = c("a", "a", "a", "b"), vent_start_date = as.Date("2100-01-01"),
+                   icu_day_date = as.Date(c("2100-01-02", "2100-01-02", "2100-01-03", "2100-01-03")),
+                   SOFA_prior = c(9, 9, 4, 7), FiO2_prior = c(.8, .8, .4, .5), PEEP_prior = c(10, 10, 5, 8),
+                   NEE_prior = c(1L, 1L, 0L, 1L), sedation_prior = c(1L, 1L, 1L, 0L))
 zero <- time_zero(days)
-stopifnot(identical(zero$hospitalization_id, "a"), zero$SOFA_bl == 9, zero$FiO2_bl == .8, zero$PEEP_bl == 10,
+stopifnot(identical(zero$hospitalization_id, "a"), nrow(zero) == 1L, zero$SOFA_bl == 9, zero$FiO2_bl == .8, zero$PEEP_bl == 10,
           zero$vaso_bl == 1, zero$sedation_bl == 1, setequal(names(zero), c("hospitalization_id", TIME_ZERO)))
 
 # ---- type of ICU -----------------------------------------------------------------
@@ -72,6 +73,15 @@ stopifnot(identical(checks$covariate[checks$action == "used"], c("age", "sex", "
           why["age_twice"] == "determined by the other terms", all(checks$vif[1:4] < 1.1))
 # Ten patients are counted, not ten days: the four patients of icu_other stay too few with ten days each.
 stopifnot(check_covariates("icu_other", exposures, x[rep(seq_len(n), 10), ])$action == "dropped")
+# Non-ICU binary indicators (such as vasopressor or eligibility flags) stay in the model even with fewer than 10 patients.
+x$rare_vaso <- rep(c(1L, 0L), c(6, n - 6))
+stopifnot(check_covariates("rare_vaso", exposures, x)$action == "used")
+# A near-singular correlation matrix that passes qr(X) rank check returns NA VIF instead of crashing check_covariates().
+poly_t <- seq(1, 2, length.out = n)
+poly_cols <- paste0("poly_", 1:8)
+for (k in 1:8) x[[poly_cols[k]]] <- poly_t^k
+near_sing <- check_covariates(poly_cols, exposures, x)
+stopifnot(all(near_sing$action == "used"), all(is.na(near_sing$vif)))
 x$nearly_age <- x$age + rnorm(n, 0, 1)
 stopifnot(all(check_covariates(c("age", "nearly_age"), exposures, x)$flag == "VIF above 10"))
 
@@ -89,7 +99,21 @@ one_hospital <- quiet(fit_model("one hospital", "logistic", "death_in_hosp", exp
 stopifnot(near(one_hospital$tidy$log_estimate, coef(glm(death_in_hosp ~ SAT + SBT + age, binomial(), x[x$hospital_id == "H1", ]))),
           is.na(one_hospital$hospital_variance))
 stays <- quiet(fit_model("stay", "ztnb", "ICU_LOS", exposures, "age", x))
-stopifnot(abs(stays$tidy$log_estimate[stays$tidy$term == "SBT"] - .3) < .2)
+by_hand_ztnb <- glmmTMB(ICU_LOS ~ SAT + SBT + age + (1 | hospital_id), data = x, family = truncated_nbinom2(link = "log"))
+stopifnot(abs(stays$tidy$log_estimate[stays$tidy$term == "SBT"] - .3) < .2,
+          near(stays$tidy$log_estimate, glmmTMB::fixef(by_hand_ztnb)$cond, 1e-4),
+          near(stays$tidy$std.error, sqrt(diag(as.matrix(vcov(by_hand_ztnb)$cond))), 1e-3))
+stays_no_hosp <- quiet(fit_model("stay_no_hosp", "ztnb", "ICU_LOS", exposures, "age", x, hospital = FALSE))
+by_hand_ztnb0 <- glmmTMB(ICU_LOS ~ SAT + SBT + age, data = x, family = truncated_nbinom2(link = "log"))
+stopifnot(stays_no_hosp$status == "fitted",
+          near(stays_no_hosp$tidy$log_estimate, glmmTMB::fixef(by_hand_ztnb0)$cond, 1e-4),
+          near(stays_no_hosp$tidy$std.error, sqrt(diag(as.matrix(vcov(by_hand_ztnb0)$cond))), 1e-3))
+x$VFD_28 <- rnbinom(n, mu = exp(1.8 + .25 * x$SAT - .01 * (x$age - 60)), size = 3)
+nb_scaled <- quiet(fit_model("nb_scaled", "nb", "VFD_28", exposures, c("age", "CCI"), x))
+by_hand_nb <- glmmTMB(VFD_28 ~ SAT + SBT + age + CCI + (1 | hospital_id), data = x, family = nbinom2(link = "log"))
+stopifnot(nb_scaled$status == "fitted",
+          near(nb_scaled$tidy$log_estimate, glmmTMB::fixef(by_hand_nb)$cond, 1e-4),
+          near(nb_scaled$tidy$std.error, sqrt(diag(as.matrix(vcov(by_hand_nb)$cond))), 1e-3))
 
 # Cox with few hospitals lists the hospitals among its coefficients. They are not terms of the model.
 x$time <- rexp(n, .1); x$extub_live <- rbinom(n, 1, .7)
@@ -349,10 +373,13 @@ for (order in list(c("sedation_prior", "NEE_prior"), c("NEE_prior", "sedation_pr
   stopifnot(near(plogis(asked$per_fit[[1]]$reference), .2))
 }
 
-# Only two reports of glmer() are no failure: a hospital variance of zero, and (see mixed_logistic) a missed gradient limit.
+# Only benign reports of glmer() are no failure: singular fit, or gradient/eigenvalue rescale warnings when optimizers agree.
 stopifnot(!length(glmer_problems(0, "boundary (singular) fit: see help('isSingular')")),
           length(glmer_problems(0, "Hessian is numerically singular: parameters are not uniquely determined")) == 1,
-          length(glmer_problems(1, NULL)) == 1)
+          length(glmer_problems(1, NULL)) == 1,
+          benign_glmer_problems("Model failed to converge with max|grad| = 0.003 (tol = 0.002)"),
+          benign_glmer_problems("Model is nearly unidentifiable: large eigenvalue ratio\n - Rescale variables?"),
+          !benign_glmer_problems("Hessian is numerically singular: parameters are not uniquely determined"))
 
 # Rows without a hospital are left out when there is a hospital term, and are not a hospital of their own.
 unknown_hospital <- quiet(fit_model("unknown hospital", "logistic", "death_in_hosp", exposures, "age",
@@ -425,6 +452,23 @@ stopifnot(length(copies) == 2, !anyNA(copies[[1]]$CCI), all(is.na(copies[[1]]$em
 alone <- fill_gaps(data.frame(CCI = c(1, 2, 3, NA, NA), age = 60), c("CCI", "age"), character(0), 2, 1)
 stopifnot(length(alone) == 2, all(alone[[1]]$CCI %in% 1:3), identical(alone[[1]]$CCI[1:3], c(1, 2, 3)))
 
+# Multi-hospital site (25 hospitals) imputing 6-level icu_type needs MaxNWts > 1000 for nnet::multinom.
+many_hosp <- data.frame(
+  hospital_id = factor(rep(paste0("H", 1:25), length.out = 500)),
+  icu_type = factor(sample(ICU_TYPES, 500, TRUE), levels = ICU_TYPES),
+  age = rnorm(500, 60, 10), CCI = rpois(500, 2), SOFA_bl = rpois(500, 6), FiO2_bl = runif(500, 0.3, 0.8),
+  PEEP_bl = sample(5:12, 500, TRUE), vaso_bl = rbinom(500, 1, 0.4), sedation_bl = rbinom(500, 1, 0.7),
+  sex = factor(sample(c("Female", "Male"), 500, TRUE)),
+  SAT_prop_final_primary = runif(500), SBT_prop_final_2min = runif(500),
+  alive_28d = rbinom(500, 1, 0.7), VFD_28 = rpois(500, 12), ICU_LOS = 1 + rpois(500, 6),
+  died_or_hospice = rbinom(500, 1, 0.3), SOFA_mean = rnorm(500, 6, 2), FiO2_mean = runif(500, 0.3, 0.8),
+  PEEP_mean = runif(500, 5, 12), hazard_extubated = runif(500), hazard_competing = runif(500))
+many_hosp$icu_type[1:25] <- NA
+filled_many <- fill_gaps(many_hosp, "icu_type", setdiff(names(many_hosp), "icu_type"), 1, 1)
+stopifnot(!anyNA(filled_many[[1]]$icu_type),
+          all(c("SAT_prop_final_primary_landmark", "SBT_prop_final_2min_landmark",
+                "SAT_eligible_landmark", "SBT_eligible_landmark") %in% PATIENT_PREDICTORS))
+
 # A column with one value has nothing to impute from: it keeps its gap, and the model leaves it out.
 one_value <- mutate(gaps, vaso_bl = c(NA, rep(0, n - 1)))
 stopifnot(sum(is.na(fill_gaps(one_value, c("CCI", "vaso_bl"), "SAT", 2, 1)[[1]]$vaso_bl)) == 1, !length(to_fill(one_value, "vaso_bl")))
@@ -477,5 +521,56 @@ stopifnot(no_exposure$tidy$term == c("(Intercept)", "age", "CCI"), no_exposure$p
 # A site without any usable row still finishes the script.
 nobody <- quiet(fit_model("nobody", "logistic", "death_in_hosp", exposures, c("age", "sex"), mutate(x, SAT = NA_real_)))
 stopifnot(nobody$n == 0, all(is.na(nobody$tidy$estimate)), all(grepl("not fitted", nobody$tidy$warnings)))
+
+# Adjusting a daily A3 model for eligibility recovers the true delivered-vs-eligible-not-delivered effect
+# even when ineligible days have a much lower extubation probability.
+elig_df <- data.frame(
+  hospitalization_id = seq_len(2000), hospital_id = "H1", vent_day = sample(1:5, 2000, TRUE),
+  SAT_eligible = rbinom(2000, 1, 0.5), SBT_eligible = rbinom(2000, 1, 0.5), age = rnorm(2000, 60, 10))
+elig_df$SAT_delivered_primary <- ifelse(elig_df$SAT_eligible == 1, rbinom(2000, 1, 0.5), 0L)
+elig_df$SBT_delivered_2min <- ifelse(elig_df$SBT_eligible == 1, rbinom(2000, 1, 0.5), 0L)
+# True log-OR of delivery on eligible days is 0 (null), while eligibility itself strongly increases extubation.
+elig_df$extub_live <- rbinom(2000, 1, plogis(-3 + 2.2 * elig_df$SAT_eligible + 2.2 * elig_df$SBT_eligible))
+adj_elig <- quiet(fit_model("elig_adj", "logistic", "extub_live", c("SAT_delivered_primary", "SBT_delivered_2min"),
+                            c("SAT_eligible", "SBT_eligible", "age"), elig_df, also = "ns(vent_day, df = 3)",
+                            eligibility = c(SAT_delivered_primary = "SAT_eligible", SBT_delivered_2min = "SBT_eligible")))
+unadj_elig <- quiet(fit_model("elig_unadj", "logistic", "extub_live", c("SAT_delivered_primary", "SBT_delivered_2min"),
+                              "age", elig_df, also = "ns(vent_day, df = 3)"))
+stopifnot(adj_elig$status == "fitted",
+          identical(adj_elig$exposures, c("SAT_delivered_primary", "SBT_delivered_2min")),
+          abs(adj_elig$tidy$log_estimate[adj_elig$tidy$term == "SBT_delivered_2min"]) < 0.35,
+          unadj_elig$tidy$log_estimate[unadj_elig$tidy$term == "SBT_delivered_2min"] > 0.8)
+
+# When every SBT-eligible day has an SBT (zero eligible untreated days) while ineligible days exist,
+# SBT_delivered_2min must be marked unestimable (NA) rather than dropping SBT_eligible and comparing against ineligible days,
+# across both discrete-time logistic and cause-specific Cox fits.
+all_treated <- transform(elig_df, SBT_delivered_2min = SBT_eligible, tstart = vent_day - 1, tstop = vent_day)
+elig_map <- c(SAT_delivered_primary = "SAT_eligible", SBT_delivered_2min = "SBT_eligible")
+dt_all_trt <- quiet(fit_model("dt_all_trt", "logistic", "extub_live", names(elig_map),
+                              c("SAT_eligible", "SBT_eligible", "age"), all_treated,
+                              also = "ns(vent_day, df = 3)", eligibility = elig_map))
+cox_all_trt <- quiet(fit_model("cox_all_trt", "cox", "extub_live", names(elig_map),
+                               c("SAT_eligible", "SBT_eligible", "age"), all_treated,
+                               response = "Surv(tstart, tstop, extub_live)", eligibility = elig_map))
+stopifnot(dt_all_trt$status == "fitted",
+          is.na(dt_all_trt$tidy$estimate[dt_all_trt$tidy$term == "SBT_delivered_2min"]),
+          is.finite(dt_all_trt$tidy$estimate[dt_all_trt$tidy$term == "SAT_delivered_primary"]),
+          "SBT_eligible" %in% dt_all_trt$covariates,
+          cox_all_trt$status == "fitted",
+          is.na(cox_all_trt$tidy$estimate[cox_all_trt$tidy$term == "SBT_delivered_2min"]),
+          is.finite(cox_all_trt$tidy$estimate[cox_all_trt$tidy$term == "SAT_delivered_primary"]),
+          "SBT_eligible" %in% cox_all_trt$covariates)
+
+# Blanking an impossible sedation_prior value to NA gets imputed by impute_covariates() (no partial NAs left for Round 2).
+sed_days <- day_rows
+sed_days$sedation_prior <- sample(0:1, nrow(sed_days), TRUE)
+sed_days$sedation_prior[c(1, 2, n + 3)] <- NA
+sed_hosp <- hosp
+sed_hosp$sedation_bl <- sample(0:1, nrow(sed_hosp), TRUE)
+sed_imp <- quiet(impute_covariates(sed_hosp, sed_days))
+stopifnot("sedation_prior" %in% DAY_TARGETS,
+          !anyNA(sed_imp$days[[1]]$sedation_prior),
+          all(sed_imp$days[[1]]$sedation_prior %in% c(0, 1)),
+          identical(sed_imp$days[[1]]$sedation_prior[1:2], sed_imp$patients[[1]]$sedation_bl[1:2]))
 
 cat("Synthetic models passed\n")

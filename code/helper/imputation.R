@@ -37,8 +37,9 @@ fill_gaps <- function(data, targets, predictors, copies, seed) {
     }))
   }
   # mice would leave a covariate unfilled when it nearly determines another one. Its ridge penalty handles that.
+  # nnet.MaxNWts = 5000 raises mice.impute.polyreg's 1500-weight cap when imputing icu_type across large hospital systems.
   filled <- suppressWarnings(mice::mice(model_data, m = copies, maxit = 5, seed = seed, printFlag = FALSE,
-                                        remove.collinear = FALSE))
+                                        remove.collinear = FALSE, nnet.MaxNWts = 5000))
   if (anyNA(mice::complete(filled, 1)[gaps])) stop("Imputation left gaps in: ", paste(gaps, collapse = ", "))
   lapply(seq_len(copies), function(i) {
     data[gaps] <- mice::complete(filled, i)[gaps]
@@ -47,7 +48,10 @@ fill_gaps <- function(data, targets, predictors, copies, seed) {
 }
 
 PATIENT_TARGETS <- c("age", "sex", "CCI", "SOFA_bl", "FiO2_bl", "PEEP_bl", "vaso_bl", "sedation_bl", "icu_type")
-PATIENT_PREDICTORS <- c("SAT_prop_final_primary", "SBT_prop_final_2min", "alive_28d", "VFD_28", "event_fg",
+PATIENT_PREDICTORS <- c("SAT_prop_final_primary", "SBT_prop_final_2min",
+                        "SAT_prop_final_primary_landmark", "SBT_prop_final_2min_landmark",
+                        "SAT_eligible_landmark", "SBT_eligible_landmark",
+                        "alive_28d", "VFD_28", "event_fg",
                         "hazard_extubated", "hazard_competing", "ICU_LOS", "died_or_hospice", "SOFA_mean", "FiO2_mean", "PEEP_mean", "hospital_id")
 
 # A survival time predicts through the event and the cumulative hazard at that time (Nelson-Aalen), one for each kind
@@ -61,13 +65,13 @@ add_hazards <- function(hosp) {
   mutate(hosp, hazard_extubated = hazard("extubated"), hazard_competing = hazard("competing"))
 }
 
-DAY_TARGETS <- c("SOFA_prior", "FiO2_prior", "PEEP_prior")
-DAY_PREDICTORS <- c("vent_day", "sedation_prior", "NEE_prior", "SAT_eligible", "SBT_eligible", "SAT_delivered_primary",
+DAY_TARGETS <- c("SOFA_prior", "FiO2_prior", "PEEP_prior", "sedation_prior")
+DAY_PREDICTORS <- c("vent_day", "NEE_prior", "SAT_eligible", "SBT_eligible", "SAT_delivered_primary",
                     "SBT_delivered_2min", "extub_live", "ended_today", "age", "SOFA_bl", "FiO2_bl", "PEEP_bl",
                     "other_days_SOFA", "other_days_FiO2", "other_days_PEEP", "hospital_id")
 
 # The day after the intubation: its prior-day values are the values at time zero.
-MEASURED_TWICE <- c(SOFA_prior = "SOFA_bl", FiO2_prior = "FiO2_bl", PEEP_prior = "PEEP_bl")
+MEASURED_TWICE <- c(SOFA_prior = "SOFA_bl", FiO2_prior = "FiO2_bl", PEEP_prior = "PEEP_bl", sedation_prior = "sedation_bl")
 copy_time_zero <- function(days) {
   first <- as.Date(days$icu_day_date) - 1 == as.Date(days$vent_start_date)
   for (name in names(MEASURED_TWICE)) {

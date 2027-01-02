@@ -145,11 +145,167 @@ def test_hidden_steps_stay_unknown_when_sites_are_added_up(tmp_path):
     ("diagnostics/SAT_awakening_summary.csv", rows("sat_definition,hospital_id,n_interruptions,n_awake_4h,n_extubated_first,n_not_awake", "p,A,300,200,6,94"),
      {"n_extubated_first", "n_not_awake"}),
     ("diagnostics/missingness_analysis_level_summary.csv", rows("analysis,n_total,n_complete,n_excluded", "A3,900,895,5"), {"n_complete", "n_excluded"}),
-    ("A6_expected_by_hospital.csv", rows("trial,hospital_id,n_eligible_days,n_delivered,expected_rate", "SAT,A,300,4,0.31"), {"n_delivered", "expected_rate"}),
+    ("A6_expected_by_hospital.csv", rows("trial,hospital_id,n_eligible_days,n_delivered,n_patients,deff_cluster,expected_rate", "SAT,A,300,4,150,2.0,0.31"),
+     {"n_delivered", "expected_rate"}),
+    ("A6_expected_by_hospital.csv", rows("trial,hospital_id,n_eligible_days,n_delivered,n_patients,deff_cluster,expected_rate", "SAT,A,30,15,5,6.0,0.31"),
+     {"n_eligible_days", "n_delivered", "expected_rate"}),
 ])
 def test_a_hidden_count_of_this_file_cannot_be_worked_out(name, table, hidden):
     (row,) = disclosure.protect(table, disclosure.rule_for(name))
     assert {column for column, text in row.items() if text == ""} == hidden
+
+
+def test_discordant_cell_counts_hides_small_cells_and_complements():
+    rule = disclosure.rule_for("A3_tte_outcomes/models/A3_discordant_cell_counts.csv")
+    assert rule is not None
+    assert disclosure.rule_for("A3_tte_outcomes/models/A3_discordant_validity_coefs.csv") is not None
+    table = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,200,40,120",
+        "SAT,primary,sig_only,8,2,6",
+        "SAT,primary,fs_only,50,15,35",
+        "SAT,primary,both,100,95,80",
+    )
+    protected = disclosure.protect(table, rule)
+    assert column(protected, "n_days") == ["200", "", "", "100"]              # sig_only small (8) + fs_only partner (50)
+    assert column(protected, "n_events") == ["40", "", "15", ""]             # sig_only small (2) + both (100 - 95 = 5)
+    assert column(protected, "n_hospitalizations") == ["120", "", "", "80"]  # sig_only small (6) + fs_only partner (35)
+
+
+def test_round2_keeps_n_patients_and_deff_cluster_local():
+    table = rows(
+        "trial,hospital_id,n_eligible_days,n_delivered,n_patients,deff_cluster,expected_rate",
+        "SAT,A,1637,600,1000,12.3,0.40",
+        "SAT,B,500,200,199,3.1,0.45",
+        "SAT,C,80,8,40,2.0,0.38",
+    )
+    protected = disclosure.protect(table, disclosure.rule_for("A6_expected_by_hospital.csv"))
+    # n_patients and deff_cluster stay local so neither cluster-size inversion nor Round 1 admissions minus Round 2 patients can leak.
+    assert "n_patients" not in protected[0]
+    assert "deff_cluster" not in protected[0]
+    assert column(protected, "n_delivered") == ["600", "", ""]       # C small (8) + B complementary partner (200)
+    assert column(protected, "expected_rate") == ["0.40", "", ""]
+
+
+def test_discordant_counts_hide_small_non_event_hospitalizations_and_repeat_days():
+    table = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,25,11,12",
+        "SAT,primary,sig_only,60,15,30",
+        "SAT,primary,fs_only,30,12,29",
+        "SAT,primary,both,100,30,60",
+    )
+    protected = disclosure.protect(table, disclosure.rule_for("A3_tte_outcomes/models/A3_discordant_cell_counts.csv"))
+    # neither has n_hospitalizations - n_events = 1 (small) -> hide n_events + partner (fs_only=12)
+    assert column(protected, "n_events") == ["", "15", "", "30"]
+    # fs_only has n_days - n_hospitalizations = 1 (small) -> hide n_hospitalizations + partner (neither=12)
+    assert column(protected, "n_hospitalizations") == ["", "30", "", "60"]
+
+
+def test_discordant_counts_protect_nested_primary_and_10pct_gates():
+    # Case 1: 10pct adds only 1 event total across the extra hospital-years -> all 10pct n_events hidden, primary intact.
+    small_total = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,100,29,60",
+        "SAT,primary,sig_only,100,40,65",
+        "SAT,primary,fs_only,100,50,75",
+        "SAT,primary,both,100,60,80",
+        "SAT,10pct,neither,120,30,75",
+        "SAT,10pct,sig_only,100,40,65",
+        "SAT,10pct,fs_only,100,50,75",
+        "SAT,10pct,both,100,60,80",
+    )
+    rule = disclosure.rule_for("A3_tte_outcomes/models/A3_discordant_cell_counts.csv")
+    p1 = disclosure.protect(small_total, rule)
+    assert column(p1[:4], "n_events") == ["29", "40", "50", "60"]
+    assert column(p1[4:], "n_events") == ["", "", "", ""]
+
+    # Case 2: 10pct adds 26 events total, with diff = [1, 25, 0, 0] -> hide both differing 10pct cells, primary intact.
+    partial_diff = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,100,29,60",
+        "SAT,primary,sig_only,100,40,65",
+        "SAT,primary,fs_only,100,50,75",
+        "SAT,primary,both,100,60,80",
+        "SAT,10pct,neither,120,30,75",
+        "SAT,10pct,sig_only,140,65,95",
+        "SAT,10pct,fs_only,100,50,75",
+        "SAT,10pct,both,100,60,80",
+    )
+    p2 = disclosure.protect(partial_diff, rule)
+    assert column(p2[:4], "n_events") == ["29", "40", "50", "60"]
+    assert column(p2[4:], "n_events") == ["", "", "50", "60"]
+
+    # Case 3: primary hides n_events (12 - 11 = 1), 10pct has identical n_events=11 with larger n_hospitalizations=35 ->
+    # 10pct must not restore the hidden primary count.
+    mirror = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,30,11,12",
+        "SAT,primary,sig_only,100,40,65",
+        "SAT,primary,fs_only,100,50,75",
+        "SAT,primary,both,100,60,80",
+        "SAT,10pct,neither,60,11,35",
+        "SAT,10pct,sig_only,130,60,90",
+        "SAT,10pct,fs_only,130,70,100",
+        "SAT,10pct,both,130,80,110",
+    )
+    p3 = disclosure.protect(mirror, rule)
+    assert p3[0]["n_events"] == ""
+    assert p3[4]["n_events"] == ""
+
+
+def test_complete_release_hides_small_nested_gate_diff_across_cells_coefs_and_specs(results, tmp_path):
+    # SAT: direct diff is small (5 days, 1 event). SBT: direct diffs exceed 10 (12 days, 11 events),
+    # but non-event diff is small ((412 - 131) - (400 - 120) = 1 added non-event day).
+    write(results, "A3_tte_outcomes/models/X_A3_discordant_cell_counts.csv",
+          "trial,gate,discordant_group,n_days,n_events,n_hospitalizations\n"
+          "SAT,primary,neither,100,25,60\n"
+          "SAT,primary,sig_only,100,30,60\n"
+          "SAT,primary,fs_only,100,30,60\n"
+          "SAT,primary,both,100,35,60\n"
+          "SAT,10pct,neither,105,26,65\n"
+          "SAT,10pct,sig_only,100,30,60\n"
+          "SAT,10pct,fs_only,100,30,60\n"
+          "SAT,10pct,both,100,35,60\n"
+          "SBT,primary,neither,100,25,60\n"
+          "SBT,primary,sig_only,100,30,60\n"
+          "SBT,primary,fs_only,100,30,60\n"
+          "SBT,primary,both,100,35,60\n"
+          "SBT,10pct,neither,112,36,72\n"
+          "SBT,10pct,sig_only,100,30,60\n"
+          "SBT,10pct,fs_only,100,30,60\n"
+          "SBT,10pct,both,100,35,60\n")
+    write(results, "A3_tte_outcomes/models/X_A3_discordant_validity_coefs.csv",
+          "trial,gate,term,estimate,n,model_role,model\n"
+          "SAT,primary,SAT_sig_only,1.5,400,four_group,A3_discordant_SAT_primary_4grp\n"
+          "SAT,10pct,SAT_sig_only,1.5,405,four_group,A3_discordant_SAT_10pct_4grp\n"
+          "SBT,primary,SBT_sig_only,1.5,400,four_group,A3_discordant_SBT_primary_4grp\n"
+          "SBT,10pct,SBT_sig_only,1.5,412,four_group,A3_discordant_SBT_10pct_4grp\n")
+    write(results, "diagnostics/X_model_specs_a345.csv",
+          "model,n_rows,n_rows_certain,n_hospitalizations,n_events\n"
+          "A3_discordant_SAT_primary_4grp,400,0,200,120\n"
+          "A3_discordant_SAT_10pct_4grp,405,0,205,121\n"
+          "A3_discordant_SBT_primary_4grp,400,0,200,120\n"
+          "A3_discordant_SBT_10pct_4grp,412,0,212,131\n")
+    share = tmp_path / "share_nested"
+    disclosure.build_share(results, share, "X")
+    with open(share / "A3_tte_outcomes/models/X_A3_discordant_cell_counts.csv", encoding="utf-8", newline="") as f:
+        cells = list(csv.DictReader(f))
+    with open(share / "A3_tte_outcomes/models/X_A3_discordant_validity_coefs.csv", encoding="utf-8", newline="") as f:
+        coefs = list(csv.DictReader(f))
+    with open(share / "diagnostics/X_model_specs_a345.csv", encoding="utf-8", newline="") as f:
+        specs = list(csv.DictReader(f))
+    # SAT: direct small diffs blanked across all three files.
+    assert column(cells[4:8], "n_events") == ["", "", "", ""]
+    assert column(cells[4:8], "n_days") == ["", "", "", ""]
+    assert column(coefs[:2], "n") == ["400", ""]
+    assert specs[0]["n_events"] == "120" and specs[1]["n_events"] == ""
+    assert specs[0]["n_rows"] == "400" and specs[1]["n_rows"] == ""
+    assert specs[0]["n_hospitalizations"] == "200" and specs[1]["n_hospitalizations"] == ""
+    # SBT: non-event diff is 1 -> 10pct n_events blanked in both cell counts and model specs while n_rows (diff 12) stays.
+    assert column(cells[12:16], "n_events") == ["", "", "", ""]
+    assert specs[2]["n_events"] == "120" and specs[3]["n_events"] == ""
+    assert specs[3]["n_rows"] == "412" and coefs[3]["n"] == "412"
 
 
 # ---- the whole folder ---------------------------------------------------------------------------

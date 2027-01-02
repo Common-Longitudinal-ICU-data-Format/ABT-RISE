@@ -56,6 +56,7 @@ It needs `metafor`. With `bayesmeta` it also checks the Bayesian sensitivity; wi
 | `outcome_models_leave_one_out.csv` | Each primary model again without each of its sites in turn. No rows with fewer than three sites |
 | `definitions_pooled.csv` | The same as the first for every definition of the trials (Main and S1 to S14) and every outcome |
 | `known_effect_pooled.csv` | The same for the views of the known-effect test (D-87) |
+| `discordant_validity_pooled.csv` | Four-group signature-vs-flowsheet construct validity models, paired single-source models, and pooled within-site signature-only vs flowsheet-only contrasts |
 | `landmark_pooled.csv` | The same for the episode models from the landmark (D-88) |
 | `flow_pooled.csv` | The four flow diagrams, added up line by line. Where a site hid a count, `n` is empty and `n_shown` is the sum of the other sites. When the steps differ between sites, the file is not made |
 | `delivery_factors_pooled.csv` | The coefficients of Analysis 6: how the patient and the day before go with delivery of a trial |

@@ -92,6 +92,30 @@ cat("\n")
 # 6.1-6.2 ONE BENCHMARKING MODEL (SAT or SBT)
 # ---------------------------------------------------------------------------
 
+# One-way random-effects ANOVA intraclass correlation for unbalanced patient day clusters.
+anova_icc <- function(residual, group) {
+  ok <- is.finite(residual) & !is.na(group)
+  y <- residual[ok]
+  N <- length(y)
+  if (N < 2L) return(list(var_patient = NA_real_, var_total = NA_real_, icc = NA_real_))
+  agg <- rowsum(cbind(y, 1), group[ok], reorder = FALSE)
+  k <- nrow(agg)
+  if (k < 2L || N <= k) return(list(var_patient = NA_real_, var_total = NA_real_, icc = NA_real_))
+  counts <- agg[, 2]
+  means  <- agg[, 1] / counts
+  grand  <- mean(y)
+  ssb    <- sum(counts * (means - grand)^2)
+  sst    <- sum((y - grand)^2)
+  ssw    <- max(0, sst - ssb)
+  msb    <- ssb / (k - 1)
+  msw    <- ssw / (N - k)
+  n0     <- (N - sum(counts^2) / N) / (k - 1)
+  var_patient <- max(0, (msb - msw) / n0)
+  var_total   <- var_patient + msw
+  list(var_patient = var_patient, var_total = var_total,
+       icc = if (var_total > 0) var_patient / var_total else NA_real_)
+}
+
 # What the script needs from each fit: the reference patient's linear predictor, the hospital
 # effects with their conditional variance, and the patient share of the residual variance.
 # A reference patient of a group in which nobody was delivered has the rate 0: -Inf on the log scale (see models.R). One with a
@@ -108,8 +132,9 @@ hospital_estimates <- function(reference) function(fit, data, certain_effect) {
   }
   expected <- predict(fit, type = "response")
   residual <- (data$delivered - expected) / sqrt(expected * (1 - expected) + 1e-8)
+  clust <- anova_icc(residual, patient_cluster_id(data))
   list(reference = if (reference$certain %in% 0) at_reference else sign(reference$certain) * Inf, hospitals = hospitals,
-       var_patient = var(tapply(residual, data$hospitalization_id, mean)), var_total = var(residual))
+       var_patient = clust$var_patient, var_total = clust$var_total)
 }
 
 # The mean over the copies. A rate that is certain or unknown in some copies only has no mean.
@@ -137,23 +162,33 @@ hospital_rates <- function(label, model, days) {
   }
   m <- length(model$per_fit)
   between <- function(v) if (m > 1) (1 + 1 / m) * var(v) else 0
-  copies %>%
+  fitted <- copies %>%
     group_by(hospital_id) %>%
-    summarise(trial = label, blup_se = sqrt(mean(variance) + between(blup)), blup = mean(blup), reference = mean_reference(reference),
+    summarise(blup_se = sqrt(mean(variance) + between(blup)), blup = mean(blup), reference = mean_reference(reference),
               .groups = "drop") %>%
     mutate(risk_adj_rate = plogis(reference + blup), risk_adj_rate_lo = plogis(reference + blup - 1.96 * blup_se),
            risk_adj_rate_hi = plogis(reference + blup + 1.96 * blup_se), ref_rate = plogis(reference)) %>%
-    select(trial, hospital_id, blup, blup_se, risk_adj_rate, risk_adj_rate_lo, risk_adj_rate_hi, ref_rate) %>%
-    left_join(raw, by = "hospital_id") %>%
-    arrange(risk_adj_rate)
+    select(hospital_id, blup, blup_se, risk_adj_rate, risk_adj_rate_lo, risk_adj_rate_hi, ref_rate)
+  raw %>%
+    left_join(fitted, by = "hospital_id") %>%
+    mutate(trial = label, .before = 1) %>%
+    select(trial, hospital_id, blup, blup_se, risk_adj_rate, risk_adj_rate_lo, risk_adj_rate_hi, ref_rate,
+           n_eligible, n_delivered, raw_rate) %>%
+    arrange(risk_adj_rate, hospital_id)
 }
 
-# Patient clustering left in the residuals. The model has no patient term, as in A3 to A5.
+# Patient clustering left in the residuals (one-way random-effects ANOVA ICC). The model has no patient term, as in A3 to A5.
 patient_clustering <- function(label, model) {
-  mean_of <- function(part) if (length(model$per_fit)) mean(vapply(model$per_fit, `[[`, 0, part)) else NA_real_
-  icc <- mean_of("var_patient") / mean_of("var_total")
-  tibble(trial = label, icc_patient = round(icc, 4), var_patient_resid = round(mean_of("var_patient"), 6),
-         var_total_resid = round(mean_of("var_total"), 6),
+  mean_of <- function(part) {
+    if (!length(model$per_fit)) return(NA_real_)
+    vals <- vapply(model$per_fit, `[[`, 0, part)
+    if (all(is.na(vals))) NA_real_ else mean(vals, na.rm = TRUE)
+  }
+  vp <- mean_of("var_patient")
+  vt <- mean_of("var_total")
+  icc <- if (is.finite(vt) && vt > 0) vp / vt else NA_real_
+  tibble(trial = label, icc_patient = round(icc, 4), var_patient_resid = round(vp, 6),
+         var_total_resid = round(vt, 6),
          note = case_when(is.na(icc) ~ "ICC(patient) could not be computed",
                           icc > 0.05 ~ "ICC(patient) > 0.05 -- flag for CC review; 3-level model may be warranted",
                           TRUE ~ "ICC(patient) <= 0.05 -- 2-level model adequate"))
@@ -180,7 +215,7 @@ run_a6 <- function(label, trial, days, observed, covariates = covariates_a6) {
       n_hospitals = model$n_hospitals,
       single_hosp = model$n_hospitals < 2,
       warnings    = paste(model$warnings, collapse = "; ")),
-    blups       = hospital_rates(label, model, model$data),
+    blups       = hospital_rates(label, model, observed_days),
     icc_patient = patient_clustering(label, model),
     reference   = reference_profile(label, reference, model))
 }
@@ -935,7 +970,7 @@ steps_f1 <- list(
       format(f1_post_imp, big.mark = ",")
     ),
     excl_txt  = sprintf(
-      "%s Person-Days Excluded\nImpossible values:\nSOFA >24, FiO2 out of range\nor sedation_prior not 0/1",
+      "%s Person-Days Excluded\nSynced with File 2 cohort\ncoding-error exclusions",
       format(f1_n_imp_excl, big.mark = ",")
     ),
     split_txts = NULL
@@ -1008,7 +1043,7 @@ steps_f2 <- list(
       format(f2_post_imp, big.mark = ",")
     ),
     excl_txt  = sprintf(
-      "%s Hospitalizations Excluded\nImpossible values:\nage <18, CCI >37, VFD_28 >28\nor SOFA/FiO2/PEEP out of range",
+      "%s Hospitalizations Excluded\nImpossible cohort/outcome values:\nage <18 or >120, VFD_28 >28",
       format(f2_n_imp_excl, big.mark = ",")
     ),
     split_txts = NULL
@@ -1018,7 +1053,8 @@ steps_f2 <- list(
     excl_txt   = NULL,
     split_txts = c(
       analysis_box("Analysis 4\n(VFD-28 Two-Part Model)", "A4", "File2"),
-      analysis_box("Analysis 5\n(Index ICU Admission LOS /\nDeath or Hospice Discharge)", "A5", "File2")
+      analysis_box("Analysis 5\n(Index ICU Admission LOS)", "A5_LOS", "File2"),
+      analysis_box("Analysis 5\n(Death or Hospice Discharge)", "A5", "File2")
     )
   )
 )

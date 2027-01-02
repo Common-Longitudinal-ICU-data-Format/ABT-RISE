@@ -64,9 +64,29 @@ stopifnot(near(pooled[-1], truth[-1], 0.25), near(pooled[c("age", "SOFA_prior")]
 # ---- round 2 at each site: observed and expected, per hospital ---------------------------------------------
 coefficients <- data.frame(trial = "SAT", term = names(pooled), log_estimate = unname(pooled))
 round_2 <- bind_rows(lapply(split(days, days$site), function(d) cbind(site = d$site[1], expected_by_hospital(list(d), d, coefficients, "SAT", covariates))))
-stopifnot(identical(names(round_2), c("site", "trial", "hospital_id", "n_eligible_days", "n_delivered", "expected_rate")), nrow(round_2) == n_hospitals,
-          sum(round_2$n_eligible_days) == nrow(days), sum(round_2$n_delivered) == sum(days$SAT_delivered_primary))
+stopifnot(identical(names(round_2), c("site", "trial", "hospital_id", "n_eligible_days", "n_delivered", "n_patients", "deff_cluster", "expected_rate", "imputed_missing_covariates")),
+          nrow(round_2) == n_hospitals,
+          sum(round_2$n_eligible_days) == nrow(days), sum(round_2$n_delivered) == sum(days$SAT_delivered_primary),
+          all(round_2$n_patients == round_2$n_eligible_days), near(round_2$deff_cluster, rep(1, n_hospitals)),
+          all(round_2$imputed_missing_covariates == ""))
 first <- days[days$hospital_id == "H1", ]
+# Repeated eligible days per patient yield exact n_patients and Kish cluster factor sum(m_i^2) / sum(m_i).
+repeated <- first
+repeated$hospitalization_id <- rep(seq_len(nrow(first) %/% 3 + 1), times = rep(3, nrow(first) %/% 3 + 1))[seq_len(nrow(first))]
+rep_out <- expected_by_hospital(list(repeated), repeated, coefficients, "SAT", covariates)
+m_rep <- as.numeric(table(repeated$hospitalization_id))
+stopifnot(rep_out$n_patients == length(m_rep), near(rep_out$deff_cluster, sum(m_rep^2) / sum(m_rep)), rep_out$deff_cluster > 2)
+# When patient_id is present, repeat hospitalizations of the same patient merge into one patient cluster.
+repeat_adm <- transform(first, hospitalization_id = seq_len(nrow(first)),
+                        patient_id = paste0("P", ((seq_len(nrow(first)) - 1L) %/% 2L) + 1L))
+adm_out <- expected_by_hospital(list(repeat_adm), repeat_adm, coefficients, "SAT", covariates)
+m_adm <- as.numeric(table(repeat_adm$patient_id))
+stopifnot(adm_out$n_patients == length(m_adm), adm_out$n_patients < nrow(repeat_adm),
+          near(adm_out$deff_cluster, sum(m_adm^2) / sum(m_adm)))
+# A missing patient_id falling back to hospitalization_id never merges with another row's matching patient_id.
+collide_r2 <- transform(first[1:2, ], hospitalization_id = c("2002", "1001"), patient_id = c("1001", NA_character_))
+col_out <- expected_by_hospital(list(collide_r2), collide_r2, coefficients, "SAT", covariates)
+stopifnot(col_out$n_patients == 2L, near(col_out$deff_cluster, 1))
 by_hand <- mean(plogis(pooled[["(Intercept)"]] + pooled[["age"]] * first$age + pooled[["sexMale"]] * (first$sex == "Male") + pooled[["CCI"]] * first$CCI +
                          pooled[["SOFA_prior"]] * first$SOFA_prior + pooled[["FiO2_prior"]] * first$FiO2_prior + pooled[["PEEP_prior"]] * first$PEEP_prior +
                          pooled[["sedation_prior"]] * first$sedation_prior + pooled[["NEE_prior"]] * first$NEE_prior))
@@ -76,12 +96,25 @@ older <- transform(first, age = age + 20)
 both <- expected_by_hospital(list(first, older), first, coefficients, "SAT", covariates)
 stopifnot(both$n_eligible_days == nrow(first), both$expected_rate < by_hand,
           near(both$expected_rate, mean(c(by_hand, expected_by_hospital(list(older), older, coefficients, "SAT", covariates)$expected_rate))))
-# A coefficient that the site cannot use, or one that is missing, stops. Days without a hospital are not a hospital.
+# Partial NA in a covariate still stops (broken imputation), while a site-wide all-NA covariate falls back to REFERENCE_PATIENT with a warning.
+partial_na <- first; partial_na$CCI[1] <- NA
+all_na_cci <- transform(first, CCI = NA_real_)
+warned <- FALSE
+fallback_out <- withCallingHandlers(
+  expected_by_hospital(list(all_na_cci), all_na_cci, coefficients, "SAT", covariates),
+  warning = function(w) { warned <<- TRUE; invokeRestart("muffleWarning") })
+ref_cci <- transform(first, CCI = REFERENCE_PATIENT$CCI)
+ref_out <- expected_by_hospital(list(ref_cci), ref_cci, coefficients, "SAT", covariates)
+stopifnot(warned, fallback_out$imputed_missing_covariates == "CCI",
+          near(fallback_out$expected_rate, ref_out$expected_rate))
+# A coefficient that the site cannot use, or a partial missing covariate, stops. Days without a hospital return 0 rows with full schema.
+empty_r2 <- expected_by_hospital(list(transform(first, hospital_id = NA)), transform(first, hospital_id = NA), coefficients, "SAT", covariates)
 stopifnot(stops(expected_by_hospital(list(first), first, rbind(coefficients, data.frame(trial = "SAT", term = "weight", log_estimate = 1)), "SAT", covariates)),
           stops(expected_by_hospital(list(first), first, coefficients[-2, ], "SAT", covariates)),
           stops(expected_by_hospital(list(first), first, coefficients, "SBT", covariates)),
-          stops(expected_by_hospital(list(transform(first, CCI = NA)), first, coefficients, "SAT", covariates)),
-          nrow(expected_by_hospital(list(transform(first, hospital_id = NA)), transform(first, hospital_id = NA), coefficients, "SAT", covariates)) == 0)
+          stops(expected_by_hospital(list(partial_na), partial_na, coefficients, "SAT", covariates)),
+          nrow(empty_r2) == 0,
+          identical(names(empty_r2), c("trial", "hospital_id", "n_eligible_days", "n_delivered", "n_patients", "deff_cluster", "expected_rate", "imputed_missing_covariates")))
 
 # ---- the hospitals compared: as one model on all days would ------------------------------------------------
 compared <- compare_hospitals(round_2)

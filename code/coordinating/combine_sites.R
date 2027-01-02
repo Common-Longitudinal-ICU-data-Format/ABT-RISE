@@ -143,8 +143,10 @@ MODEL_FILES <- list(
 FILES <- c(
   specifications = "diagnostics/{site}_model_specs_a345.csv",
   covariate_checks = "diagnostics/{site}_covariate_checks_a345.csv",
+  vcov_a345      = "diagnostics/{site}_model_vcov_a345.csv",
   definitions    = "diagnostics/{site}_sensitivity_definitions_all.csv",
   known_effect   = "A3_tte_outcomes/models/{site}_A3_known_effect_tests.csv",
+  discordant     = "A3_tte_outcomes/models/{site}_A3_discordant_validity_coefs.csv",
   landmark       = "A5_mort_outcomes/models/{site}_A345_landmark_coefs.csv",
   table1         = "diagnostics/{site}_table1_pooling.csv",
   table1_ranges  = "diagnostics/{site}_table1_ranges.csv",
@@ -172,8 +174,10 @@ COEFFICIENT_COLUMNS <- c("model", "term", "estimate", "std.error", "conf.low", "
 REQUIRED_COLUMNS <- list(
   specifications   = c("model", "family", "covariates_used", "reference_levels", "status"),
   covariate_checks = c("model", "covariate", "action", "reason"),
+  vcov_a345        = c("model", "term_1", "term_2", "covariance"),
   definitions      = c("analysis", "outcome", "definition", "trial", COEFFICIENT_COLUMNS),
   known_effect     = c("trial", "view", "question", COEFFICIENT_COLUMNS),
+  discordant       = c("trial", "gate", "model_role", COEFFICIENT_COLUMNS),
   landmark         = COEFFICIENT_COLUMNS,
   table1           = c("variable", "kind", "level", "group", "n_group", "n_missing", "n", "mean", "sd"),
   table1_ranges    = c("variable", "group", "scale", "from", "to", "n"),
@@ -499,6 +503,24 @@ pool_one_file <- function(run, pattern, keys, file) {
 pool_definitions <- function(run) {
   keys <- c("analysis", "outcome", "definition", "trial", "model", "term")
   run$definitions <- pool_one_file(run, FILES[["definitions"]], keys, "definitions_pooled.csv")$pooled
+}
+
+# Discordant construct validity (4-group neither/sig_only/fs_only/both, paired single-source models,
+# and within-site sig_only - fs_only contrasts computed from each site's model_vcov_a345.csv).
+pool_discordant_validity <- function(run) {
+  coefs <- with_aside(run, FILES[["discordant"]])
+  if (is.null(coefs) || !nrow(coefs)) skip("no site sent ", FILES[["discordant"]])
+  vcov <- with_aside(run, FILES[["vcov_a345"]])
+  vcov_aside <- aside(run, FILES[["vcov_a345"]])
+  contrasts <- discordant_contrasts(coefs, vcov, vcov_aside)
+  combined <- exposure_rows(bind_rows(coefs, contrasts))
+  rows <- row_status(combined, combined$aside, run$specifications)
+  result <- pool_and_record(run, rows, c("trial", "gate", "model_role", "model", "term"))
+  result$pooled$measure <- ifelse(result$pooled$model_role == "contrast_sig_vs_fs",
+                                  "Ratio of odds ratios",
+                                  measure_of_models(run, result$pooled$model))
+  write_output(run, relocate(result$pooled, measure, .after = term), "discordant_validity_pooled.csv")
+  result
 }
 
 # One forest plot of all definitions of the trials for each outcome.
@@ -853,6 +875,7 @@ main <- function(input, output) {
   product(run, "definitions of the trials", function() pool_definitions(run))
   product(run, "forest plots of the definitions", function() draw_definition_forests(run))
   product(run, "known-effect test", function() pool_one_file(run, FILES[["known_effect"]], c("trial", "view", "question", "model", "term"), "known_effect_pooled.csv"))
+  product(run, "discordant construct validity", function() pool_discordant_validity(run))
   product(run, "landmark models", function() pool_one_file(run, FILES[["landmark"]], c("model", "term"), "landmark_pooled.csv"))
 
   product(run, "factors of delivery", function() pool_delivery_factors(run))

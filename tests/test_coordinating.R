@@ -888,10 +888,11 @@ model_rows_of <- function(model, log_sat, fitted = TRUE) {
 write_site <- function(root, site, log_sat, version = checkout_version(), site_cells = cells[cells$site == "A", -1],
                        site_delivery = delivery[delivery$site == "A", -1]) {
   folder <- file.path(root, site)
-  models <- c("A3_primary_discrete_time", "A3_S1_modified_SAT", "A3_known_effect_SBT_eligible_days", "A4_part2_landmark")
+  models <- c("A3_primary_discrete_time", "A3_S1_modified_SAT", "A3_known_effect_SBT_eligible_days", "A4_part2_landmark",
+              "A3_discordant_SAT_primary_4grp")
   write_file(model_rows_of(models[1], log_sat), folder, paste0("A3_tte_outcomes/models/", site, "_A3_dt_primary_coefs.csv"))
   write_file(data.frame(model = models, family = "binomial (logit)", covariates_used = "age", reference_levels = "sex=Female",
-                        status = c("fitted", "fitted", "fitted", if (site == "C") "not fitted" else "fitted")),
+                        status = c("fitted", "fitted", "fitted", if (site == "C") "not fitted" else "fitted", "fitted")),
              folder, paste0("diagnostics/", site, "_model_specs_a345.csv"))
   definitions <- rbind(model_rows_of(models[1], log_sat)[1:2, ], model_rows_of(models[2], log_sat + 0.1)[1:2, ])
   write_file(data.frame(analysis = "A3", outcome = "Extubation, per day (OR)", definition = rep(c("Main", "S1_modified_SAT"), each = 2),
@@ -900,6 +901,14 @@ write_site <- function(root, site, log_sat, version = checkout_version(), site_c
   known <- transform(model_rows_of(models[3], log_sat)[2, ], term = "SBT_trial")
   write_file(data.frame(trial = "SBT", view = "eligible_days", question = "Eligible days only", known),
              folder, paste0("A3_tte_outcomes/models/", site, "_A3_known_effect_tests.csv"))
+  disc_site <- transform(model_rows_of(models[5], log_sat)[1:2, ], term = c("SAT_sig_only", "SAT_fs_only"))
+  write_file(data.frame(trial = "SAT", gate = "primary", model_role = "four_group", disc_site),
+             folder, paste0("A3_tte_outcomes/models/", site, "_A3_discordant_validity_coefs.csv"))
+  write_file(data.frame(model = models[5],
+                        term_1 = c("SAT_sig_only", "SAT_fs_only", "SAT_sig_only", "SAT_fs_only"),
+                        term_2 = c("SAT_sig_only", "SAT_fs_only", "SAT_fs_only", "SAT_sig_only"),
+                        covariance = c(0.04, 0.09, 0.01, 0.01)),
+             folder, paste0("diagnostics/", site, "_model_vcov_a345.csv"))
   write_file(transform(model_rows_of(models[4], log_sat, fitted = site != "C"), sensitivity = "landmark"),
              folder, paste0("A5_mort_outcomes/models/", site, "_A345_landmark_coefs.csv"))
   write_file(table1[table1$site == "A", -1], folder, paste0("diagnostics/", site, "_table1_pooling.csv"))
@@ -931,7 +940,7 @@ BAYES_TAU_PRIOR_SCALE <- NA
 read_output <- function(file) read.csv(file.path(output, file), stringsAsFactors = FALSE)
 expected <- c("disposition.csv", "flow_pooled.csv", "delivery_factors_pooled.csv", "table1_pooled.csv", "agreement_pooled.csv", "agreement_measures.csv", "agreement_by_hospital.csv",
               "flowsheet_years_pooled.csv", "outcome_models_pooled.csv", "outcome_models_by_site.csv",
-              "definitions_pooled.csv", "known_effect_pooled.csv", "landmark_pooled.csv", "delivery_pooled.csv", "delivery_by_hospital.csv",
+              "definitions_pooled.csv", "known_effect_pooled.csv", "discordant_validity_pooled.csv", "landmark_pooled.csv", "delivery_pooled.csv", "delivery_by_hospital.csv",
               "vfd_los_pooled.csv", "methods_as_run.txt")
 figure_files <- list.files(file.path(output, "figures"))
 stopifnot(file.exists(file.path(output, expected)),
@@ -950,6 +959,12 @@ stopifnot(!"age" %in% models$term, main_sat$role == "primary", main_sat$measure 
           has_bayesmeta || is.na(main_sat$bayes_estimate))
 
 # Site C has no landmark estimate: two sites are pooled, and the disposition says why C is not among them.
+disc_pooled_e2e <- read_output("discordant_validity_pooled.csv")
+disc_contrast_e2e <- disc_pooled_e2e[disc_pooled_e2e$model_role == "contrast_sig_vs_fs", ]
+stopifnot(nrow(disc_contrast_e2e) == 1L, disc_contrast_e2e$n_sites == 3L,
+          disc_contrast_e2e$measure == "Ratio of odds ratios",
+          disc_contrast_e2e$term == "SAT_sig_only_vs_fs_only",
+          near(disc_contrast_e2e$estimate, exp(mean(y - 0.2)), 1e-4))
 landmark <- read_output("landmark_pooled.csv")
 final <- read_output("disposition.csv")
 final_status <- function(site, item) final$status[final$site == site & final$item == item]
@@ -1228,6 +1243,60 @@ stopifnot(length(outcome$skipped) == 2, identical(outcome$errors, "broken: subsc
 # Rscript writes a space in the path of the script as "~+~".
 stopifnot(identical(folder_of_script(c("R", "--file=/a/path~+~with space/code/coordinating/combine_sites.R")), "/a/path with space/code/coordinating"),
           is.null(folder_of_script(c("R", "--no-echo"))))
+
+# ---- discordant construct validity contrasts (within-site sig_only - fs_only from vcov) ----
+disc_coefs <- data.frame(
+  site = rep(c("A", "B"), each = 3),
+  trial = "SAT", gate = "primary", model_role = "four_group",
+  model = "A3_discordant_SAT_primary_4grp",
+  term = rep(c("SAT_sig_only", "SAT_fs_only", "SAT_both"), 2),
+  log_estimate = c(0.80, 0.30, 1.10, 0.60, 0.20, 0.90),
+  std.error = c(0.20, 0.25, 0.22, 0.15, 0.20, 0.18),
+  n = 400, n_hospitals = 2, single_hosp = FALSE, aside = NA_character_, stringsAsFactors = FALSE
+) %>%
+  mutate(estimate = exp(log_estimate),
+         conf.low = exp(log_estimate - 1.96 * std.error),
+         conf.high = exp(log_estimate + 1.96 * std.error),
+         p.value = 0.05)
+disc_vcov <- data.frame(
+  site = rep(c("A", "B"), each = 4),
+  model = "A3_discordant_SAT_primary_4grp",
+  term_1 = rep(c("SAT_sig_only", "SAT_fs_only", "SAT_sig_only", "SAT_fs_only"), 2),
+  term_2 = rep(c("SAT_sig_only", "SAT_fs_only", "SAT_fs_only", "SAT_sig_only"), 2),
+  covariance = c(0.04, 0.0625, 0.015, 0.015, 0.0225, 0.04, 0.01, 0.01),
+  stringsAsFactors = FALSE
+)
+contrasts <- discordant_contrasts(disc_coefs, disc_vcov)
+se_a <- sqrt(0.04 + 0.0625 - 2 * 0.015)
+se_b <- sqrt(0.0225 + 0.04 - 2 * 0.01)
+stopifnot(nrow(contrasts) == 2L,
+          identical(contrasts$model_role, c("contrast_sig_vs_fs", "contrast_sig_vs_fs")),
+          identical(contrasts$term, c("SAT_sig_only_vs_fs_only", "SAT_sig_only_vs_fs_only")),
+          near(contrasts$log_estimate, c(0.50, 0.40)),
+          near(contrasts$std.error, c(se_a, se_b)),
+          near(contrasts$estimate, exp(c(0.50, 0.40))),
+          near(contrasts$conf.low, exp(c(0.50, 0.40) - qnorm(0.975) * c(se_a, se_b))),
+          near(contrasts$conf.high, exp(c(0.50, 0.40) + qnorm(0.975) * c(se_a, se_b))))
+# A site whose vcov file was set aside does not contribute a contrast.
+flagged_contrasts <- discordant_contrasts(disc_coefs, disc_vcov, vcov_aside = c(A = NA_character_, B = "checksum differs"))
+stopifnot(is.na(flagged_contrasts$aside[flagged_contrasts$site == "A"]),
+          flagged_contrasts$aside[flagged_contrasts$site == "B"] == "checksum differs")
+# Pooling the contrasts across sites works through pool_ratios().
+disc_specs <- data.frame(site = c("A", "B"), model = "A3_discordant_SAT_primary_4grp",
+                         family = "binomial (logit)", problem = NA_character_, note = "",
+                         covariates_differ = FALSE, stringsAsFactors = FALSE)
+disc_pooled <- pool_ratios(row_status(contrasts, contrasts$aside, disc_specs),
+                           c("trial", "gate", "model_role", "model", "term"), pooling_settings())$pooled
+stopifnot(nrow(disc_pooled) == 1L, disc_pooled$n_sites == 2L, disc_pooled$pooled,
+          disc_pooled$estimate > exp(0.40), disc_pooled$estimate < exp(0.50))
+
+# Coordinating exposure_rows() excludes SAT_eligible*/SBT_eligible* covariates while keeping all trial exposure terms.
+elig_terms <- data.frame(
+  term = c("SAT_delivered_primary", "SBT_delivered_2min", "SAT_eligible", "SBT_eligible",
+           "SBT_eligible_night_peep5", "SAT_sig_only", "SBT_held_30min", "age"),
+  stringsAsFactors = FALSE)
+stopifnot(identical(exposure_rows(elig_terms)$term,
+                    c("SAT_delivered_primary", "SBT_delivered_2min", "SAT_sig_only", "SBT_held_30min")))
 
 unlink(c(checks, guards, reading, runs, figures, input, output, only_models, output_models, other_version, output_version, trouble, output_trouble,
          given_twice, study, output_study), recursive = TRUE)

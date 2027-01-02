@@ -88,7 +88,7 @@ TABLE1_GRIDS <- list(
   "Morphine (proportion of vent days)" = SHARE_OF_DAYS, "Neuromuscular blockade (proportion of vent days)" = SHARE_OF_DAYS,
   "SAT delivery (primary, proportion of eligible days)" = SHARE_OF_DAYS, "SBT initiation (2 min, primary, proportion of eligible days)" = SHARE_OF_DAYS,
   "SBT of at least 30 min (proportion of eligible days)" = SHARE_OF_DAYS,
-  "Index ICU admission LOS (days)" = range_grid("continuous", seq(0, 30, 0.5)), "Ventilator-free days at 28d" = range_grid("continuous", c(0, 0.001, 1:27), end = 28))
+  "Index ICU admission LOS (days)" = range_grid("continuous", seq(0, 30, 0.5)), "Ventilator-free days at 28d" = VFD_DAYS)
 
 # One row per number of Table 1, group and range (D-95). groups and variables are those of table1_pooling().
 table1_ranges <- function(groups, variables, grids = TABLE1_GRIDS) {

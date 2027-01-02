@@ -13,7 +13,8 @@ from typing import NamedTuple
 
 import polars as pl
 
-from helper.cohort import death_before_discharge, linked_death
+from helper.cohort import CLOSED as CLOSED  # noqa: PLC0414
+from helper.cohort import death_before_discharge, is_closed, linked_death
 from helper.localtime import instant
 from helper.params import Params
 from helper.reports import level_name
@@ -95,16 +96,17 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
     """
     trial = ("sat", "sbt")
     from_sbt = [d.day_flag for d in DEFINITIONS if d.trial == "SBT"] + [c for c in OTHER_ELIGIBLE + OTHER_UNKNOWN if c.startswith("SBT")]
+    pid = ["patient_id"] if "patient_id" in cohort.columns else []
     days = (
         sat.filter("is_vent_day")
         .join(sbt.select(DAY, pl.col("is_eligible").alias("_sbt_eligible"), pl.col("is_indeterminate").alias("_sbt_unknown"),
                          *from_sbt, "SBT_ended_with_ventilation", pl.col("^sbt_.*$")), on=DAY, how="left")
-        .join(cohort.select(ID, *HOSPITAL, pl.col("intubation_time").dt.date().alias("vent_start_date"),
+        .join(cohort.select(ID, *pid, *HOSPITAL, pl.col("intubation_time").dt.date().alias("vent_start_date"),
                             pl.col("index_episode_num").alias("imv_episode_num")), on=ID, how="left")
     )
     raw = [f"{t}_{f}_raw" for t in trial for f in FIELDS]
     out = days.select(
-        *HOSPITAL, ID, "vent_start_date", "vent_day", "icu_day", "icu_day_date", "imv_episode_num",
+        *HOSPITAL, ID, *pid, "vent_start_date", "vent_day", "icu_day", "icu_day_date", "imv_episode_num",
         pl.col("is_eligible").cast(pl.Int8).alias("SAT_eligible"),
         pl.col("_sbt_eligible").cast(pl.Int8).alias("SBT_eligible"),
         pl.col("is_indeterminate").cast(pl.Int8).alias("SAT_elig_unknown"),
@@ -162,19 +164,10 @@ def first_hours(wide: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataF
     )
 
 
-# CLIF discharge_category, same closed dispositions as Compass V10-11. The names of CLIF 2.1: `vocabulary` maps those of 3.0.
-CLOSED = {
-    "home", "skilled nursing facility (snf)", "expired", "acute inpatient rehab facility",
-    "hospice", "long term care hospital (ltach)", "acute care hospital", "group home",
-    "chemical dependency", "against medical advice (ama)", "assisted living", "other",
-    "psychiatric hospital", "shelter", "jail",
-}
-
-
 def without_an_outcome(cohort: pl.DataFrame) -> dict[str, int]:
     """Hospitalizations whose discharge category does not close the stay, so they get no 28-day outcome, by category."""
     category = pl.col("discharge_category")
-    open_stays = cohort.filter(~category.str.to_lowercase().is_in(CLOSED).fill_null(False))
+    open_stays = cohort.filter(~is_closed())
     return dict(open_stays.select(category.fill_null("missing")).to_series().value_counts(sort=True).iter_rows())
 
 
@@ -202,7 +195,7 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
     counts_as_death = expired | (category == p("death.hospice_category")) if p("death.hospice_counts_as_death") else expired
     cutoff = start + pl.duration(days=p("analysis_files.vfd_days"))
     minimum = pl.duration(hours=p("analysis_files.minimum_free_hours"))
-    valid = (category.is_in(CLOSED) & (start >= pl.col("admission_dttm")) & (start < left)).fill_null(False)
+    valid = (is_closed() & (start >= pl.col("admission_dttm")) & (start < left)).fill_null(False)
     clock = cohort.select(
         ID, start, left, pl.col("imv_outcome_time"), pl.min_horizontal(cutoff, left).alias("_stop"),
         pl.col("death_dttm").cast(cohort.schema["intubation_time"]), "discharge_category", expired.alias("_expired"),
@@ -282,15 +275,22 @@ def window_exposures(days: pl.DataFrame, cohort: pl.DataFrame, trial: str, p: Pa
     zone = cohort.schema[source].time_zone
 
     # The day files are in local wall time. Eligibility and delivery fall after 03:00, never in an hour the clock repeats.
+    # For the landmark window, only days whose full calendar-day trial search window (through midnight) ends at or before
+    # the cutoff enter the denominator, preventing incomplete morning-2 days from counting as untreated.
     definitions = [d for d in PLAN if d.trial == trial]
     signals = ["eligible_time", *(f"{d.day_flag}_time" for d in definitions)]
-    days = days.with_columns(instant(pl.col(name).cast(pl.Datetime("us")), zone) for name in signals)
-    at = pl.col("eligible_time")
+    day_date = pl.col("icu_day_date") if "icu_day_date" in days.columns else pl.col("eligible_time").dt.date()
+    day_end_local = (day_date + pl.duration(days=1)).cast(pl.Datetime("us"))
+    days = days.with_columns(
+        *(instant(pl.col(name).cast(pl.Datetime("us")), zone) for name in signals),
+        instant(day_end_local, zone).alias("_day_end"),
+    )
+    at, day_end = pl.col("eligible_time"), pl.col("_day_end")
     cols = []
-    # Two windows after intubation: up to the landmark, and the whole VFD period.
+    # Two windows after intubation: up to the landmark (complete days only), and the whole VFD period.
     for label, hours in (("landmark", p("analysis_files.landmark_hours")), ("28d", 24 * p("analysis_files.vfd_days"))):
         cutoff = start + pl.duration(hours=hours)
-        eligible = (at <= cutoff) & (at >= start)
+        eligible = (at >= start) & (at <= cutoff) & (day_end <= cutoff if label == "landmark" else pl.lit(True))
         cols.append(eligible.sum().alias(f"{trial}_eligible_{label}"))
         for d in definitions:
             hold = p("sat.delivery_off_min") if trial == "SAT" else p(sbt_minutes[d.day_flag])

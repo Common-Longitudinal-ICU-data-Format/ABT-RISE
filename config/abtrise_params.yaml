@@ -16,7 +16,7 @@
 meta:
   # Outcome definition version stamped on export_metadata.json (3.3).
   # used at: code/01_cohort.py:L345,L351; code/03_sat.py:L127; code/04_sbt_both.py:L112; code/helper/cohort_tables.py:L174
-  definitions_version: "2027-01-02-rules-11"
+  definitions_version: "2027-01-02-rules-12"
   # CLIF version the site tables follow; passed to clifpy.
   # used at: code/01_cohort.py:L42; code/helper/cohort_tables.py:L172
   clif_version: "2.1"
@@ -40,7 +40,7 @@ cohort:
   # used at: code/helper/cohort.py:L31
   icu_block_locations: [icu, procedural]
   # A merged block must contain at least one row of this location.
-  # used at: code/helper/cohort.py:L41,L566
+  # used at: code/helper/cohort.py:L41,L582
   icu_location: icu
   # Why: a ventilation of minutes is a procedure, not a stay on the ventilator that a trial could
   # shorten. No study sets 6 hours: judgment of the study team (2026-12-23). Trials asked for longer,
@@ -137,10 +137,10 @@ extubation_qc:
 # -----------------------------------------------------------------------------
 death:
   # discharge_category value that means died in hospital (lower case).
-  # used at: code/helper/analysis_files.py:L201; code/helper/cohort.py:L502,L523,L532; code/helper/first_extubation.py:L163
+  # used at: code/helper/analysis_files.py:L194; code/helper/cohort.py:L515,L536,L547; code/helper/first_extubation.py:L163
   expired_category: expired
   # discharge_category value that means discharged to hospice (lower case).
-  # used at: code/helper/analysis_files.py:L202; code/helper/cohort.py:L532; code/helper/first_extubation.py:L69,L92,L221
+  # used at: code/helper/analysis_files.py:L195; code/helper/cohort.py:L547; code/helper/first_extubation.py:L69,L92,L221
   hospice_category: hospice
   # Why: a patient sent to hospice is not a survivor with many ventilator-free days. Counting hospice
   # with in-hospital deaths tracks 30-day mortality better (Prescott 2025, PMID 40202753; Law 2026,
@@ -148,12 +148,12 @@ death:
   # 24553529).
   # true = a discharge to hospice counts as a death on the discharge date in the 28-day outcomes
   # (rules document of 2026-12-23, rule 10). File 2 also has each of them with deaths only.
-  # used at: code/helper/analysis_files.py:L202
+  # used at: code/helper/analysis_files.py:L195
   hospice_counts_as_death: true
   # Why: the discharge category and the death record are two sources that disagree, and EHR death
   # records are incomplete (Curtis 2018, PMID 29756355). The 24 hours are a judgment (D-49).
   # A death recorded within this many hours of discharge, before or after, counts as in-hospital.
-  # used at: code/helper/analysis_files.py:L228; code/helper/cohort.py:L503,L511
+  # used at: code/helper/analysis_files.py:L221; code/helper/cohort.py:L516,L524
   in_hospital_window_hours: 24
 
 # -----------------------------------------------------------------------------
@@ -167,12 +167,12 @@ medications:
   # Agent groups. Every agent listed here becomes one dose column in the wide file.
   # For an SAT they must all be off, except those of sat.may_keep_running (dexmedetomidine, D-78;
   # before that, DEV-17). One of the others, or an opioid, makes a day eligible.
-  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L49; code/helper/analysis_files.py:L131,L151; code/helper/params.py:L118,L129; code/helper/trials.py:L139; code/helper/wide.py:L86,L141
+  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L49; code/helper/analysis_files.py:L133,L153; code/helper/params.py:L118,L129; code/helper/trials.py:L139; code/helper/wide.py:L86,L141
   sedatives: [propofol, lorazepam, midazolam, ketamine, dexmedetomidine]
   # The sedatives counted as benzodiazepines in the prior-day columns.
   # used at: code/helper/trials.py:L153
   benzodiazepines: [lorazepam, midazolam]
-  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L49; code/helper/analysis_files.py:L151; code/helper/params.py:L129; code/helper/trials.py:L139; code/helper/wide.py:L86,L141
+  # used at: code/03_sat.py:L59; code/05_analysis_dataset.py:L49; code/helper/analysis_files.py:L153; code/helper/params.py:L129; code/helper/trials.py:L139; code/helper/wide.py:L86,L141
   opioids: [fentanyl, morphine, hydromorphone]
   # Why: a paralysed patient cannot wake up or breathe unaided, so no trial is possible (WEAN SAFE
   # readiness criteria, Pham 2023, PMID 36693401).
@@ -251,9 +251,9 @@ vitals:
   # used at: code/01_cohort.py:L142; code/02_wide_dataset.py:L45,L46
   wide_categories: [spo2, map]
   # Vitals used once per hospitalization (latest value) and for dose weights.
-  # used at: code/01_cohort.py:L142,L206; code/helper/cohort.py:L553; code/helper/cohort_tables.py:L50
+  # used at: code/01_cohort.py:L142,L206; code/helper/cohort.py:L569; code/helper/cohort_tables.py:L50
   weight_category: weight_kg
-  # used at: code/01_cohort.py:L142; code/helper/cohort.py:L554
+  # used at: code/01_cohort.py:L142; code/helper/cohort.py:L570
   height_category: height_cm
 
 labs:
@@ -604,10 +604,10 @@ analysis_files:
   # are 0 for a patient who died by day 28 (Yehya 2019, PMID 31034248; Schoenfeld 2002, PMID
   # 12163791).
   # Final uninterrupted time off IMV by this elapsed day (2.12, DEV-15).
-  # used at: code/helper/analysis_files.py:L203,L291; code/helper/params.py:L75
+  # used at: code/helper/analysis_files.py:L196,L291; code/helper/params.py:L75
   vfd_days: 28
   # Compare exact duration before rounding to hundredths of a day (Compass V10-25).
-  # used at: code/helper/analysis_files.py:L204; code/helper/params.py:L75
+  # used at: code/helper/analysis_files.py:L197; code/helper/params.py:L75
   minimum_free_hours: 48
   # Why: an exposure counted after the follow-up began makes longer-ventilated patients look more
   # treated (immortal time; Hernan 2016, PMID 27237061). Counting it up to a landmark avoids that
@@ -618,7 +618,7 @@ analysis_files:
   # used at: code/helper/analysis_files.py:L291,L344,L347
   landmark_hours: 48
   # Hours after intubation for SOFA_24h, FiO2_24h, PEEP_24h, vaso_24h and sedation_24h (2.19).
-  # used at: code/helper/analysis_files.py:L150; code/helper/sofa.py:L50
+  # used at: code/helper/analysis_files.py:L152; code/helper/sofa.py:L50
   first_hours: 24
 
 # -----------------------------------------------------------------------------

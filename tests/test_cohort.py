@@ -66,12 +66,18 @@ def test_in_hospital_death(category, death, died):
     assert rules.death_columns(row, P)["death_in_hosp"].to_list() == [died]
 
 
-@pytest.mark.parametrize("category, death, counts", [("Hospice", None, 1), ("Expired", None, 1), ("Home", None, 0), ("Home", t(20), 0)])
+@pytest.mark.parametrize("category, death, counts", [
+    ("Hospice", None, 1), ("Expired", None, 1), ("Home", None, 0), ("Home", t(20), 0),
+    ("Still Admitted", None, None), (None, None, None),
+])
 def test_died_or_discharged_to_hospice(category, death, counts):
-    """Rule 10, the outcome of Analysis 5. A death long after a live discharge does not count."""
+    """Rule 10, the outcome of Analysis 5. Unclosed or missing dispositions have unknown discharge vital status."""
     row = frame([{"hospitalization_id": "H1", "intubation_time": t(3, 2), "discharge_dttm": t(3, 18),
                   "discharge_category": category, "death_dttm": death}], "intubation_time", "discharge_dttm", "death_dttm")
-    assert rules.death_columns(row, P)["died_or_hospice"].to_list() == [counts]
+    out = rules.death_columns(row, P)
+    assert out["died_or_hospice"].to_list() == [counts]
+    if counts is None:
+        assert out["death_in_hosp"].to_list() == [None]
 
 
 def day_table(resp, icu_start, icu_end, p=P, **stay):

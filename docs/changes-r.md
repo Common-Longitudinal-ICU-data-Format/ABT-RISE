@@ -1,6 +1,6 @@
 # What changed in the R code since commit 0882f68, and where we need your advice
 
-For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-02-rules-11`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
+For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, updated through definitions version `2027-01-02-rules-12`. Sections 3.K, 3.M and 5.L of script 345 came after that commit (sections 2.10 and 2.18).
 
 ## Start here
 
@@ -311,7 +311,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 
 25. **What the coordinating center reads.**
     - **(2027-01-01)** A draft of a coordinating center script is now in `code/coordinating/` (section 2.13, item M11). Its setting for the version is `EXPECTED_DEFINITIONS_VERSION`.
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-02-rules-11` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-02-rules-12` **(2027-01-02)**. Do not pool with results made under an earlier version: the daily eligibility adjustment, landmark window, A5 population split, discordant validity models, and covariate blanking all changed.
     - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT`, `3S12_hours_added_up`, `3S13_carry_6h` and `3S14_nee_01_SBT` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT`, `2S18_hours_added_up_SBT`, `2S19_carry_6h_SAT`, `2S20_carry_6h_SBT` and `2S21_nee_01_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
     - **(2027-01-01)** Two more new files, from the proposed additions of section 2.10: `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/` (section 3.K, D-87) and `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/` (section 5.L, D-88).
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
@@ -320,7 +320,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 
 26. **Impossible values.**
     - Options: (a) remove the row; (b) blank the value and impute it.
-    - Now: (b) for ventilator settings and vital signs, which Python blanks before any rule **(new, D-09)**. For what is left, R still removes the row, as before: SOFA, FiO2 and PEEP of the day before, age, Charlson index, their means and VFD-28. One such value removes the whole day, and that day can hold the extubation.
+    - Now: **(b) for covariates in both Python and R (2027-01-02, `2027-01-02-rules-12`)**. Python blanks impossible ventilator settings and vital signs before any rule (D-09), and script 01 now blanks impossible covariate values (`SOFA_prior`, `FiO2_prior`, `PEEP_prior`, `sedation_prior`, `CCI`, `SOFA_mean`, `FiO2_mean`, `PEEP_mean`) to `NA` for multiple imputation instead of deleting rows. Only cohort/outcome coding errors (`age` outside 18–120, `VFD_28` outside 0–28) exclude hospitalizations from File 2, with File 1 immediately re-synced.
     - **Literature: supports (b).** In a cohort of 309,556 patients, dropping records with missing data changed the patients' average characteristics and the incidence of the outcome. Imputation avoided this (Quesada 2024). That study is about missing values, not impossible ones.
 
 27. **Small groups in shared files.** Some files have a row for a hospital and age group with a single patient. The new files per hospital have no minimum either. The plan sets none. The log says that CLIF projects share no group under 10 (D-58), but only one Python table applies it. The PI must set the rule. Which files would you need in full? Item M6 of section 1.0 puts this to the meeting.
@@ -409,7 +409,7 @@ Words used below:
 | A4, A5 | **(new)** When `glm.nb` fails in a model without the hospital term and quasi-Poisson replaces it, the log line and `warnings` say on how many copies it failed and what it reported | Before, the second fit replaced the messages of the first, so the reason was lost | `fit_model()` in `models.R` | Choice | M4 in section 1.0 |
 | A3 Fine-Gray, A4, A5 | **(2027-01-01)** The episode models are fitted again from the landmark: the patients still on the first ventilation at 48 hours, with the trials counted up to then (section 2.10) | D-88. The proportion over the whole ventilation is known only when the ventilation is over | Section 5.L of script 345, `at_landmark()` in `outcomes.R` | Proposal | M1 |
 | A4 part 1, A5 mortality | **(2027-01-01)** Mortality is reported as a secondary outcome. The models are unchanged | D-89. The trials do not support mortality as a reliable known effect | Labels and text only | PI decision | None |
-| All | The specification version is `2027-01-02-rules-11` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
+| All | The specification version is `2027-01-02-rules-12` **(2027-01-02)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions and site-side models changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
 
@@ -645,19 +645,20 @@ What the models are for: the paper validates the EHR signature and moves away fr
 
 **The known-effect test of the daily model (section 3.K of script 345, D-87)**
 
-- **The problem:** the daily models of the plan, discrete-time logistic and Cox, compare a day with a trial with every other day, eligible or not. `SAT_delivered_*` and `SBT_delivered_*` are 0 on a day that is not eligible, and eligibility is not in the model (question 2). The trial and the extubation can also fall on the same day. A step-down made because the extubation was already planned then looks like a trial that works.
+- **The problem:** previously the daily models of the plan omitted eligibility (`SAT_eligible`, `SBT_eligible`), pooling ineligible days into the reference; script 345 now adjusts all daily A3 discrete-time and Cox models for each exposure's eligibility column via `ELIGIBLE_DAYS`. Even on eligible days, a trial and extubation can fall on the same day, so a ventilator step-down made for an already-planned extubation can inflate same-day associations.
 - **What is fitted:** the discrete-time model of the plan, for one trial at a time: the same outcome (`extub_live`), the same covariates, the same hospital term and the same spline of the ventilator day. In every view the other trial is adjusted for (`other_trial`, `other_eligible`).
-- **Where:** `KNOWN_EFFECT_VIEWS` and `known_effect_days()` in `plan.R`. Section 3.K of script 345 fits the six models, named `A3_known_effect_<trial>_<view>`.
+- **Where:** `KNOWN_EFFECT_VIEWS`, `SBT_BREAKDOWN_EXPOSURES`, and `known_effect_days()` in `plan.R`. Section 3.K of script 345 fits seven models, named `A3_known_effect_<trial>_<view>`.
 
 | View | What it compares | Trials |
 |---|---|---|
 | `eligible_days` | Only days eligible for that trial: a day with a trial against an eligible day without one | SBT, SAT |
-| `held_30min` | The same, and the SBT must hold 30 minutes | SBT |
-| `not_cut_short` | The same, and an SBT that the end of the ventilation cut short counts as no trial. It uses the new File 1 column `SBT_ended_with_ventilation` (0/1) | SBT |
-| `day_before` | The trial of the day before, on days whose day before was eligible. The prior-day covariates move back one day too, so they are still measured before the trial. This view starts from every ventilator day, not only the days with known eligibility, so that the day before is always there | SBT, SAT |
+| `held_30min` | Eligible days where the SBT held at least 30 minutes vs no SBT, adjusting out shorter SBTs via `excluded_sbt` so they do not contaminate the reference | SBT |
+| `not_cut_short` | Eligible days where an SBT was not cut short by ventilation end (`SBT_ended_with_ventilation == 0`) vs no SBT, adjusting out cut-short SBTs via `excluded_sbt` | SBT |
+| `sbt_breakdown` | Four-level non-overlapping breakdown against `no SBT`: `SBT_held_30min`, `SBT_short_not_cut_short`, and `SBT_cut_short` | SBT |
+| `day_before` | Exploratory lagged view: the trial of the consecutive prior day (`vent_day - lag(vent_day) == 1`), on days whose prior day was eligible, moving prior-day covariates back one day | SBT, SAT |
 
-- **Output:** `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/`. Six rows, four for the SBT and two for the SAT: trial, view, question, odds ratio with its limits, rows, hospitals.
-- **How to read it:** if the signature finds real trials, the association should hold in all views. `held_30min` and `not_cut_short` lean toward no association by design: a day with an extubation within 30 minutes of the start of the trial counts there as a day without a trial. So `eligible_days` and these two are two limits. An association that holds in both is not explained by the step-down before an extubation. One that is there in `eligible_days` only leaves the two explanations open, and `day_before` is then the view to read. It is still an association of one day's trial, not the effect of a trial.
+- **Output:** `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/`. Nine rows, seven for the SBT and two for the SAT: trial, view, question, odds ratio with its limits, rows, hospitals.
+- **How to read it:** read `eligible_days` alongside `sbt_breakdown`, `held_30min`, and `not_cut_short`. Separating shorter and cut-short SBTs from the `no SBT` reference removes reference-group contamination so `SBT_held_30min` and `SBT_short_not_cut_short` test sustained and non-cut-short trials cleanly against eligible non-trial days. Treat `day_before` as **exploratory only**: successful same-day trials leave the risk set via extubation, so lagged rows retain patients who remained ventilated after a trial (depletion of susceptibles). Under unmeasured readiness, this can attenuate or invert a genuinely protective trial's lagged OR; a null or inverse `day_before` result must **not** count against the signature.
 - **Test:** `tests/test_outcomes.R`, section "the known-effect test of the daily model". For the File 1 column: `tests/test_analysis_files.py::test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short`.
 
 **The episode models from the landmark (section 5.L of script 345, D-88)**
