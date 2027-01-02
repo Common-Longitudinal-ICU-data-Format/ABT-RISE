@@ -230,6 +230,9 @@ scripts <- file.path("code", c("ABTRISE_01_setup_c.R", "ABTRISE_02_criterion_c.R
                                "ABTRISE_06_benchmarking_c.R"))
 for (script in scripts) invisible(parse(script))
 stopifnot(!any(grepl('"cluster(hospital_id)"', readLines(scripts[3], warn = FALSE), fixed = TRUE)))  # crr() reads it as a covariate
+a2_code <- paste(readLines(scripts[2], warn = FALSE), collapse = "\n")
+stopifnot(grepl("any_a2_flowsheet <- site_has_flowsheet_sat || site_has_flowsheet_sbt || site_has_broader_sat || site_has_broader_sbt", a2_code, fixed = TRUE),
+          grepl("BROADER_TRIALS <- list(", a2_code, fixed = TRUE))
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
           grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE),

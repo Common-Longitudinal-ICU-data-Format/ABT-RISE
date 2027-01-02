@@ -377,9 +377,14 @@ stopifnot(spec$n_events == sum(x$death_in_hosp), spec$n_rows == n, spec$n_hospit
           records$specs$random_effects[records$specs$model == "fg"] == "none",
           records$specs$status[records$specs$model == "nobody"] == "not fitted")
 # The type that the ICU indicators are compared with is the one that is left.
+# When ICU adjustment was requested but every ICU indicator was dropped (e.g., medical-only site), icu_type is still recorded (S5).
 no_medical <- data.frame(icu_type = rep(c("surgical", "general"), 50)) %>% add_icu_indicators()
+medical_only <- mutate(x, icu_type = factor("medical", levels = ICU_TYPES)) %>% add_icu_indicators()
+invisible(quiet(fit_model("medical_only", "logistic", "death_in_hosp", exposures, c("age", "sex", ICU_INDICATORS), medical_only)))
 stopifnot(reference_levels("icu_surgical", no_medical) == "icu_type=general",
-          reference_levels("icu_surgical", add_icu_indicators(data.frame(icu_type = ICU_TYPES))) == "icu_type=medical+general+neuro+cardiac+other")
+          reference_levels("icu_surgical", add_icu_indicators(data.frame(icu_type = ICU_TYPES))) == "icu_type=medical+general+neuro+cardiac+other",
+          reference_levels(c("age", "sex"), medical_only, requested = c("age", "sex", ICU_INDICATORS)) == "sex=Female; icu_type=medical",
+          tail(records$specs$reference_levels, 1) == "sex=Female; icu_type=medical")
 covariance <- records$covariances[records$covariances$model == "mortality", ]
 stopifnot(nrow(covariance) == 7^2, near(covariance$covariance[covariance$term_1 == "SAT" & covariance$term_2 == "SAT"],
                                         mixed$tidy$std.error[mixed$tidy$term == "SAT"]^2))

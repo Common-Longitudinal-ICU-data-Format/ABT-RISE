@@ -14,7 +14,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 | 4 | The rest of **part B**: the rules document of 2026-12-23 and the PI decisions of 2026-12-31 | 22 of its 28 | about 3,400 words | Merged: pull request 7, commit `4959b92` |
 | 5 | The rest of **part A**: drug rules, VFD-28 and local time | 21 of its 22 | about 2,500 words | Merged: pull request 6, commit `2e8538f` |
 
-- **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-01-rules-10`, and every file must be made again ([section 3](#3-what-to-rerun)).
+- **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-02-rules-11`, and every file must be made again ([section 3](#3-what-to-rerun)).
 - **Part A** (22 entries, about 2,700 words) is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** (28 entries, about 4,300 words) up to P2 is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
 - **Names of today.** Every function, file, setting, column and test named here exists under that name at commit `1641fab`, also in parts A and B. Where part C renamed or removed one, the entry gives the name of today or says that it is gone. At that commit all 537 Python tests pass. C12 to C15 came after that commit, and with them the suite has 546 tests. They read made-up patients only and take under a minute.
@@ -167,7 +167,7 @@ New since `0882f68`: the step `02b_sofa.py`, and the modules `comorbidity.py`, `
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-10`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-02-rules-11`: never pool results of two versions.
 
 - Every step, and R, stops when one of its input files has another version (`versions.py`). So after a change of version, a run that starts later than step 01 stops with an error.
 - Part A: step 01 reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.

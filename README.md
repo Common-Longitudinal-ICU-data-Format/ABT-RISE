@@ -7,7 +7,7 @@ Awakening & Breathing Trial Rule-based ICU Signature from EHR. A federated study
 
 Status: the code is tested on made-up and synthetic data. No model has been fitted on the data of a site yet.
 
-Definitions version: `2027-01-01-rules-10`. See [When the version changes](#when-the-version-changes).
+Definitions version: `2027-01-02-rules-11`. See [When the version changes](#when-the-version-changes).
 
 ## What to read first
 
@@ -398,7 +398,7 @@ Look through `output/final_no_phi_second_round/` and send it. It holds one small
 
 ## When the version changes
 
-The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-10`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
+The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-02-rules-11`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
 
 When the coordinating center announces a new version:
 

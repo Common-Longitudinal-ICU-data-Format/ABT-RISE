@@ -16,7 +16,7 @@
 meta:
   # Outcome definition version stamped on export_metadata.json (3.3).
   # used at: code/01_cohort.py:L345,L351; code/03_sat.py:L127; code/04_sbt_both.py:L112; code/helper/cohort_tables.py:L174
-  definitions_version: "2027-01-01-rules-10"
+  definitions_version: "2027-01-02-rules-11"
   # CLIF version the site tables follow; passed to clifpy.
   # used at: code/01_cohort.py:L42; code/helper/cohort_tables.py:L172
   clif_version: "2.1"

@@ -144,7 +144,7 @@ for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2027-01-01-rules-10"
+SPEC_VERSION <- "2027-01-02-rules-11"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette

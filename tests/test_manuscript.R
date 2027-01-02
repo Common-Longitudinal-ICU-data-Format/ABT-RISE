@@ -1,9 +1,7 @@
 # Tests of the tables and figures of the paper. Made-up numbers only. Run from the root of the repository:
 #   Rscript --vanilla tests/test_manuscript.R
 suppressPackageStartupMessages({ library(dplyr); library(ggplot2); library(patchwork) })
-source("code/coordinating/figures.R")
-source("code/coordinating/paper_tables.R")
-source("code/coordinating/results_text.R")
+source("code/coordinating/manuscript.R")
 stops <- function(expression) inherits(try(expression, silent = TRUE), "try-error")
 made_up <- function(...) data.frame(..., check.names = FALSE, stringsAsFactors = FALSE)
 cell <- function(table, label, column) table$rows[trimws(without_marks(table$rows[[1]])) == label, column]
@@ -123,18 +121,55 @@ stopifnot(identical(unname(unlist(used_years[1, -1])), c("12", "8", "0", "20")),
 stopifnot(all(charted_years_table(years[1, ], both)$rows[4:5] == "NA"))
 
 # eTable 8 has all eligible days and all trials found. With 1 to 10 of them outside Table 2, no count of Table 2 is printed,
-# and summed-count binomial 95% CIs are omitted (point estimate only) so integer counts cannot be reconstructed.
+# linked summed-day ratios (OPA, PPV, NPV, prevalence, F1, kappa, eTable 6) are suppressed, and safe summed PPA/NPA keep
+# point estimates only without Wilson CIs so integer counts cannot be reconstructed (S2/S3).
 only_sat <- both[both$trial == "SAT", ]
 for (outside in list(transform(years, n_eligible_days = 685, n_delivered = 250), transform(years, n_delivered = 255), transform(years, n_eligible_days_used = c(685, 0)))) {
   few <- agreement_table(both, all_measures, outside)
   stopifnot(cell(few, "Signature and flowsheet", "SAT") == "NR", cell(few, "Eligible days compared, No. (% of all)", "SAT") == "NR",
+            cell(few, "By the signature", "SAT") == "NR", cell(few, "By the flowsheet", "SAT") == "NR",
+            cell(few, "F1 score", "SAT") == "NR", cell(few, "Cohen κ", "SAT") == "NR",
             cell(few, "Positive percent agreement (sensitivity)", "SAT") == "87.4[^summed_no_ci]",
             cell(few, "Negative percent agreement (specificity)", "SAT") == "87.4 (82.5-91.0)",                  # mixed model keeps its CI
             "summed_no_ci" %in% names(few$notes),
             all(charted_years_table(outside, both)$rows[5:6, 2:3] == "NR"),
+            all(cell(all_measures_table(all_measures, both, outside), "PABAK", 2:3) == "NR"),
             grepl("(30 of 60 hospital-years). The", agreement_text(both, all_measures, outside), fixed = TRUE),
-            grepl("positive percent agreement of the signature was 87.4%,", agreement_text(both, all_measures, outside), fixed = TRUE))
+            grepl("positive percent agreement of the signature was 87.4%,", agreement_text(both, all_measures, outside), fixed = TRUE),
+            !grepl("0.8%", agreement_text(both, all_measures, outside), fixed = TRUE),
+            !grepl("0.77", agreement_text(both, all_measures, outside), fixed = TRUE))
 }
+
+# S2 + S3: all-summed metrics when 5 eligible days fall outside Table 2 AND every compared day was charted (primary == charted_days).
+# Table 2, eTable 7, eTable 6, and Results must all suppress linked summed ratios (OPA, PPV, NPV, kappa) and Wilson CIs on both
+# primary and charted_days, while allowing point-only PPA and NPA (whose own cells are >10) that leave N ambiguous.
+all_summed <- rbind(
+  transform(agreement("SAT", 200, 50, 30, 400), method = "summed counts, Wilson interval"),
+  transform(charted_days("SAT", 200, 50, 30, 400), method = "summed counts, Wilson interval"),
+  transform(agreement("SBT", 200, 50, 4, 400), method = "summed counts, Wilson interval"))
+outside_5 <- transform(years, n_eligible_days = 685, n_delivered = 250)
+t2_sum <- agreement_table(all_summed, all_measures, outside_5)
+et7_sum <- agreement_definitions_table(all_summed, outside_5)$rows
+sat_primary_et7 <- et7_sum[2, ]
+sat_charted_et7 <- et7_sum[grepl("delivery entry", et7_sum$Definition), ]
+sbt_primary_et7 <- et7_sum[trimws(et7_sum$Definition) == "Main definition", ][2, ]
+stopifnot(cell(t2_sum, "Positive percent agreement (sensitivity)", "SAT") == "87.4[^summed_no_ci]",
+          cell(t2_sum, "Negative percent agreement (specificity)", "SAT") == "87.4[^summed_no_ci]",
+          cell(t2_sum, "Overall percent agreement (accuracy)", "SAT") == "NR",
+          cell(t2_sum, "Positive predictive value (precision)", "SAT") == "NR",
+          cell(t2_sum, "Negative predictive value", "SAT")[1] == "NR",
+          cell(t2_sum, "Negative percent agreement, % (95% CI)", "SAT") == "87.4[^summed_no_ci]",
+          cell(t2_sum, "Positive predictive value, % (95% CI)", "SAT") == "NR",
+          cell(t2_sum, "Cohen κ (95% CI)", "SAT") == "NR",
+          # eTable 7 matches Table 2 on BOTH primary and charted_days (S2): no Wilson CI restored, OPA and kappa NR
+          sat_primary_et7[[2]] == "87.4[^summed_no_ci]", sat_primary_et7[[3]] == "87.4[^summed_no_ci]",
+          sat_primary_et7[[4]] == "NR", sat_primary_et7[[5]] == "NR",
+          sat_charted_et7[[2]] == "87.4[^summed_no_ci]", sat_charted_et7[[3]] == "87.4[^summed_no_ci]",
+          sat_charted_et7[[4]] == "NR", sat_charted_et7[[5]] == "NR",
+          # SBT has FN = 4 (small cell): summed PPA touches FN so it is NR, while summed NPA (TN=400, FP=50) stays point-only
+          sbt_primary_et7[[2]] == "NR", sbt_primary_et7[[3]] == "87.4[^summed_no_ci]",
+          sbt_primary_et7[[4]] == "NR", sbt_primary_et7[[5]] == "NR",
+          !grepl("positive predictive value", agreement_text(all_summed, all_measures, outside_5), fixed = TRUE))
 
 # A line on a different day subset/superset than the main analysis is not printed when 1 to 10 days differ in any cell.
 broader <- function(TN) transform(agreement("SAT", 200, 50, 30, TN), sensitivity_label = "2S22_10pct_charted_SAT")
@@ -148,35 +183,55 @@ stopifnot(cell(more_charted, "Negative percent agreement, % (95% CI)", "SAT") ==
 stopifnot(grepl("10%", broader_row(500)[1]), startsWith(broader_row(500)[2], "87.4"), all(broader_row(405)[-1] == "NR"),
           all(broader_row(350)[-1] == "NR"),                                                                     # fewer days in 10pct superset than 50pct primary: non-nested
           all(charted_sbt[nrow(charted_sbt), -1] == "NR"),
-          grepl("^87\\.4\\[\\^summed_no_ci\\]$", charted_sbt[trimws(charted_sbt$Definition) == "Main definition", 2][2])) # SBT has FN = 4 (small cell): summed CI omitted
+          charted_sbt[trimws(charted_sbt$Definition) == "Main definition", 2][2] == "NR",                        # SBT has FN = 4: summed PPA touches small cell
+          charted_sbt[trimws(charted_sbt$Definition) == "Main definition", 5][2] == "NR")                        # SBT kappa suppressed while counts are hidden
 
 # Every hospital hid a cell: the trial was charted, and its agreement is not estimated.
 all_hidden <- rbind(only_sat, transform(agreement("SBT", 0, 0, 0, 0), n_hospitals_left_out = 3))
-stopifnot(all(agreement_table(all_hidden, all_measures, years)$rows$SBT %in% c("NE", "")), cell(all_measures_table(all_measures, all_hidden), "PABAK", 4) == "NE",
+stopifnot(all(agreement_table(all_hidden, all_measures, years)$rows$SBT %in% c("NE", "")), cell(all_measures_table(all_measures, all_hidden, years), "PABAK", 4) == "NE",
           grepl("agreement for the SBT could not be estimated", agreement_text(all_hidden, all_measures, years), fixed = TRUE))
-stopifnot(identical(in_sentence(c("41.2", "41.2 (40.0-43.0)", "NE"), "%"), c("41.2%", "41.2% (95% CI, 40.0-43.0)", "not estimated")))
+stopifnot(identical(in_sentence(c("41.2", "41.2 (40.0-43.0)", "NE", "NR"), "%"), c("41.2%", "41.2% (95% CI, 40.0-43.0)", "not estimated", "not reported")))
 
 # Every measure, on all days and on the charted days.
 pooling <- new.env()
 sys.source("code/coordinating/pooling.R", pooling)
-every_measure <- all_measures_table(all_measures, both)
+every_measure <- all_measures_table(all_measures, both, years)
 stopifnot(sum(!is_section(every_measure$rows)) == 16, setequal(AGREEMENT_LABELS$measure, pooling$AGREEMENT_MEASURES$measure),
-          cell(every_measure, "PABAK", 2) == "0.77 (-0.10 to 0.80)", cell(every_measure, "PABAK", 5) == "NR",
-          all(cell(all_measures_table(all_measures, both[both$sensitivity_label == "primary", ]), "PABAK", c(3, 5)) == "NE"),     # every site hid a cell of these days
-          cell(all_measures_table(all_measures, both[both$trial == "SAT", ]), "PABAK", 5) == "NA")
+          cell(every_measure, "PABAK", 2) == "0.77 (-0.10 to 0.80)", cell(every_measure, "PABAK", 4) == "NR", cell(every_measure, "PABAK", 5) == "NR",
+          all(cell(all_measures_table(all_measures, both[both$sensitivity_label == "primary", ], years), "PABAK", c(3, 5)) == "NE"),     # every site hid a cell of these days
+          cell(all_measures_table(all_measures, both[both$trial == "SAT", ], years), "PABAK", 5) == "NA")
 stopifnot(any(grepl("^MIN_DAYS_FOR_RANGE <- 30$", readLines("code/coordinating/combine_sites.R", warn = FALSE))))       # the footnote of Table 2 says 30
 # The lines of Analysis 2 have other numbers than the definitions.
 stopifnot(identical(definition_of(c("primary", "2S17_hours_added_up_SAT", "2S8_30min_SBT", "2S21_nee_01_SBT", "2S5_charted_days_SAT", "2S23_10pct_charted_SBT")),
                     c("Main", "S12_hours_added_up", "S4_30min_SBT", "S14_nee_01_SBT", "charted_days", "10pct_charted")))
 
-# eFigure 1 omits binomial 95% CIs on remaining hospital dots in any panel where a hospital has a hidden 1-10 count (S3).
-fig_hospitals <- made_up(
-  trial = c("SAT, positive percent agreement", "SAT, positive percent agreement", "SBT, positive percent agreement", "SBT, positive percent agreement"),
-  share = c(80, 90, 75, 85), conf.low = c(72, 84, NA_real_, NA_real_), conf.high = c(86, 94, NA_real_, NA_real_))
-fig_pooled <- made_up(trial = c("SAT, positive percent agreement", "SBT, positive percent agreement"),
-                      share_pooled = c(85, 80), conf.low = c(78, 70), conf.high = c(91, 88))
-p_agree <- delivery_plot(fig_hospitals, fig_pooled, y_title = "Agreement, %", n_rows = 1)
-stopifnot(inherits(p_agree, "ggplot"), nrow(p_agree$layers[[4]]$data) == 2L)                                     # linerange only on SAT panel with non-NA CIs
+# S1: agreement_figure() detects hospitals omitted before agreement_by_hospital.csv is written (n_hospitals_left_out > 0)
+# and Table 2 counts_hidden() panels, suppressing hospital Wilson CIs and summed-day pooled lines in affected panels.
+fig_by_hosp <- made_up(
+  trial = rep(c("SAT", "SBT"), each = 4), sensitivity_label = "primary",
+  metric = rep(rep(c("Positive percent agreement", "Negative percent agreement"), each = 2), 2),
+  events = rep(c(70, 80), 4), total = rep(100, 8), share = rep(c(70, 80), 4),
+  conf.low = rep(c(60, 71), 4), conf.high = rep(c(78, 87), 4), in_range = TRUE)
+fig_pooled_omit <- rbind(
+  transform(agreement("SAT", 200, 50, 30, 400), method = "mixed model", n_hospitals_left_out = 0),
+  transform(agreement("SBT", 200, 50, 30, 400), method = "summed counts, Wilson interval", n_hospitals_left_out = 1))
+fig_years_clean <- transform(years, n_eligible_days = 1000, n_eligible_days_used = 680, n_delivered = 300, n_delivered_used = 250)
+read_fig <- function(pooled_df, years_df) function(name) switch(name,
+  "agreement_by_hospital.csv" = fig_by_hosp, "agreement_pooled.csv" = pooled_df, "flowsheet_years_pooled.csv" = years_df)
+fig_omit <- agreement_figure(read_fig(fig_pooled_omit, fig_years_clean))
+stopifnot(inherits(fig_omit$plot, "ggplot"),
+          all(grepl("^SAT", as.character(fig_omit$plot$layers[[4]]$data$trial))),                                # SBT hospital CIs omitted due to n_hospitals_left_out = 1
+          nrow(fig_omit$plot$layers[[4]]$data) == 4L,
+          all(grepl("^SAT", as.character(fig_omit$plot$layers[[1]]$data$trial))),                                # SBT summed-day pooled line omitted
+          grepl("hospital 95% CIs and summed-day lines are omitted", fig_omit$legend, fixed = TRUE))
+outside_sat_only <- transform(fig_years_clean, n_eligible_days = c(685, 1000), n_delivered = c(250, 300))
+fig_hidden_t2 <- agreement_figure(read_fig(
+  rbind(transform(agreement("SAT", 200, 50, 30, 400), method = "summed counts, Wilson interval", n_hospitals_left_out = 0),
+        transform(agreement("SBT", 200, 50, 30, 400), method = "mixed model", n_hospitals_left_out = 0)),
+  outside_sat_only))
+stopifnot(nrow(fig_hidden_t2$plot$layers[[4]]$data) == 4L,
+          all(grepl("^SBT", as.character(fig_hidden_t2$plot$layers[[4]]$data$trial))),                           # SAT hidden via Table 2 counts_hidden (5 outside days)
+          all(grepl("^SBT", as.character(fig_hidden_t2$plot$layers[[1]]$data$trial))))
 
 # ---- outcomes ----
 estimates <- function(model, role, measure, n_events = NA, pooled = TRUE, n_sites = 12) {

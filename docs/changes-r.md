@@ -1,6 +1,6 @@
 # What changed in the R code since commit 0882f68, and where we need your advice
 
-For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-10`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
+For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-02-rules-11`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
 
 ## Start here
 
@@ -311,7 +311,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 
 25. **What the coordinating center reads.**
     - **(2027-01-01)** A draft of a coordinating center script is now in `code/coordinating/` (section 2.13, item M11). Its setting for the version is `EXPECTED_DEFINITIONS_VERSION`.
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-10` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-02-rules-11` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
     - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT`, `3S12_hours_added_up`, `3S13_carry_6h` and `3S14_nee_01_SBT` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT`, `2S18_hours_added_up_SBT`, `2S19_carry_6h_SAT`, `2S20_carry_6h_SBT` and `2S21_nee_01_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
     - **(2027-01-01)** Two more new files, from the proposed additions of section 2.10: `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/` (section 3.K, D-87) and `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/` (section 5.L, D-88).
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
@@ -409,7 +409,7 @@ Words used below:
 | A4, A5 | **(new)** When `glm.nb` fails in a model without the hospital term and quasi-Poisson replaces it, the log line and `warnings` say on how many copies it failed and what it reported | Before, the second fit replaced the messages of the first, so the reason was lost | `fit_model()` in `models.R` | Choice | M4 in section 1.0 |
 | A3 Fine-Gray, A4, A5 | **(2027-01-01)** The episode models are fitted again from the landmark: the patients still on the first ventilation at 48 hours, with the trials counted up to then (section 2.10) | D-88. The proportion over the whole ventilation is known only when the ventilation is over | Section 5.L of script 345, `at_landmark()` in `outcomes.R` | Proposal | M1 |
 | A4 part 1, A5 mortality | **(2027-01-01)** Mortality is reported as a secondary outcome. The models are unchanged | D-89. The trials do not support mortality as a reliable known effect | Labels and text only | PI decision | None |
-| All | The specification version is `2027-01-01-rules-10` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
+| All | The specification version is `2027-01-02-rules-11` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
 
@@ -779,7 +779,7 @@ PI decision of 2027-01-01 (D-99). No model and no definition changed.
 
 ### 2.17 Table 2, the agreement with the flowsheet (2027-01-01)
 
-PI decision of 2027-01-01 (D-100). The metrics of a site and their bootstrap intervals are computed as before. Which hospital-years enter is stricter, so **every site runs again**, and the version is `2027-01-01-rules-10`.
+PI decision of 2027-01-01 (D-100). The metrics of a site and their bootstrap intervals are computed as before. Which hospital-years enter is stricter, so **every site runs again**, and the version is `2027-01-02-rules-11`.
 
 | Change | Where | What you see |
 |---|---|---|

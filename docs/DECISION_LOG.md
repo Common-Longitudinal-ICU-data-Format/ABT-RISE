@@ -4,7 +4,7 @@ Scope: step 01 (cohort), step 02 (wide table), step 03 (SAT), step 04 (SBT) and 
 
 [decisions-for-review.md](decisions-for-review.md) sets each clinical decision beside its evidence and the recorded team meeting that agreed it, and lists what still needs the team's review.
 
-The log describes the definitions version `2027-01-01-rules-10`. An entry that a later one replaces says so, and the later entry names what it replaces. The entries of 2027-01-01 are D-69 to D-100. D-92 is a draft for the statistician's review. D-87 and D-88 are proposals for the statistician's review, and [reporting.md](reporting.md) has the reporting structure of D-89.
+The log describes the definitions version `2027-01-02-rules-11`. An entry that a later one replaces says so, and the later entry names what it replaces. The entries of 2027-01-01 are D-69 to D-100. D-92 is a draft for the statistician's review. D-87 and D-88 are proposals for the statistician's review, and [reporting.md](reporting.md) has the reporting structure of D-89.
 
 The Excel files are the reference, and the team document "SAT/SBT definitions: final rules" (2026-12-23) comes after them: `ABTRISE_engineer_handoff_v8.xlsx` (IDs such as P8, 1.18, C1)
 and `SBTSAP_Analysis_Plan_v8.xlsx`. The code follows them unless a deviation is listed in section 1.

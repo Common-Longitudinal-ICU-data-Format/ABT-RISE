@@ -569,28 +569,32 @@ stopifnot(all(dropped_rows$status == "received"), all(grepl("dropped at the site
           all(dropped_rows$reason[dropped_rows$site == "A"] == ""))
 
 # Realistic ICU-type reference merging: sites dropping sparse ICU indicators record "icu_type=medical+<dropped>".
-# Sites with medical ICU whose dropped ICU types are harmless still pool; a site lacking medical ICU or with an unexplained drop does not.
+# Sites with medical ICU whose dropped ICU types are harmless (including a medical-only site dropping all ICU indicators, S5)
+# still pool; a site lacking medical ICU (including surgical-only) or with an unexplained drop does not.
 icu_asked <- "age; sex; icu_surgical; icu_neuro; icu_cardiac; icu_other"
 icu_specs <- data.frame(
-  site = c("S1", "S2", "S3", "S4", "S5", "S6"), model = "M1", status = "fitted", family = "binomial (logit)",
+  site = c("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"), model = "M1", status = "fitted", family = "binomial (logit)",
   covariates_requested = icu_asked,
   covariates_used = c(icu_asked, "age; sex; icu_surgical; icu_cardiac; icu_other", "age; sex; icu_surgical; icu_neuro; icu_other",
                       "age; sex; icu_surgical; icu_other", "age; sex; icu_surgical; icu_neuro; icu_cardiac; icu_other",
-                      "age; sex; icu_surgical; icu_cardiac; icu_other"),
+                      "age; sex; icu_surgical; icu_cardiac; icu_other", "age; sex", "age; sex"),
   reference_levels = c("sex=Female; icu_type=medical", "sex=Female; icu_type=medical+neuro", "sex=Female; icu_type=medical+cardiac",
-                       "sex=Female; icu_type=medical+neuro+cardiac", "sex=Female; icu_type=surgical", "sex=Female; icu_type=medical+neuro"),
+                       "sex=Female; icu_type=medical+neuro+cardiac", "sex=Female; icu_type=surgical", "sex=Female; icu_type=medical+neuro",
+                       "sex=Female; icu_type=medical", "sex=Female; icu_type=surgical"),
   stringsAsFactors = FALSE)
 icu_checks <- data.frame(
-  site = c("S2", "S3", "S4", "S4", "S6"), model = "M1",
-  covariate = c("icu_neuro", "icu_cardiac", "icu_neuro", "icu_cardiac", "icu_neuro"),
+  site = c("S2", "S3", "S4", "S4", "S6", rep("S7", 4), rep("S8", 4)), model = "M1",
+  covariate = c("icu_neuro", "icu_cardiac", "icu_neuro", "icu_cardiac", "icu_neuro",
+                rep(c("icu_surgical", "icu_neuro", "icu_cardiac", "icu_other"), 2)),
   action = "dropped",
   reason = c("fewer than 10 patients in the smaller group", "one value only", "fewer than 10 patients in the smaller group",
-             "one value only", "determined by the other terms"),
+             "one value only", "determined by the other terms", rep("one value only", 8)),
   stringsAsFactors = FALSE)
 icu_compared <- compare_specifications(icu_specs, checks = icu_checks)
-stopifnot(identical(is.na(icu_compared$problem), c(TRUE, TRUE, TRUE, TRUE, FALSE, FALSE)),
+stopifnot(identical(is.na(icu_compared$problem), c(TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, TRUE, FALSE)),
           grepl("icu_neuro", icu_compared$note[2]), grepl("icu_cardiac", icu_compared$note[3]),
-          grepl("reference levels", icu_compared$problem[5]), grepl("reference levels", icu_compared$problem[6]))
+          grepl("reference levels", icu_compared$problem[5]), grepl("reference levels", icu_compared$problem[6]),
+          grepl("icu_surgical", icu_compared$note[7]), grepl("reference levels", icu_compared$problem[8]))
 
 # ---- the folders of the sites: files, checksums, versions, and files that are refused -------------------
 write_file <- function(table, folder, file) {

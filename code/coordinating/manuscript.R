@@ -26,7 +26,7 @@ suppressPackageStartupMessages({
 
 # The folder of this script. Rscript writes a space in the path as "~+~".
 script_path <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
-COORDINATING <- if (length(script_path)) dirname(gsub("~+~", " ", script_path[1], fixed = TRUE)) else file.path("code", "coordinating")
+COORDINATING <- if (length(script_path) && basename(script_path[1]) == "manuscript.R") dirname(gsub("~+~", " ", script_path[1], fixed = TRUE)) else file.path("code", "coordinating")
 source(file.path(COORDINATING, "figures.R"))
 source(file.path(COORDINATING, "paper_tables.R"))
 source(file.path(COORDINATING, "results_text.R"))
@@ -137,7 +137,7 @@ supplement_tables <- function(read, adjusted) list(
   "eTable 3" = function() trial_found_table(read("table1_pooled.csv"), "SAT"),
   "eTable 4" = function() trial_found_table(read("table1_pooled.csv"), "SBT"),
   "eTable 5" = function() charted_years_table(read("flowsheet_years_pooled.csv"), read("agreement_pooled.csv")),
-  "eTable 6" = function() all_measures_table(read("agreement_measures.csv"), read("agreement_pooled.csv")),
+  "eTable 6" = function() all_measures_table(read("agreement_measures.csv"), read("agreement_pooled.csv"), read("flowsheet_years_pooled.csv")),
   "eTable 7" = function() agreement_definitions_table(read("agreement_pooled.csv"), read("flowsheet_years_pooled.csv")),
   "eTable 8" = function() delivery_table(read("delivery_pooled.csv"), adjusted("hospital_variation_adjusted.csv")),
   "eTable 9" = function() known_effect_table(read("known_effect_pooled.csv"), read("landmark_pooled.csv")),
@@ -178,28 +178,34 @@ delivery_figure <- function(read, adjusted) {
 }
 
 # Positive and negative percent agreement in each hospital that charts the trial. A dot and its binomial interval give its
-# integer counts back, so a hospital with a small count has no dot, and panels with any hidden hospital omit binomial 95%
-# CIs on the remaining dots so subtraction from Table 2 cannot recover the hidden count (S3, settled 2027-01-01).
+# integer counts back, so a hospital with a small count has no dot, and panels with any hidden hospital or hidden Table 2
+# counts omit hospital 95% CIs and summed-day lines so counts of 1 to 10 days cannot be reconstructed (S1/S3, 2027-01-02).
 agreement_figure <- function(read) {
   metrics <- c("Positive percent agreement", "Negative percent agreement")
-  of_main <- function(name) {
-    rows <- read(name) |> filter(sensitivity_label == "primary", metric %in% metrics)
-    rows$trial <- factor(paste0(rows$trial, ", ", tolower(rows$metric)), paste0(rep(c("SAT", "SBT"), each = 2), ", ", tolower(metrics)))
-    rows
-  }
-  everyone <- of_main("agreement_by_hospital.csv")
+  panel_levels <- paste0(rep(c("SAT", "SBT"), each = 2), ", ", tolower(metrics))
+  panel_of <- function(trial, metric) factor(paste0(trial, ", ", tolower(metric)), panel_levels)
+  pooled_all <- read("agreement_pooled.csv")
+  years <- read("flowsheet_years_pooled.csv")
+  pooled_main <- pooled_all |> filter(sensitivity_label == "primary", metric %in% metrics)
+  pooled_main$panel <- panel_of(pooled_main$trial, pooled_main$metric)
+  everyone <- read("agreement_by_hospital.csv") |> filter(sensitivity_label == "primary", metric %in% metrics)
+  everyone$trial <- panel_of(everyone$trial, everyone$metric)
   drawn <- everyone$in_range & censor_of(everyone$events, everyone$total) == ""
   hospitals <- everyone[drawn, ]
   if (!nrow(hospitals)) stop("No hospital can be drawn: none charts a trial, or each has a small count")
-  affected <- unique(everyone$trial[!drawn])
+  hidden_trials <- unique(pooled_main$trial[vapply(pooled_main$trial, function(t) !is.null(days_of(pooled_all, t)) && counts_hidden(pooled_all, years, t), logical(1))])
+  affected <- unique(c(as.character(everyone$trial[!drawn]),
+                       as.character(pooled_main$panel[pooled_main$n_hospitals_left_out > 0 | pooled_main$trial %in% hidden_trials])))
   if (length(affected)) {
-    hide_ci <- hospitals$trial %in% affected
+    hide_ci <- as.character(hospitals$trial) %in% affected
     hospitals$conf.low[hide_ci] <- NA_real_
     hospitals$conf.high[hide_ci] <- NA_real_
   }
-  pooled <- of_main("agreement_pooled.csv") |> filter(trial %in% hospitals$trial, !(is_summed(method) & trial %in% affected))
+  pooled <- pooled_main |>
+    mutate(trial = panel) |>
+    filter(trial %in% hospitals$trial, !(is_summed(method) & as.character(trial) %in% affected))
   n_rows <- length(unique(sub(",.*$", "", hospitals$trial)))
-  ci_note <- if (length(affected)) " In panels with a hidden hospital, hospital 95% CIs and summed-day lines are omitted so hidden counts of 1 to 10 days cannot be reconstructed." else ""
+  ci_note <- if (length(affected)) " In panels with a hidden hospital or hidden counts, hospital 95% CIs and summed-day lines are omitted so counts of 1 to 10 days cannot be reconstructed." else ""
   paper_figure(delivery_plot(hospitals, pooled, y_title = "Agreement, %", n_rows = n_rows), 0.4 + 2.8 * n_rows, "Agreement Between the Electronic Signature and the Flowsheet by Hospital",
                paste0("Ventilator days 1 to 28. Each dot is a hospital that charts the trial, in the order of its share; the vertical lines are 95% CIs. The hospitals of a site with a cell of 1 to 10 days are 1 dot together, which is not drawn when it still has such a cell. The solid line is the average hospital and the dashed lines are its 95% CI.",
                       ci_note, " ", TRIAL_NAMES))

@@ -6,8 +6,9 @@
 
 # "0.56 (0.42-0.75)" in a sentence is "0.56 (95% CI, 0.42-0.75)", with what follows the interval after it. Without an interval it is "0.56".
 in_sentence <- function(cell, unit = "", after = "") {
-  ifelse(cell == NOT_ESTIMATED, "not estimated", ifelse(grepl("(", cell, fixed = TRUE),
-         sub("^(\\S+) \\((.*)\\)$", paste0("\\1", unit, " (95% CI, \\2", after, ")"), cell), paste0(cell, unit)))
+  cell <- without_marks(cell)
+  ifelse(cell == NOT_ESTIMATED, "not estimated", ifelse(cell == NOT_REPORTED, "not reported", ifelse(grepl("(", cell, fixed = TRUE),
+         sub("^(\\S+) \\((.*)\\)$", paste0("\\1", unit, " (95% CI, \\2", after, ")"), cell), paste0(cell, unit))))
 }
 
 p_in_sentence <- function(p) {
@@ -57,15 +58,19 @@ agreement_text <- function(agreement, measures, years) {
     if (is.null(days) && without_days(agreement, trial) == NOT_ESTIMATED) return(paste0("The agreement for the ", trial, " could not be estimated, because each hospital had a cell of 1 to 10 days."))
     if (is.null(days)) return(paste0("No hospital charted the ", trial, " in the flowsheet."))
     hide <- counts_hidden(agreement, years, trial)
-    share <- function(metric) {
-      row <- get(metric)
-      if (hide && is_summed(row$method)) return(in_sentence(share_cell(row$share_pooled, NA_real_, NA_real_), "%"))
-      in_sentence(share_cell(row$share_pooled, row$conf.low, row$conf.high), "%")
-    }
+    share <- function(metric) in_sentence(agreement_cell(get(metric), hidden = hide, days = days), "%")
     measure <- function(name, unit = "") in_sentence(measure_cell(measures, trial, name), unit)
     used <- years[years$trial == trial, ]
-    compared <- if (hide) "" else paste0(" and ", count_text(sum(days)), " eligible days")
-    paste0("The ", trial, " was charted in the flowsheet at ", used$n_hospitals_used, " of ", used$n_hospitals, " hospitals (", used$n_years_used, " of ", used$n_years, " hospital-years", compared, "). ",
+    if (hide) {
+      parts <- c("positive percent agreement of the signature" = share("Positive percent agreement"),
+                 "negative percent agreement" = share("Negative percent agreement"),
+                 "positive predictive value" = share("Positive predictive value"))
+      shown <- parts[parts != "not reported"]
+      summary_line <- if (length(shown)) paste0("The ", listed(paste(names(shown), "was", shown)), "; other summed-day measures were not reported to protect counts of 1 to 10 days.")
+        else "Summed-day agreement measures were not reported to protect counts of 1 to 10 days."
+      return(paste0("The ", trial, " was charted in the flowsheet at ", used$n_hospitals_used, " of ", used$n_hospitals, " hospitals (", used$n_years_used, " of ", used$n_years, " hospital-years). ", summary_line))
+    }
+    paste0("The ", trial, " was charted in the flowsheet at ", used$n_hospitals_used, " of ", used$n_hospitals, " hospitals (", used$n_years_used, " of ", used$n_years, " hospital-years and ", count_text(sum(days)), " eligible days). ",
            "The signature found an ", trial, " on ", measure("Days with a trial, signature", "%"), " of these days, and the flowsheet on ", measure("Days with a trial, flowsheet", "%"), ". ",
            "The positive percent agreement of the signature was ", share("Positive percent agreement"), ", the negative percent agreement ", share("Negative percent agreement"),
            ", the positive predictive value ", share("Positive predictive value"), ", the F1 score ", measure("F1 score"), ", and Cohen \u03ba ", measure("Kappa"), ".")
