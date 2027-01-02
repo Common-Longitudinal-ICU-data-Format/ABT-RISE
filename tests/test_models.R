@@ -522,4 +522,21 @@ stopifnot(no_exposure$tidy$term == c("(Intercept)", "age", "CCI"), no_exposure$p
 nobody <- quiet(fit_model("nobody", "logistic", "death_in_hosp", exposures, c("age", "sex"), mutate(x, SAT = NA_real_)))
 stopifnot(nobody$n == 0, all(is.na(nobody$tidy$estimate)), all(grepl("not fitted", nobody$tidy$warnings)))
 
+# Adjusting a daily A3 model for eligibility recovers the true delivered-vs-eligible-not-delivered effect
+# even when ineligible days have a much lower extubation probability.
+elig_df <- data.frame(
+  hospitalization_id = seq_len(2000), hospital_id = "H1", vent_day = sample(1:5, 2000, TRUE),
+  SAT_eligible = rbinom(2000, 1, 0.5), SBT_eligible = rbinom(2000, 1, 0.5), age = rnorm(2000, 60, 10))
+elig_df$SAT_delivered_primary <- ifelse(elig_df$SAT_eligible == 1, rbinom(2000, 1, 0.5), 0L)
+elig_df$SBT_delivered_2min <- ifelse(elig_df$SBT_eligible == 1, rbinom(2000, 1, 0.5), 0L)
+# True log-OR of delivery on eligible days is 0 (null), while eligibility itself strongly increases extubation.
+elig_df$extub_live <- rbinom(2000, 1, plogis(-3 + 2.2 * elig_df$SAT_eligible + 2.2 * elig_df$SBT_eligible))
+adj_elig <- quiet(fit_model("elig_adj", "logistic", "extub_live", c("SAT_delivered_primary", "SBT_delivered_2min"),
+                            c("SAT_eligible", "SBT_eligible", "age"), elig_df, also = "ns(vent_day, df = 3)"))
+unadj_elig <- quiet(fit_model("elig_unadj", "logistic", "extub_live", c("SAT_delivered_primary", "SBT_delivered_2min"),
+                              "age", elig_df, also = "ns(vent_day, df = 3)"))
+stopifnot(adj_elig$status == "fitted",
+          abs(adj_elig$tidy$log_estimate[adj_elig$tidy$term == "SBT_delivered_2min"]) < 0.35,
+          unadj_elig$tidy$log_estimate[unadj_elig$tidy$term == "SBT_delivered_2min"] > 0.8)
+
 cat("Synthetic models passed\n")

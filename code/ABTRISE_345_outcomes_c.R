@@ -76,12 +76,16 @@ EPISODE_EXPOSURES <- c("SAT_prop_final_primary", "SBT_prop_final_2min")
 
 # --- The models of the plan ---------------------------------------------------
 # `days` and `patients` are one data set or the list of imputed copies.
+# Daily A3 models adjust for each exposure's eligibility column (ELIGIBLE_DAYS) so delivery estimates
+# contrast delivered vs eligible-not-delivered days rather than pooling ineligible days into the reference.
 
 fit_discrete_time <- function(name, days, exposures = DAY_EXPOSURES, ...)
-  fit_model(name, "logistic", "extub_live", exposures, covariates_day, days, also = "ns(vent_day, df = 3)", ...)
+  fit_model(name, "logistic", "extub_live", exposures,
+            c(unname(ELIGIBLE_DAYS[exposures]), covariates_day), days, also = "ns(vent_day, df = 3)", ...)
 
-fit_cox <- function(name, days)
-  fit_model(name, "cox", "extub_live", DAY_EXPOSURES, covariates_day, days, response = "Surv(tstart, tstop, extub_live)")
+fit_cox <- function(name, days, exposures = DAY_EXPOSURES)
+  fit_model(name, "cox", "extub_live", exposures,
+            c(unname(ELIGIBLE_DAYS[exposures]), covariates_day), days, response = "Surv(tstart, tstop, extub_live)")
 
 # No hospital term at any site (plan): crr() cannot fit one.
 fit_fine_gray <- function(name, patients, covariates = covariates_episode)
@@ -94,7 +98,7 @@ fit_alive <- function(name, patients, exposures = EPISODE_EXPOSURES, covariates 
 fit_vfd <- function(name, patients, exposures = EPISODE_EXPOSURES, covariates = covariates_episode, ...)
   fit_model(name, "nb", "VFD_28", exposures, covariates, survivors(patients), ...)
 
-# Zero-truncated: with_a5_outcomes() leaves out the patients without a full ICU day.
+# Zero-truncated: with_los() keeps patients with positive index ICU LOS (rounded up to whole days, starting at 1).
 fit_los <- function(name, patients, exposures = EPISODE_EXPOSURES, covariates = covariates_episode, ...)
   fit_model(name, "ztnb", "ICU_LOS", exposures, covariates, patients, per_fit = dispersion, ...)
 
@@ -185,17 +189,18 @@ two_panels <- function(first, second, panels, title, subtitle, caption) {
 
 # --- Data ---------------------------------------------------------------------
 
-# ICU LOS as a whole number of days: any time in the ICU on a day is one bed day.
+# ICU LOS as a whole number of days: any positive time in the ICU is at least 1 bed day (matches at_landmark()).
 n_los_noninteger <- sum(df_hosp$ICU_LOS != floor(df_hosp$ICU_LOS), na.rm = TRUE)
 df_patients <- df_hosp %>%
-  mutate(ICU_LOS = if_else(ICU_LOS >= 1, as.integer(ceiling(ICU_LOS)), NA_integer_))
+  mutate(ICU_LOS = if_else(ICU_LOS > 0, as.integer(ceiling(ICU_LOS)), NA_integer_))
 
-# One row per patient and ventilator day, up to the first extubation, death or day 28.
+# One row per patient and ventilator day, up to the first extubation, death or day 28 (both vent_day and elapsed days <= 28).
 # Extubation is allowed on the day of the SAT or SBT, so that day is the last row.
 # Event: extub_live. An extubation followed by death or a discharge to hospice within 48 hours ends the
 # rows but is no event, and every other end of the ventilation is censoring here (code/helper/plan.R).
 # Fine-Gray handles the competing events.
 df_dt <- df_pp %>%
+  filter(as.numeric(as.Date(icu_day_date) - as.Date(vent_start_date)) <= 28) %>%
   group_by(hospitalization_id) %>%
   filter(vent_day <= min(vent_day[extubation_day == 1 | died_today == 1], 28, na.rm = TRUE)) %>%
   ungroup() %>%
@@ -211,9 +216,12 @@ unknown_days <- df_dt %>%
             n_days_left_out = sum(SAT_elig_unknown == 1 | SBT_elig_unknown == 1), .groups = "drop") %>%
   mutate(pct_left_out = round(100 * n_days_left_out / n_days, 1))
 
-# Analysis 5: patients whose LOS (at least one day) and vital status at discharge are known.
-with_a5_outcomes <- function(patients) each_copy(patients, function(d) filter(d, !is.na(ICU_LOS), !is.na(died_or_hospice)))
-a5_patients <- with_a5_outcomes(imputed$patients)
+# Analysis 5: separate LOS and mortality populations so missing LOS never excludes a patient from mortality (or vice versa).
+with_los       <- function(patients) each_copy(patients, function(d) filter(d, !is.na(ICU_LOS)))
+with_mortality <- function(patients, outcome = "died_or_hospice")
+  each_copy(patients, function(d) filter(d, !is.na(.data[[outcome]])))
+a5_los_patients  <- with_los(imputed$patients)
+a5_mort_patients <- with_mortality(imputed$patients)
 
 cat("============================================================\n")
 cat("ANALYSIS 3: Time to Extubation\n")
@@ -279,22 +287,81 @@ a3_endings <- count(df_hosp, A3_ending, A3_event, name = "n_hospitalizations")
 # --- 3.K The known-effect test of the daily model (D-87) --------------------------
 # Proposed addition, for the statistician's review. It replaces no model of the plan. Each view asks whether a
 # detected trial is followed by the extubation when the comparison is narrower (KNOWN_EFFECT_VIEWS in
-# code/helper/plan.R): eligible days only, a trial that held, a trial that the extubation did not cut short, and
-# the trial of the day before. The view day_before starts from every day, so that the day before is always there.
+# code/helper/plan.R): eligible days only, held >=30 min (adjusting out shorter SBTs), not cut short (adjusting
+# out cut-short SBTs), the 4-level non-overlapping SBT breakdown, and the exploratory consecutive day_before view.
 
 cat("\n-- 3.K Known-effect test\n")
 
-known_effect <- bind_rows(lapply(list(c("SBT", "eligible_days"), c("SBT", "held_30min"), c("SBT", "not_cut_short"), c("SBT", "day_before"),
+known_effect <- bind_rows(lapply(list(c("SBT", "eligible_days"), c("SBT", "held_30min"), c("SBT", "not_cut_short"),
+                                      c("SBT", "sbt_breakdown"), c("SBT", "day_before"),
                                       c("SAT", "eligible_days"), c("SAT", "day_before")), function(test) {
   trial <- test[1]; view <- test[2]
   from <- if (view == "day_before") imputed$days else model_days
   days <- each_copy(from, function(d) known_effect_days(d, trial, view, covariates_tv))
-  fit_model(paste("A3_known_effect", trial, view, sep = "_"), "logistic", "extub_live", paste0(trial, "_trial"),
-            c(covariates_day, "other_trial", "other_eligible"), days, also = "ns(vent_day, df = 3)") %>%
+  exposures  <- if (view == "sbt_breakdown") SBT_BREAKDOWN_EXPOSURES else paste0(trial, "_trial")
+  extra_covs <- if (view %in% c("held_30min", "not_cut_short")) "excluded_sbt" else character(0)
+  fit_model(paste("A3_known_effect", trial, view, sep = "_"), "logistic", "extub_live", exposures,
+            c(covariates_day, "other_trial", "other_eligible", extra_covs), days, also = "ns(vent_day, df = 3)") %>%
     coefficients_of() %>%
-    filter(term == paste0(trial, "_trial")) %>%
+    filter(term %in% exposures) %>%
     mutate(trial = trial, view = view, question = KNOWN_EFFECT_VIEWS[[view]], .before = 1)
 }))
+
+# --- 3.M Discordant construct validity: signature vs flowsheet on qualifying hospital-years ---
+# Fits one 4-group daily logistic model (neither reference vs sig_only, fs_only, both) plus paired
+# single-source signature-alone and flowsheet-alone models on identical eligible days for each trial
+# and flowsheet charting gate (primary 50%+10% and sensitivity 10%+10%). Full covariance matrices
+# flow into model_vcov_a345.csv so the coordinating center pools within-site sig_only - fs_only contrasts.
+
+cat("\n-- 3.M Discordant construct validity (signature vs flowsheet)\n")
+
+in_qualifying_years <- function(days, years_used) {
+  if (!nrow(years_used)) return(days[0, , drop = FALSE])
+  with_year(days) %>%
+    semi_join(years_used, by = c("hospital_id", "year")) %>%
+    select(-year)
+}
+
+run_discordant_validity <- function(model_days, all_days, covariates_day) {
+  gates <- c(primary = MIN_PCT_DOCUMENTED, `10pct` = 10)
+  all_coefs <- list()
+  all_counts <- list()
+  for (trial in c("SAT", "SBT")) {
+    elig_col <- paste0(trial, "_eligible")
+    for (gate in names(gates)) {
+      years_used <- filter(hospital_years(all_days, trial, min_pct = gates[[gate]]), used)
+      if (!nrow(years_used)) next
+      gate_pp <- in_qualifying_years(all_days, years_used)
+      if (!any(is_charted(filter(gate_pp, .data[[elig_col]] == 1), trial, DELIVERY_FIELDS))) next
+      disc_copies <- each_copy(model_days, function(d) discordant_days(in_qualifying_years(d, years_used), trial))
+      if (!nrow(disc_copies[[1]])) next
+      covs     <- c(covariates_day, "other_trial", "other_eligible")
+      exp_4grp <- discordant_exposures(trial)
+      exp_sig  <- paste0(trial, "_sig_any")
+      exp_fs   <- paste0(trial, "_fs_any")
+      fit_4grp <- fit_model(paste("A3_discordant", trial, gate, "4grp", sep = "_"), "logistic", "extub_live",
+                            exp_4grp, covs, disc_copies, also = "ns(vent_day, df = 3)")
+      fit_sig  <- fit_model(paste("A3_discordant", trial, gate, "sig_alone", sep = "_"), "logistic", "extub_live",
+                            exp_sig, covs, disc_copies, also = "ns(vent_day, df = 3)")
+      fit_fs   <- fit_model(paste("A3_discordant", trial, gate, "fs_alone", sep = "_"), "logistic", "extub_live",
+                            exp_fs, covs, disc_copies, also = "ns(vent_day, df = 3)")
+      all_coefs[[length(all_coefs) + 1]] <- bind_rows(
+        coefficients_of(fit_4grp) %>% filter(term %in% exp_4grp) %>% mutate(model_role = "four_group"),
+        coefficients_of(fit_sig)  %>% filter(term == exp_sig)    %>% mutate(model_role = "signature_alone"),
+        coefficients_of(fit_fs)   %>% filter(term == exp_fs)     %>% mutate(model_role = "flowsheet_alone")
+      ) %>% mutate(trial = trial, gate = gate, .before = 1)
+      count_src <- if (fit_4grp$n > 0) fit_4grp$data else disc_copies[[1]]
+      all_counts[[length(all_counts) + 1]] <- count_src %>%
+        group_by(discordant_group, .drop = FALSE) %>%
+        summarise(n_days = n(), n_events = sum(extub_live == 1, na.rm = TRUE),
+                  n_hospitalizations = n_distinct(hospitalization_id), .groups = "drop") %>%
+        mutate(trial = trial, gate = gate, discordant_group = as.character(discordant_group), .before = 1)
+    }
+  }
+  list(coefs = bind_rows(all_coefs), counts = bind_rows(all_counts))
+}
+
+discordant <- run_discordant_validity(model_days, df_pp, covariates_day)
 
 # --- 3.7 Without the hospital term (Section 7) -----------------------------------
 
@@ -312,6 +379,10 @@ export_csv(a3_alternatives,         "A3_tte_outcomes/models", "A3_sensitivity_co
 export_csv(a3_outcome_checks,       "A3_tte_outcomes/models", "A3_outcome_checks_coefs.csv")
 export_csv(a3_endings,              "A3_tte_outcomes/models", "A3_endings.csv")
 export_csv(known_effect,            "A3_tte_outcomes/models", "A3_known_effect_tests.csv")
+if (nrow(discordant$coefs)) {
+  export_csv(discordant$coefs,      "A3_tte_outcomes/models", "A3_discordant_validity_coefs.csv")
+  export_csv(discordant$counts,     "A3_tte_outcomes/models", "A3_discordant_cell_counts.csv")
+}
 export_csv(unknown_days,            "A3_tte_outcomes/models", "A3_days_left_out.csv")
 export_csv(coefficients_of(a3_dt_patient_only, adjustment = "patient_only_no_hospital_RE"),
            "A3_tte_outcomes/models", "A3_dt_patient_only_coefs.csv")
@@ -458,12 +529,12 @@ cat("============================================================\n\n")
 # Standard errors are model-based. Sandwich errors on top of a random intercept would count
 # the clustering twice (Cameron & Miller 2015).
 
-a5_los       <- fit_los("A5_ICU_LOS_ZTNB", a5_patients)
-a5_mortality <- fit_mortality("A5_mortality_logistic", a5_patients)
+a5_los       <- fit_los("A5_ICU_LOS_ZTNB", a5_los_patients)
+a5_mortality <- fit_mortality("A5_mortality_logistic", a5_mort_patients)
 
 # Two sensitivities: deaths in hospital only, and any recorded death, which includes deaths long after discharge.
-a5_deaths_only <- fit_mortality("A5_mortality_deaths_only", a5_patients, outcome = "death_in_hosp")
-a5_any_death   <- fit_mortality("A5_mortality_anydeath", a5_patients, outcome = "death_flag")
+a5_deaths_only <- fit_mortality("A5_mortality_deaths_only", with_mortality(imputed$patients, "death_in_hosp"), outcome = "death_in_hosp")
+a5_any_death   <- fit_mortality("A5_mortality_anydeath", with_mortality(imputed$patients, "death_flag"), outcome = "death_flag")
 
 overdispersion <- tibble(
   model            = a5_los$name,
@@ -504,8 +575,8 @@ los_counts <- a5_los$data %>%
 
 a5_alternatives <- bind_rows(lapply(names(EPISODE_ALTERNATIVES), function(label) {
   exposures <- EPISODE_ALTERNATIVES[[label]]
-  bind_rows(exposure_rows(fit_los(paste0("A5_LOS_", label), a5_patients, exposures), outcome = "ICU_LOS"),
-            exposure_rows(fit_mortality(paste0("A5_mortality_", label), a5_patients, exposures), outcome = "mortality")) %>%
+  bind_rows(exposure_rows(fit_los(paste0("A5_LOS_", label), a5_los_patients, exposures), outcome = "ICU_LOS"),
+            exposure_rows(fit_mortality(paste0("A5_mortality_", label), a5_mort_patients, exposures), outcome = "mortality")) %>%
     mutate(sensitivity = paste0("5", label), analysis = "A5") %>%
     select(-est_label)
 }))
@@ -550,10 +621,9 @@ export_png(fig_definitions, "diagnostics", "fig_sensitivity_definitions.png", wi
 
 # --- 5.5 Without the hospital term (Section 7) ------------------------------------
 
-# Plan: a standard negative binomial (glm.nb), an approximation of the zero-truncated one.
-a5_los_patient_only       <- fit_model("A5_ICU_LOS_patient_only_glm", "nb_glm", "ICU_LOS", EPISODE_EXPOSURES, covariates_episode,
-                                       a5_patients, hospital = FALSE)
-a5_mortality_patient_only <- fit_mortality("A5_mortality_patient_only_glm", a5_patients, hospital = FALSE)
+# Zero-truncated negative binomial without random intercept so Section 7 compares identical likelihoods.
+a5_los_patient_only       <- fit_los("A5_ICU_LOS_patient_only_glm", a5_los_patients, hospital = FALSE)
+a5_mortality_patient_only <- fit_mortality("A5_mortality_patient_only_glm", a5_mort_patients, hospital = FALSE)
 
 # --- 5.4 Exports --------------------------------------------------------------
 
@@ -582,8 +652,8 @@ complete <- list(
   A3_fg        = fit_fine_gray("A3_finegray_complete_case", df_patients),
   A4_alive     = fit_alive("A4_part1_complete_case", df_patients),
   A4_vfd       = fit_vfd("A4_part2_complete_case", df_patients),
-  A5_los       = fit_los("A5_LOS_complete_case", with_a5_outcomes(df_patients)),
-  A5_mortality = fit_mortality("A5_mortality_complete_case", with_a5_outcomes(df_patients))
+  A5_los       = fit_los("A5_LOS_complete_case", with_los(df_patients)),
+  A5_mortality = fit_mortality("A5_mortality_complete_case", with_mortality(df_patients))
 )
 export_csv(bind_rows(lapply(complete, coefficients_of)) %>% mutate(sensitivity = "complete_case"),
            "A5_mort_outcomes/models", "A345_complete_case_coefs.csv")
@@ -598,14 +668,14 @@ cat("\n-- 5.L From the landmark\n")
 
 landmark_patients   <- each_copy(imputed$patients, at_landmark)
 landmark_covariates <- c(covariates_episode, LANDMARK_OPPORTUNITY)
-landmark_a5         <- with_a5_outcomes(landmark_patients)                                          # still in the first ICU
-landmark_known      <- each_copy(landmark_patients, function(d) filter(d, !is.na(died_or_hospice)))  # everyone
+landmark_los        <- with_los(landmark_patients)                                                  # still in the first ICU
+landmark_mort       <- with_mortality(landmark_patients)                                            # known vital status at discharge
 from_landmark <- list(
   A3_fg        = fit_fine_gray("A3_finegray_landmark", landmark_patients, landmark_covariates),
   A4_alive     = fit_alive("A4_part1_landmark", landmark_patients, covariates = landmark_covariates),
   A4_vfd       = fit_vfd("A4_part2_landmark", landmark_patients, covariates = landmark_covariates),
-  A5_los       = fit_los("A5_LOS_landmark", landmark_a5, covariates = landmark_covariates),
-  A5_mortality = fit_mortality("A5_mortality_landmark", landmark_known, covariates = landmark_covariates)
+  A5_los       = fit_los("A5_LOS_landmark", landmark_los, covariates = landmark_covariates),
+  A5_mortality = fit_mortality("A5_mortality_landmark", landmark_mort, covariates = landmark_covariates)
 )
 export_csv(bind_rows(lapply(from_landmark, coefficients_of)) %>% mutate(sensitivity = "landmark"),
            "A5_mort_outcomes/models", "A345_landmark_coefs.csv")
@@ -620,8 +690,8 @@ episode_means <- list(
   A3_fg        = fit_fine_gray("A3_finegray_episode_means", imputed$patients, covariates_episode_means),
   A4_alive     = fit_alive("A4_part1_episode_means", imputed$patients, covariates = covariates_episode_means),
   A4_vfd       = fit_vfd("A4_part2_episode_means", imputed$patients, covariates = covariates_episode_means),
-  A5_los       = fit_los("A5_LOS_episode_means", a5_patients, covariates = covariates_episode_means),
-  A5_mortality = fit_mortality("A5_mortality_episode_means", a5_patients, covariates = covariates_episode_means)
+  A5_los       = fit_los("A5_LOS_episode_means", a5_los_patients, covariates = covariates_episode_means),
+  A5_mortality = fit_mortality("A5_mortality_episode_means", a5_mort_patients, covariates = covariates_episode_means)
 )
 export_csv(bind_rows(lapply(episode_means, coefficients_of)) %>% mutate(sensitivity = "episode_means"),
            "A5_mort_outcomes/models", "A345_episode_means_sensitivity_coefs.csv")
@@ -645,8 +715,8 @@ u65_cox       <- fit_cox("SA_age65_A3_cox", days_u65)
 u65_fg        <- fit_fine_gray("SA_age65_A3_finegray", patients_u65)
 u65_alive     <- fit_alive("SA_age65_A4_part1_alive28d", patients_u65)
 u65_vfd       <- fit_vfd("SA_age65_A4_part2_VFD_survivors", patients_u65)
-u65_los       <- fit_los("SA_age65_A5_ICU_LOS_ZTNB", under_65(a5_patients))
-u65_mortality <- fit_mortality("SA_age65_A5_mortality_logistic", under_65(a5_patients))
+u65_los       <- fit_los("SA_age65_A5_ICU_LOS_ZTNB", under_65(a5_los_patients))
+u65_mortality <- fit_mortality("SA_age65_A5_mortality_logistic", under_65(a5_mort_patients))
 
 u65_cif  <- daily_incidence(u65_fg$data) %>% mutate(subgroup = "age_lt65")
 u65_size <- function(model) n_distinct(model$data$hospitalization_id)
@@ -664,7 +734,7 @@ export_png(
   "A4_VFD_outcomes/figures", "SA_age65_A4_twopart.png", width = 10, height = 5)
 export_png(
   two_panels(u65_los, u65_mortality, A5_PANELS, "Sensitivity Analysis (Age < 65): ICU LOS, and In-Hospital Death or Hospice Discharge", A5_SUBTITLE,
-             paste0("Age < 65: ", u65_los$n, " hospitalizations. ", dispersion_note(u65_los), "\n", u65_note)),
+             paste0("Age < 65: ", u65_los$n, " LOS, ", u65_mortality$n, " mortality hospitalizations. ", dispersion_note(u65_los), "\n", u65_note)),
   "A5_mort_outcomes/figures", "SA_age65_A5_los_mortality.png", width = 10, height = 5)
 
 export_csv(u65_rows(u65_dt),  "A3_tte_outcomes/models", "SA_age65_A3_dt_coefs.csv")
@@ -682,8 +752,7 @@ export_csv(bind_rows(u65_rows(u65_los, outcome = "ICU_LOS"), u65_rows(u65_mortal
 # Mirrors: Figure 2, Plotkin et al., JAMA Health Forum 2024
 #   (DOI:10.1001/jamahealthforum.2024.0636)
 # The main models with and without the hospital term. No model is fitted here.
-# At a single-hospital site both series are the same model, except A5 LOS: without hospitals
-# it is a standard negative binomial (plan), not the zero-truncated one.
+# At a single-hospital site both series are the same model across all outcomes.
 # =============================================================================
 
 cat("============================================================\n")
@@ -733,7 +802,7 @@ fig_adj_comparison <- ggplot(
     x        = NULL,
     y        = "Effect Estimate (OR or IRR; log scale)",
     caption  = paste0(
-      "Dashed line = null (reference = 1). Error bars = 95% CI (Wald). ICU LOS without hospitals: standard NB, not zero-truncated.\n",
+      "Dashed line = null (reference = 1). Error bars = 95% CI (Wald). Both ICU LOS series use zero-truncated NB.\n",
       if (single_hospital)
         "NOTE: Single-hospital site -- no hospital term can be estimated in either series.\n"
       else
@@ -762,7 +831,8 @@ export_records("a345")
 waterfall_a345 <- waterfall[0, ] %>%
   log_analysis("A3", "File1", a3_dt, complete$A3_dt, n_distinct(df_pp$hospitalization_id)) %>%
   log_analysis("A4", "File2", a4_alive, complete$A4_alive, nrow(df_hosp)) %>%
-  log_analysis("A5", "File2", a5_mortality, complete$A5_mortality, nrow(df_hosp))
+  log_analysis("A5", "File2", a5_mortality, complete$A5_mortality, nrow(df_hosp)) %>%
+  log_analysis("A5_LOS", "File2", a5_los, complete$A5_los, nrow(df_hosp))
 export_csv(waterfall_a345, "diagnostics", "exclusion_waterfall_a345.csv")
 
 writeLines(capture.output(sessionInfo()),

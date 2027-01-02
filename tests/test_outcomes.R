@@ -298,7 +298,56 @@ stopifnot(identical(cleaned$hosp$hospitalization_id, 1L),
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
           grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE),
-          grepl("episode_events(df_hosp, name)", a4, fixed = TRUE), grepl("A3_outcome_checks_coefs.csv", a4, fixed = TRUE))   # D-74
+          grepl("episode_events(df_hosp, name)", a4, fixed = TRUE), grepl("A3_outcome_checks_coefs.csv", a4, fixed = TRUE),   # D-74
+          grepl("unname(ELIGIBLE_DAYS[exposures])", a4, fixed = TRUE),
+          grepl("as.numeric(as.Date(icu_day_date) - as.Date(vent_start_date)) <= 28", a4, fixed = TRUE),
+          grepl("SBT_BREAKDOWN_EXPOSURES", a4, fixed = TRUE),
+          grepl('"excluded_sbt"', a4, fixed = TRUE),
+          grepl("ICU_LOS > 0", a4, fixed = TRUE),
+          !grepl("ICU_LOS >= 1", a4, fixed = TRUE),
+          !grepl("with_a5_outcomes", a4, fixed = TRUE),
+          grepl("with_los", a4, fixed = TRUE), grepl("with_mortality", a4, fixed = TRUE),
+          grepl('fit_los("A5_ICU_LOS_patient_only_glm", a5_los_patients, hospital = FALSE)', a4, fixed = TRUE),
+          grepl("A3_discordant_validity_coefs.csv", a4, fixed = TRUE),
+          grepl("A3_discordant_cell_counts.csv", a4, fixed = TRUE))
+
+# Execute Section 3.M discordant validity helper end-to-end on synthetic flowsheet days (two gates, covariance recorded).
+a345_exprs <- parse(scripts[3])
+a345_env <- new.env(parent = globalenv())
+for (e in a345_exprs) if (is.call(e) && identical(e[[1]], quote(`<-`)) &&
+                          deparse1(e[[2]]) %in% c("each_copy", "coefficients_of", "in_qualifying_years", "run_discordant_validity")) eval(e, a345_env)
+stopifnot(exists("run_discordant_validity", envir = a345_env, inherits = FALSE))
+set.seed(20270102)
+n_disc <- 400
+disc_pp <- data.frame(
+  hospitalization_id = seq_len(n_disc),
+  hospital_id = rep(c("H1", "H2"), each = n_disc / 2),
+  vent_start_date = as.Date("2024-03-01"),
+  vent_day = sample(1:6, n_disc, TRUE),
+  SAT_eligible = 1L, SBT_eligible = 1L,
+  SAT_delivered_primary = rbinom(n_disc, 1, 0.45),
+  SBT_delivered_2min = rbinom(n_disc, 1, 0.45),
+  flowsheet_SAT = rbinom(n_disc, 1, 0.45),
+  flowsheet_SBT = rbinom(n_disc, 1, 0.45),
+  flowsheet_SAT_documented = c(rep("yes", 160), rep("missing", 40), rep("yes", 40), rep("missing", 160)),
+  flowsheet_SBT_documented = c(rep("yes", 160), rep("missing", 40), rep("yes", 40), rep("missing", 160)),
+  sat_delivery_performed_raw = c(rep("Yes", 100), rep(NA, 100), rep("Yes", 40), rep(NA, 160)),
+  sbt_delivery_performed_raw = c(rep("Yes", 100), rep(NA, 100), rep("Yes", 40), rep(NA, 160)),
+  age = rnorm(n_disc, 60, 10)
+)
+disc_pp$extub_live <- rbinom(n_disc, 1, plogis(-1.2 + 0.9 * disc_pp$SAT_delivered_primary + 0.4 * disc_pp$flowsheet_SAT))
+clear_records()
+invisible(capture.output(disc_out <- a345_env$run_discordant_validity(list(disc_pp), disc_pp, "age")))
+stopifnot(setequal(unique(disc_out$coefs$gate), c("primary", "10pct")),
+          setequal(unique(disc_out$coefs$model_role), c("four_group", "signature_alone", "flowsheet_alone")),
+          all(c("SAT_sig_only", "SAT_fs_only", "SAT_both", "SAT_sig_any", "SAT_fs_any") %in% disc_out$coefs$term),
+          nrow(disc_out$counts) == 16L,
+          sum(disc_out$counts$n_days[disc_out$counts$trial == "SAT" & disc_out$counts$gate == "primary"]) == 200L,
+          sum(disc_out$counts$n_days[disc_out$counts$trial == "SAT" & disc_out$counts$gate == "10pct"]) == 400L)
+cov_sat <- records$covariances[records$covariances$model == "A3_discordant_SAT_primary_4grp" &
+                               records$covariances$term_1 == "SAT_sig_only" &
+                               records$covariances$term_2 == "SAT_fs_only", ]
+stopifnot(nrow(cov_sat) == 1L, is.finite(cov_sat$covariance))
 
 # ---- flowsheets of Analysis 2 ------------------------------------------------------------
 # Five eligible days: delivered twice; delivery refused; only a failed screen; only "screen not performed"; empty.
