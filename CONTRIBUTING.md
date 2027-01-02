@@ -32,6 +32,7 @@ uv run python code/helper/sync_docs.py   # refresh the line numbers in the docum
 uv run pytest                            # Python tests
 uvx ruff@0.17.8 check .                  # Python style, with the version that GitHub uses
 Rscript --vanilla tests/test_outcomes.R  # R tests: definitions
+Rscript --vanilla tests/test_second_round.R  # R tests: the comparison of hospitals in two rounds
 Rscript --vanilla tests/test_models.R    # R tests: models
 ```
 

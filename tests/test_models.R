@@ -6,6 +6,7 @@ suppressPackageStartupMessages({
 source("code/helper/plan.R")
 source("code/helper/models.R")
 source("code/helper/imputation.R")
+source("code/helper/second_round.R")     # eligible_days(), which script 06 uses
 
 # ---- how many processes at once -----------------------------------------------------------
 # One core stays free, and each process needs 2 GB. What the system does not say sets no limit; nothing known is 1.

@@ -200,12 +200,17 @@ add_icu_indicators <- function(data) {
   data
 }
 
+# ---- the trials of Analysis 6 -----------------------------------------------------
+# The File 1 columns of the eligible days and of the trial: the main definitions.
+A6_TRIALS <- list(SAT = list(eligible = "SAT_eligible", delivered = "SAT_delivered_primary"),
+                  SBT = list(eligible = "SBT_eligible", delivered = "SBT_delivered_2min"))
+
 # ---- the reference patient of Analysis 6 ------------------------------------------
 # The same at every site (D-96). A hospital's risk-adjusted rate is the rate of this
 # patient at that hospital. With the medians of each site, as before, the rates of two sites were for two different
 # patients and could not be compared. CLIF-epi-of-vaso fixes one patient too (code/05_site_variation_analysis.py).
 # The values are round numbers for a typical ventilated adult, chosen without looking at the data of any site:
-# PROPOSED, for the statistician to set. The order of the hospitals does not depend on them; the level of the rates does.
+# Agreed by the PI on 2027-01-01; the statistician reviews them. The order of the hospitals does not depend on them; the level of the rates does.
 REFERENCE_PATIENT <- list(age = 65, sex = "Male", CCI = 3, SOFA_prior = 7, FiO2_prior = 0.4, PEEP_prior = 5, sedation_prior = 1, NEE_prior = 0)
 
 # One row. An ICU type is 0: the reference is the medical ICU.

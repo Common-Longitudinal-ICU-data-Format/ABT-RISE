@@ -72,17 +72,29 @@ def test_a_dropped_column_is_gone():
     assert disclosure.protect(rows("element,median,max", "age,63,104"), Rule(drop=("max",))) == [{"element": "age", "median": "63"}]
 
 
+RANGES = "group,from,to,n,most_from,most_to,outside"
+
+
 # ---- ranges -------------------------------------------------------------------------------------
 def test_neighbouring_ranges_are_merged_until_each_has_11_patients():
     table = rows("group,from,to,n", "a,0,0,40", "a,1,1,3", "a,2,2,4", "a,3,3,0", "a,4,4,9", "a,5,,2")
     merged = disclosure.protect(table, Rule(ranges=("group",)))
-    assert merged == rows("group,from,to,n", "a,0,0,40", "a,1,,18")      # the last ones join the range before them
+    assert merged == rows(RANGES, "a,0,0,40,0,0,0", "a,1,,18,1,,0")      # the last ones join the range before them
     assert sum(int(row["n"]) for row in merged) == sum(int(row["n"]) for row in table)
 
 
 def test_a_group_of_fewer_than_11_patients_has_one_row_without_a_count():
     merged = disclosure.protect(rows("group,from,to,n", "a,0,0,4", "a,1,,5", "b,0,0,0", "b,1,,30"), Rule(ranges=("group",)))
-    assert merged == rows("group,from,to,n", "a,0,,", "b,0,,30")
+    assert merged == rows(RANGES, "a,0,,,0,,0", "b,0,,30,1,,0")
+
+
+def test_a_large_range_is_not_lost_among_its_small_neighbours():
+    # A drug that almost nobody gets: 500 patients at 0 and 4 above. "504 patients from 0 to 1" alone would give a median of 0.5
+    table = rows("group,from,to,n", "a,0,0.001,500", "a,0.001,0.5,3", "a,0.5,1,1")
+    assert disclosure.protect(table, Rule(ranges=("group",))) == rows(RANGES, "a,0,1,504,0,0.001,10")     # at most 10 lie outside 0 to 0.001
+    # Small ranges on both sides: 7 before and 6 after, so at most 20 outside. No exact count of them is shown
+    table = rows("group,from,to,n", "a,0,0,7", "a,1,1,300", "a,2,2,6")
+    assert disclosure.protect(table, Rule(ranges=("group",))) == rows(RANGES, "a,0,2,313,1,1,20")
 
 
 # ---- the flow diagram ---------------------------------------------------------------------------
@@ -133,6 +145,7 @@ def test_hidden_steps_stay_unknown_when_sites_are_added_up(tmp_path):
     ("diagnostics/SAT_awakening_summary.csv", rows("sat_definition,hospital_id,n_interruptions,n_awake_4h,n_extubated_first,n_not_awake", "p,A,300,200,6,94"),
      {"n_extubated_first", "n_not_awake"}),
     ("diagnostics/missingness_analysis_level_summary.csv", rows("analysis,n_total,n_complete,n_excluded", "A3,900,895,5"), {"n_complete", "n_excluded"}),
+    ("A6_expected_by_hospital.csv", rows("trial,hospital_id,n_eligible_days,n_delivered,expected_rate", "SAT,A,300,4,0.31"), {"n_delivered", "expected_rate"}),
 ])
 def test_a_hidden_count_of_this_file_cannot_be_worked_out(name, table, hidden):
     (row,) = disclosure.protect(table, disclosure.rule_for(name))

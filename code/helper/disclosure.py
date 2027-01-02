@@ -126,25 +126,36 @@ def protect(table: list[dict], rule: Rule) -> list[dict]:
     return table
 
 
+def one_range(members: list[dict]) -> dict:
+    """Neighbouring ranges as one. most_from and most_to say where nearly all of its patients are: at most `outside` are not.
+
+    Without this, a large range that takes in its small neighbours would lose its place, such as the patients without a
+    drug that almost nobody gets. `outside` is 0, 10 or 20, and never the count itself.
+    """
+    n, largest = sum(row["n"] for row in members), max(members, key=lambda row: row["n"])
+    rest = n - largest["n"]
+    if largest["n"] <= LARGEST_HIDDEN:
+        largest, rest = {"from": members[0]["from"], "to": members[-1]["to"]}, 0
+    outside = 0 if rest == 0 else LARGEST_HIDDEN if rest <= LARGEST_HIDDEN else 2 * LARGEST_HIDDEN
+    return dict(members[0], to=members[-1]["to"], n="" if small(n) else str(n), most_from=largest["from"], most_to=largest["to"], outside=str(outside))
+
+
 def merge_ranges(table: list[dict], keys: tuple) -> list[dict]:
     """Neighbouring ranges added up until each has more than 10 patients. What is left over joins the last range."""
     groups = {}
     for row in table:
         groups.setdefault(tuple(row[key] for key in keys), []).append(row)
     out = []
-    for members in groups.values():
-        merged, waiting = [], None
-        for row in members:
-            n = number(row["n"]) or 0
-            waiting = dict(row, n=n) if waiting is None else dict(waiting, to=row["to"], n=waiting["n"] + n)
-            if waiting["n"] > LARGEST_HIDDEN:
+    for rows in groups.values():
+        merged, waiting = [], []
+        for row in rows:
+            waiting.append(dict(row, n=number(row["n"]) or 0))
+            if sum(one["n"] for one in waiting) > LARGEST_HIDDEN:
                 merged.append(waiting)
-                waiting = None
-        if waiting is not None and merged:
-            merged[-1] = dict(merged[-1], to=waiting["to"], n=merged[-1]["n"] + waiting["n"])
-        elif waiting is not None:
-            merged = [dict(waiting, n="" if waiting["n"] else 0)]
-        out += [dict(row, n=str(row["n"])) for row in merged]
+                waiting = []
+        if merged:
+            merged[-1] += waiting
+        out += [one_range(members) for members in merged or [waiting]]
     return out
 
 
@@ -215,6 +226,7 @@ SHARED = {
     "A6_benchmark_outcomes/models/*A6_hospital_aggregate_summary.csv": Rule(
         parts=DELIVERED, over=(("trial", "age_group"), ("n_eligible_days", "n_delivered", "n_hospitalizations")),
         shares=tuple((name, "n_eligible_days") for name in ("sex_pct_male", "sedation_prior_pct", "NEE_prior_pct"))),
+    "A6_expected_by_hospital.csv": Rule(parts=DELIVERED, over=(("trial",), ("n_eligible_days", "n_delivered"))),     # second round (D-97)
     "A6_benchmark_outcomes/models/A6_*re_variance_mor.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_*ccc_results.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_icc_patient_diagnostic.csv": Rule(),
@@ -362,6 +374,7 @@ def _build_share(results: Path, share: Path, site: str) -> dict:
             check_table(name, protected)
             with open(path, encoding="utf-8-sig", newline="") as handle:
                 header = [column for column in next(csv.reader(handle), []) if column not in rule.drop]
+            header += [column for column in (protected[0] if protected else ()) if column not in header]
             write_table(protected, header, share / name)
             hidden[name] = sum(row[c] == "" != full[c] for row, full in zip(protected, table, strict=False) for c in row) if rule.ranges is None else 0
         elif fnmatch(general, "consort_*.json"):

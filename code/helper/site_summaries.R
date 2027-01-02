@@ -68,8 +68,8 @@ table1_pooling <- function(groups, variables) {
 
 # ---- Table 1 in ranges -----------------------------------------------------------------
 # The ranges of every number of Table 1, by its name in the table (TABLE1_ROWS in ABTRISE_01_setup_c.R). A share has a range
-# of its own for 0, which many patients have.
-SHARE_OF_DAYS <- range_grid("continuous", c(0, 0.001, seq(0.05, 0.95, 0.05)), end = 1)
+# of its own for 0 and for 1, which many patients have, and so do no ventilator-free days.
+SHARE_OF_DAYS <- range_grid("continuous", c(0, 0.001, seq(0.05, 0.95, 0.05), 0.999), end = 1)
 COUNT_OF_DAYS <- range_grid("whole", 0:31)
 TABLE1_GRIDS <- list(
   "Age" = range_grid("whole", 18:90), "Charlson Comorbidity Index" = range_grid("whole", 0:20), "Mean SOFA score" = range_grid("continuous", seq(0, 24, 0.5), end = 24),
@@ -81,7 +81,7 @@ TABLE1_GRIDS <- list(
   "Morphine (proportion of vent days)" = SHARE_OF_DAYS, "Neuromuscular blockade (proportion of vent days)" = SHARE_OF_DAYS,
   "SAT delivery (primary, proportion of eligible days)" = SHARE_OF_DAYS, "SBT initiation (2 min, primary, proportion of eligible days)" = SHARE_OF_DAYS,
   "SBT of at least 30 min (proportion of eligible days)" = SHARE_OF_DAYS,
-  "Index ICU admission LOS (days)" = range_grid("continuous", seq(0, 30, 0.5)), "Ventilator-free days at 28d" = range_grid("continuous", 0:27, end = 28))
+  "Index ICU admission LOS (days)" = range_grid("continuous", seq(0, 30, 0.5)), "Ventilator-free days at 28d" = range_grid("continuous", c(0, 0.001, 1:27), end = 28))
 
 # One row per number of Table 1, group and range (D-95). groups and variables are those of table1_pooling().
 table1_ranges <- function(groups, variables, grids = TABLE1_GRIDS) {

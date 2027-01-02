@@ -73,14 +73,9 @@ cat("-- 6.0 Building Analysis 6 datasets\n\n")
 
 # Every eligible day whose delivery is known. Missing covariates are imputed (code/helper/imputation.R);
 # the models on complete rows are the sensitivity. Covariates: covariates_a6, setup Section 2.9.
-SAT <- list(eligible = "SAT_eligible", delivered = "SAT_delivered_primary")
-SBT <- list(eligible = "SBT_eligible", delivered = "SBT_delivered_2min")
-
-eligible_days <- function(days, trial) {
-  days %>%
-    filter(.data[[trial$eligible]] == 1, !is.na(.data[[trial$delivered]])) %>%
-    mutate(delivered = as.integer(.data[[trial$delivered]]))
-}
+# A6_TRIALS is in plan.R and eligible_days() in second_round.R: the second round uses the same days (D-97).
+SAT <- A6_TRIALS$SAT
+SBT <- A6_TRIALS$SBT
 df_a6_sat <- eligible_days(df_pp, SAT)
 df_a6_sbt <- eligible_days(df_pp, SBT)
 

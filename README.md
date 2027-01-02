@@ -406,6 +406,17 @@ Then make the folder to share, in the terminal: `uv run python code/07_share.py`
 
 Never send `output_phi/`, also not its `results/` folder, `clif_config.json`, or any patient-level file. Keep the run log at your site: it prints counts too.
 
+### 6. Only when the coordinating center asks: the second round
+
+After all sites have run, the coordinating center may send you a small file, `global_coefficients.csv`. With it, all hospitals of the study are compared in the same way. It takes a few minutes and uses the files that your first run left in `output_phi/`. So **keep that folder until the study ends, and do not run step 01 again in between.**
+
+```
+Rscript --vanilla code/ABTRISE_second_round.R /path/to/global_coefficients.csv
+uv run python code/08_share_second_round.py
+```
+
+Look through `output_to_share_second_round/` and send it. It holds one small table: for each hospital the eligible days, the trials and the expected rate, with counts of 1 to 10 hidden.
+
 ## When the version changes
 
 The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-9`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.

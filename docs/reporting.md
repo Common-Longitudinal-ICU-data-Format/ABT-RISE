@@ -53,7 +53,7 @@ All files are in `output_phi/results/` at the site. `output_to_share/` holds tho
 | Results: the patients | Table 1 | STROBE 14(a); STARD 20 for part A | `diagnostics/table1_cohort_characteristics.csv`. For the pooled table: `diagnostics/table1_pooling.csv` (D-91) and `diagnostics/table1_ranges.csv` (D-95) |
 | Results, part A | The hospital-years that chart the flowsheet, the cross tabulation of signature and flowsheet, and the estimates with their intervals | STARD 23 and 24 | `diagnostics/flowsheet_documented_years.csv`, `A2_criterion/`. For each hospital: `A2_criterion/models/A2_confusion_by_hospital.csv` (D-91) |
 | Results, part B | The outcomes, the main estimates and the sensitivity analyses | STROBE 15, 16 and 17 | `A3_tte_outcomes/`, `A4_VFD_outcomes/`, `A5_mort_outcomes/`. The two proposed additions: `A3_tte_outcomes/models/A3_known_effect_tests.csv` (D-87) and `A5_mort_outcomes/models/A345_landmark_coefs.csv` (D-88). For pooled distributions: `A4_vfd_counts.csv` and `A5_los_counts.csv` (D-91) |
-| Results, part C | Delivery in each hospital, and the differences between hospitals | STROBE 16; the clustered-data items of TRIPOD-Cluster, by analogy | `diagnostics/delivery_rates_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv` (D-91), `A6_benchmark_outcomes/` |
+| Results, part C | Delivery in each hospital, and the differences between hospitals | STROBE 16; the clustered-data items of TRIPOD-Cluster, by analogy | `diagnostics/delivery_rates_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv` (D-91), `A6_benchmark_outcomes/`. The hospitals of all sites: the second round (D-97) |
 | Discussion: limitations | The six statements of section 1 | STROBE 19 and 21; RECORD 19.1; STARD 26 for part A | Text of the paper |
 | Other information | Where to find the code | RECORD 22.1 | This repository. `export_metadata_<site>.json` holds the code version of each run |
 
@@ -67,7 +67,7 @@ Still open:
 
 - **A negative control outcome.**
 - **The statistician's yes to how the sites are pooled.** A first draft of the coordinating center's script is in `code/coordinating/` (D-92). Every statistical choice in it is a draft default, and its [README](../code/coordinating/README.md) lists them.
-- **The reference patient of Analysis 6.** Its values are proposed, and the statistician sets them (D-96).
+- **The reference patient of Analysis 6.** The PI agreed to its values, and the statistician reviews them (D-96).
 
 No guideline covers two features of this study: the federated pooling of aggregate results, and a rule-based signature of a care process that is validated by known effects. The paper describes both in its own words.
 
@@ -104,4 +104,5 @@ The analysis plan is version 8 of 2026-12-08. "Added" means added after it, with
 | Mortality as a secondary outcome | Changed: the plan gave it the same weight | 2027-01-01 | D-89 |
 | Counts of what each rule does, started trials, and the days that two rules count differently | Added, counts without a model | 2027-01-01 | D-75, D-82, D-85 |
 | How the sites are pooled | Added, a draft: the statistician decides | 2027-01-01 | D-92 |
+| The hospitals of all sites compared in a second round | Added, after the CLIF proning study | 2027-01-01 | D-97 |
 | One reference patient for Analysis 6 at every site | Changed: the plan has the site medians as an interim rule | 2027-01-01 | D-96 |

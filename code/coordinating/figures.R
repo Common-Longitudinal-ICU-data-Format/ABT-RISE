@@ -9,6 +9,8 @@
 #   - any legend outside the data, without a frame
 #   - no title inside the figure: JAMA puts the title in the legend below the figure
 #   - a vector PDF for the journal and a PNG copy to look at
+# The devices are chosen by trying them (choose_devices()): a computer without the Cairo devices draws its PDF
+# with pdf() in Helvetica, which has the widths of Arial.
 #
 # The caller attaches ggplot2 and patchwork. code/coordinating/combine_sites.R calls these functions, and
 # tests/test_coordinating.R draws each figure once from made-up numbers.
@@ -23,15 +25,73 @@ AXIS_TITLE_SIZE <- 10             # points
 # Blue, vermilion, bluish green, orange, reddish purple, sky blue. Black is for reference lines.
 OKABE_ITO <- c("#0072B2", "#D55E00", "#009E73", "#E69F00", "#CC79A7", "#56B4E9")
 
-# The font of the figures: Arial, or the first installed font with the same widths.
-# Without the package systemfonts, or without the Cairo devices, it is the default sans-serif of the device.
-figure_font <- function() {
-  if (!capabilities("cairo") || !requireNamespace("systemfonts", quietly = TRUE)) return("sans")
+# The font that is asked for: Arial, or the first installed font with the same widths.
+# Without the package systemfonts it is the default sans-serif of the device.
+installed_font <- function() {
+  if (!requireNamespace("systemfonts", quietly = TRUE)) return("sans")
   installed <- unique(systemfonts::system_fonts()$family)
   wanted <- c("Arial", "Helvetica", "Liberation Sans", "DejaVu Sans")
   found <- wanted[wanted %in% installed]
   if (length(found)) found[1] else "sans"
 }
+
+# The devices that can write a figure, in the order in which they are tried.
+#   PDF  cairo_pdf embeds the font that was asked for; pdf() has its own fonts, so it draws in Helvetica
+#   PNG  the Cairo type of png(), then the type that this system uses by default
+PDF_DEVICES <- list(
+  "cairo_pdf" = function(path, width, height) grDevices::cairo_pdf(path, width = width, height = height),
+  "pdf with Helvetica" = function(path, width, height) grDevices::pdf(path, width = width, height = height, family = "Helvetica"))
+PNG_DEVICES <- list(
+  "png, type cairo" = function(path, width, height) grDevices::png(path, width = width, height = height, units = "in", res = 600, bg = "white", type = "cairo"),
+  "png" = function(path, width, height) grDevices::png(path, width = width, height = height, units = "in", res = 600, bg = "white"))
+
+# Opens a device and says whether one was opened. R may say that it has the Cairo devices when their module
+# cannot be loaded: the call then gives a warning and opens nothing.
+opens <- function(open, path, width, height) {
+  before <- grDevices::dev.cur()
+  tryCatch(suppressWarnings(open(path, width, height)), error = function(e) NULL)
+  !identical(grDevices::dev.cur(), before)
+}
+
+# Does this device write a file with text in this font? It is tried on a small drawing in a temporary file.
+device_writes <- function(open, family, extension) {
+  path <- tempfile(fileext = extension)
+  if (!opens(open, path, 2, 2)) return(FALSE)
+  drawn <- tryCatch({ grid::grid.text("Abc", gp = grid::gpar(fontfamily = family, fontsize = 8)); TRUE }, error = function(e) FALSE)
+  grDevices::dev.off()
+  drawn && file.exists(path) && file.size(path) > 0
+}
+
+# The name of the first device of a list that writes a file. `family` is one font for all devices, or one for
+# each device by its name.
+working_device <- function(devices, family, extension) {
+  for (name in names(devices)) {
+    font <- if (length(family) > 1) family[[name]] else family
+    if (device_writes(devices[[name]], font, extension)) return(name)
+  }
+  stop("No device of this computer can write a ", extension, " figure")
+}
+
+# Chooses the font and the two devices of the figures by trying them. `skip` names devices that are not tried.
+# cairo_pdf is tried with the font that was asked for, and pdf() with Helvetica, the font it has.
+choose_devices <- function(skip = character(0)) {
+  font <- installed_font()
+  pdf <- working_device(PDF_DEVICES[setdiff(names(PDF_DEVICES), skip)], c("cairo_pdf" = font, "pdf with Helvetica" = "Helvetica"), ".pdf")
+  if (pdf != "cairo_pdf") font <- "Helvetica"
+  png <- working_device(PNG_DEVICES[setdiff(names(PNG_DEVICES), skip)], font, ".png")
+  list(font = font, pdf = pdf, png = png)
+}
+
+# The devices in use. They are chosen once, at the first figure.
+FIGURE_STATE <- new.env()
+use_devices <- function(devices) FIGURE_STATE$devices <- devices
+figure_devices <- function() {
+  if (is.null(FIGURE_STATE$devices)) use_devices(choose_devices())
+  FIGURE_STATE$devices
+}
+
+# The font of the figures.
+figure_font <- function() figure_devices()$font
 
 # ggplot2 draws a line of linewidth 1 about 2.13 points wide. This gives the linewidth for a width in points.
 line_width <- function(points) points / 2.13
@@ -66,15 +126,33 @@ theme_jama <- function(family = figure_font()) {
           plot.margin = margin(4, 6, 4, 4, "pt"))
 }
 
+# A figure as the drawing that grid puts on a device.
+figure_drawing <- function(plot) if (inherits(plot, "patchwork")) patchwork::patchworkGrob(plot) else ggplotGrob(plot)
+
+# Draws on one device and closes it. Stops when no file came out: a figure is never taken as made without its file.
+draw_on <- function(open, path, width, height, drawing) {
+  if (!opens(open, path, width, height)) stop("The figure could not be opened: ", path)
+  written <- tryCatch({ grid::grid.draw(drawing()); TRUE }, error = function(e) conditionMessage(e))
+  grDevices::dev.off()
+  if (!isTRUE(written)) stop("The figure could not be drawn: ", path, " (", written, ")")
+  if (!file.exists(path) || file.size(path) == 0) stop("The figure was not written: ", path)
+}
+
 # Writes a figure as <file>.pdf (vector, fonts embedded) and <file>.png (600 dpi), at its final size.
-# `file` has no extension. Gives the two paths back.
+# `file` has no extension. The figure is built once, on the first device, and drawn on both. Gives the two paths back.
 save_figure <- function(plot, file, width = 7, height = 4) {
+  force(plot)                            # build it before a device is open: the sizes of its text depend on the device
   if (!width %in% FIGURE_WIDTHS) stop("A figure is 3.5, 5 or 7 inches wide, not ", width)
   if (height > FIGURE_MAX_HEIGHT) stop("A figure is at most ", FIGURE_MAX_HEIGHT, " inches high, not ", round(height, 1))
+  devices <- figure_devices()
   paths <- paste0(file, c(".pdf", ".png"))
-  pdf_device <- if (capabilities("cairo")) grDevices::cairo_pdf else grDevices::pdf
-  ggsave(paths[1], plot, device = pdf_device, width = width, height = height, units = "in")
-  ggsave(paths[2], plot, width = width, height = height, units = "in", dpi = 600, bg = "white")
+  built <- NULL
+  drawing <- function() {
+    if (is.null(built)) built <<- figure_drawing(plot)
+    built
+  }
+  draw_on(PDF_DEVICES[[devices$pdf]], paths[1], width, height, drawing)
+  draw_on(PNG_DEVICES[[devices$png]], paths[2], width, height, drawing)
   paths
 }
 
@@ -115,10 +193,17 @@ ratio_text <- function(ratio) {
   known <- !is.na(ratio)
   digits <- ifelse(ratio[known] >= 100, 0, ifelse(ratio[known] >= 10, 1, 2))
   text[known] <- mapply(function(value, d) formatC(value, format = "f", digits = d), ratio[known], digits)
+  text[text %in% "0.00"] <- "<0.01"                      # a ratio is never 0
   text
 }
 
 # ---- the forest plot ------------------------------------------------------------------------
+
+# The name of an interval at a level: "95% CI". Every label of a figure takes it from here.
+interval_name <- function(level = 0.95) paste0(100 * level, "% CI")
+
+# The heading of the column of estimates in a forest plot.
+forest_header <- function(level = 0.95) paste0("Estimate (", interval_name(level), ")")
 
 # The height of a forest plot with this many rows, in inches.
 forest_height <- function(n_rows) min(FIGURE_MAX_HEIGHT, 0.25 * (n_rows + 1) + 0.7)
@@ -149,11 +234,11 @@ forest_labels <- function(rows, label_title, family) {
 }
 
 # The estimates at the right, as text, and the weights when asked for.
-forest_numbers <- function(rows, show_weights, family) {
+forest_numbers <- function(rows, show_weights, family, level = 0.95) {
   weights <- ifelse(is.na(rows$weight), "", formatC(rows$weight, format = "f", digits = 1))
   plot <- ggplot(rows, aes(y = y)) +
     geom_text(aes(x = 0, label = text), hjust = 0, size = text_size(), family = family) +
-    annotate("text", x = 0, y = nrow(rows) + 1, label = "Estimate (95% CI)", hjust = 0, size = text_size(),
+    annotate("text", x = 0, y = nrow(rows) + 1, label = forest_header(level), hjust = 0, size = text_size(),
              family = family, fontface = "bold") +
     scale_x_continuous(limits = c(0, 1), expand = c(0, 0)) +
     scale_y_continuous(limits = c(0.5, nrow(rows) + 1.5), expand = c(0, 0)) +
@@ -183,7 +268,7 @@ forest_marks <- function(rows, axis, x_title, family) {
   lines$to <- pmin(lines$conf.high, high)
   squares <- rows[rows$kind %in% c("estimate", "single") & !is.na(rows$estimate) & rows$estimate >= low & rows$estimate <= high, ]
   largest <- suppressWarnings(max(squares$weight, na.rm = TRUE))
-  squares$size <- if (is.finite(largest)) 1.4 + 2.2 * sqrt(ifelse(is.na(squares$weight), 0.25 * largest, squares$weight) / largest) else 2.2
+  squares$size <- if (is.finite(largest)) 1.4 + 2.2 * sqrt(ifelse(is.na(squares$weight), 0.25 * largest, squares$weight) / largest) else rep(2.2, nrow(squares))
   diamonds <- bind_rows(lapply(which(rows$kind == "pooled" & !is.na(rows$estimate)), function(i) cbind(diamond(rows[i, ], axis$limits), row = i)))
 
   interval <- function(which_cut, ends) {
@@ -214,8 +299,9 @@ forest_marks <- function(rows, axis, x_title, family) {
 #              "pooled" (diamond) or "prediction" (the prediction interval, a line)
 #   estimate, conf.low, conf.high   the ratio and its limits. NA gives "Not estimated"
 #   weight     optional, in percent: the squares are sized by it, and it is printed with show_weights
-# The axis is a log axis with a solid line at 1. The estimate and its 95% CI are printed at the right.
-forest_plot <- function(rows, x_title, label_title = "", show_weights = FALSE, width = 7, family = figure_font()) {
+# The axis is a log axis with a solid line at 1. The estimate and its interval are printed at the right, under
+# a heading that names the level of the interval.
+forest_plot <- function(rows, x_title, label_title = "", show_weights = FALSE, width = 7, family = figure_font(), level = 0.95) {
   if (!"weight" %in% names(rows)) rows$weight <- NA_real_
   rows$y <- rev(seq_len(nrow(rows)))
   rows$text <- forest_text(rows)
@@ -226,7 +312,7 @@ forest_plot <- function(rows, x_title, label_title = "", show_weights = FALSE, w
   numbers_width <- if (show_weights) 1.95 else 1.3
   widths <- c(label_width, width - label_width - numbers_width - 0.1, numbers_width)
   wrap_plots(forest_labels(rows, label_title, family), forest_marks(rows, axis, x_title, family),
-             forest_numbers(rows, show_weights, family), widths = widths)
+             forest_numbers(rows, show_weights, family, level), widths = widths)
 }
 
 # The rows of the forest plot of one association: one row per site, then the pooled row.
@@ -248,14 +334,38 @@ site_forest_rows <- function(by_site, pooled) {
 }
 
 # The forest plot of one outcome association: the sites and the pooled estimate.
-site_forest <- function(by_site, pooled, x_title, show_weights = FALSE, width = 7) {
-  forest_plot(site_forest_rows(by_site, pooled), x_title, label_title = "Site", show_weights = show_weights, width = width)
+site_forest <- function(by_site, pooled, x_title, show_weights = FALSE, width = 7, level = 0.95) {
+  forest_plot(site_forest_rows(by_site, pooled), x_title, label_title = "Site", show_weights = show_weights, width = width, level = level)
 }
 
 # The definitions in their order: Main, then S1 to S14 by number.
 definition_order <- function(definition) {
   number <- suppressWarnings(as.numeric(sub("^S([0-9]+).*$", "\\1", definition)))
   order(ifelse(definition == "Main", 0, number), definition)
+}
+
+# What each definition of the trials changes, in the words of a figure (docs/outcomes.md has the full rules).
+DEFINITION_LABELS <- c(
+  Main                 = "Main definition",
+  S1_modified_SAT      = "S1: sedatives off, opioids not considered",
+  S2_5min_SBT          = "S2: SBT of 5 minutes",
+  S3_dex_off_SAT       = "S3: dexmedetomidine must stop",
+  S4_30min_SBT         = "S4: SBT of 30 minutes",
+  S5_5h_eligible       = "S5: 5 eligible hours",
+  S6_sedative_only_SAT = "S6: S1 on days with a sedative",
+  S7_missing_ok_SBT    = "S7: settings not charted pass",
+  S8_or_extubated_SAT  = "S8: extubation after the stop counts",
+  S9_paralytic_24h     = "S9: paralytic off after 24 hours",
+  S10_trial_peep5_SBT  = "S10: trial at PEEP of 5 or less",
+  S11_night_peep5_SBT  = "S11: night at PEEP of 5 or less",
+  S12_hours_added_up   = "S12: eligible hours added up",
+  S13_carry_6h         = "S13: doses carried for 6 hours",
+  S14_nee_01_SBT       = "S14: vasopressor limit of 0.1")
+
+# The label of a definition in a figure. A name without a label is shown as it is, without its underscores.
+definition_label <- function(definition) {
+  label <- unname(DEFINITION_LABELS[definition])
+  ifelse(is.na(label), gsub("_", " ", definition), label)
 }
 
 # The rows of the forest plot of all definitions of the trials for one outcome: a heading for each trial,
@@ -267,7 +377,7 @@ definition_forest_rows <- function(pooled) {
     part <- part[definition_order(part$definition), ]
     heading <- data.frame(label = trial, kind = "heading", estimate = NA_real_, conf.low = NA_real_, conf.high = NA_real_,
                           stringsAsFactors = FALSE)
-    rows <- data.frame(label = gsub("_", " ", part$definition), kind = ifelse(part$pooled, "estimate", "single"),
+    rows <- data.frame(label = definition_label(part$definition), kind = ifelse(part$pooled, "estimate", "single"),
                        estimate = part$estimate, conf.low = part$conf.low, conf.high = part$conf.high, stringsAsFactors = FALSE)
     rbind(heading, rows)
   }
@@ -275,8 +385,8 @@ definition_forest_rows <- function(pooled) {
 }
 
 # The forest plot of all definitions of the trials for one outcome.
-definition_forest <- function(pooled, x_title, width = 7) {
-  forest_plot(definition_forest_rows(pooled), x_title, label_title = "Definition", width = width)
+definition_forest <- function(pooled, x_title, width = 7, level = 0.95) {
+  forest_plot(definition_forest_rows(pooled), x_title, label_title = "Definition", width = width, level = level)
 }
 
 # ---- delivery by hospital -------------------------------------------------------------------

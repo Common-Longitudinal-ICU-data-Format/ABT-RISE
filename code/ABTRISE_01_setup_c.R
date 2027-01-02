@@ -136,9 +136,10 @@ export_png <- function(plot_obj, subfolder, filename, width = 10, height = 6) {
 # flowsheet.R   coverage and alternative references of Analysis 2
 # agreement.R   metrics, bootstrap and jackknife of Analysis 2
 # outcomes.R    sensitivities beyond the plan
+# second_round.R  the eligible days of Analysis 6, and the second round of the comparison of hospitals (D-97)
 # site_summaries.R  Table 1 in numbers and delivery counts by hospital, for pooling across sites (D-91)
 
-for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R", "agreement.R", "site_summaries.R"))
+for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R", "agreement.R", "site_summaries.R", "second_round.R"))
   source(here::here("code", "helper", helper))
 
 # Every model record carries this version. The coordinating center must not pool across versions.

@@ -135,11 +135,11 @@ An independent review of the models found the points of M9 and M10.
   6. **Imputation:** imputing within each site and pooling the site estimates afterwards is sound as the main analysis.
   7. **Negative control outcome:** state one beforehand and report its association. The search found no established negative control for ICU studies of weaning.
 
-**M12. (2027-01-01) Three choices to confirm (section 2.14).**
+**M12. (2027-01-01) Choices of the PI to review (sections 2.14 and 2.15).**
 
-- **The reference patient of Analysis 6 (D-96).** The proposed values: 65 years, male, Charlson index 3, SOFA 7, FiO2 0.40, PEEP 5, sedated, no vasopressor, medical ICU. Which values do you want? Or do you prefer an average over one common population, which the literature search advises as the main rate?
-- **The ICU stay of the landmark models counts from the landmark (D-94).** Do you agree? It matters only if these models become the main episode analysis (M1).
-- **The ranges of Table 1 (D-95)**, `TABLE1_GRIDS` in `code/helper/site_summaries.R`. Are they fine enough? They cannot be changed after the sites have run.
+- **The reference patient of Analysis 6 (D-96).** The values the PI agreed to on 2027-01-01: 65 years, male, Charlson index 3, SOFA 7, FiO2 0.40, PEEP 5, sedated, no vasopressor, medical ICU. Do you agree? Or do you prefer an average over one common population, which the literature search advises as the main rate? **A published alternative of CLIF** is in the proning study (Crit Care Med 2026, doi:10.1097/CCM.0000000000007148): each site fits the model, the coefficients are pooled into one global set, each site calculates the expected rate of each hospital with that set, and one Bayesian model compares the hospitals. All hospitals are then adjusted in the same way. It needs a second, short run at each site on File 1, which the site keeps, so it can be decided after the first run. It is written (D-97, section 2.15).
+- **The ICU stay of the landmark models counts from the landmark (D-94).** Do you agree? It matters only if these models become the main episode analysis (M1). The proning study counts ventilator-free days from its own time zero, the time a patient became eligible, and not from the intubation or the admission.
+- **The ranges of Table 1 (D-95)**, `TABLE1_GRIDS` in `code/helper/site_summaries.R`. Are they fine enough? They cannot be changed after the sites have run. The proning study reports means with standard deviations only, which `table1_pooling.csv` also gives exactly. The CLIF study of renal replacement therapy (preprint, doi:10.21203/rs.3.rs-11775140/v1) weights the medians of the sites, which is an approximation.
 
 ### 1.1 Six changes that the literature advises (five not implemented)
 
@@ -520,7 +520,7 @@ The three models now:
 | **Reported** | Median odds ratio, variance share of the hospitals, hospital effects, and for each hospital the delivery rate of the reference patient |
 
 - **Median odds ratio:** `exp(sqrt(2 * variance) * qnorm(0.75))`.
-- **Reference patient:** since D-96 the same at every site (`REFERENCE_PATIENT` in `plan.R`). **You set its values** (item M12). Before, the site median of each number and the more common value of each 0/1 variable or category. The values are in `A6_reference_profile.csv`. The rate is 0 when the patient belongs to a group in which nobody had a trial.
+- **Reference patient:** since D-96 the same at every site (`REFERENCE_PATIENT` in `plan.R`). The PI agreed to the values; you review them (item M12). Before, the site median of each number and the more common value of each 0/1 variable or category. The values are in `A6_reference_profile.csv`. The rate is 0 when the patient belongs to a group in which nobody had a trial.
 - **Reference ICU type:** each indicator takes its own more common value. When no other type covers more than half of the days, the result is "medical", even at a site with few medical patients.
 - **Limits of a hospital's rate:** they hold the uncertainty of the hospital effect only. They serve to compare hospitals and are too narrow for the rate itself.
 - **Agreement with the flowsheet** (`epiR::epi.ccc`): needs at least 3 hospitals with at least 5 eligible days.
@@ -742,6 +742,21 @@ PI decisions of 2027-01-01 (D-93 to D-96). They had to come before the other sit
 | One reference patient | `REFERENCE_PATIENT` and `reference_patient()` in `plan.R` | `A6_reference_profile.csv` holds the same values at every site, and the adjusted rates can be compared |
 
 **Tests.** `tests/test_disclosure.py`, and new parts of `tests/test_outcomes.R`, `tests/test_site_summaries.R`, `tests/test_models.R` and `tests/test_analysis_files.py`.
+
+### 2.15 The second round: the hospitals of all sites (2027-01-01)
+
+PI decision of 2027-01-01 (D-97), after the method of the CLIF proning study. It adds to Analysis 6 and replaces nothing. The first run of the sites does not wait for it.
+
+| Step | Who | Command | Result |
+|---|---|---|---|
+| 1 | Coordinating center, after the first run | `Rscript code/coordinating/second_round.R coefficients <sites> <new folder>` | `global_coefficients.csv`, one set of coefficients for the SAT and one for the SBT. Send it to every site. It is a result of the study: never commit it |
+| 2 | Each site | `Rscript --vanilla code/ABTRISE_second_round.R <file>`, then `uv run python code/08_share_second_round.py` | `output_to_share_second_round/`: for each hospital the eligible days, the trials and the expected rate |
+| 3 | Coordinating center | `Rscript code/coordinating/second_round.R hospitals <sites> <new folder>` | `hospital_variation_adjusted.csv`, `hospitals_adjusted.csv` and a figure |
+
+- **Where the calculations are:** `code/helper/second_round.R` for a site, `code/coordinating/second_round_model.R` for the coordinating center.
+- **What it assumes:** the days of one patient are independent, as in the other hospital models. A covariate that no site could estimate has the coefficient 0.
+- **For you:** (a) the last model is fitted by maximum likelihood. The proning study uses Stan with weakly informative priors. With more than 20 hospitals the two should be close. Which do you want? (b) Should this comparison, or the adjusted rates with one reference patient (D-96), be the one in the paper? (c) The comment of section 6.3 of script 06 says that the hospital summary with mean covariates is for a pooled model. This round does the same with the patients themselves. Is the hospital summary still needed?
+- **Test:** `tests/test_second_round.R`, against one model on all made-up days of 12 sites together.
 
 ## 3. How the shared functions work
 
