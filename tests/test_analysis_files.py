@@ -57,7 +57,7 @@ def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=N
            "sat_ground_truth": 0, "sat_delivery_pass_fail_count": 0, "sat_delivery_count": 0, "sat_screen_done": 0,
            "outcome": outcome, "extubation_day": outcome == 2, "died_today": outcome == 3,
            "nee_prior_mean": None, "nee_prior_max": None, **other_definitions("SAT"),
-           "sofa_prior": 3, "fio2_prior": 0.4, "peep_prior": 5.0, "nee_prior": None, "nee_unknown_prior": False, "vaso_prior": False,
+           "sofa_prior": 3, "fio2_prior": 0.4, "peep_prior": 5.0, "rass_prior": None, "nee_prior": None, "nee_unknown_prior": False, "vaso_prior": False,
            **{f"sat_{f}_raw": None for f in rules.FIELDS}, **{f"{d}_prior": None for d in PRIOR},
            **{c: None for c in rules.AWAKENING}}
     return {**row, **extra}
@@ -78,7 +78,7 @@ def frame(rows):
 def cohort(*hosps, **extra):
     base = {"hospital_id": "A", "hospital_type": "academic", "location_type": "medical_icu", "intubation_time": INTUBATION,
             "imv_outcome": "extubated", "imv_outcome_time": INTUBATION + timedelta(days=3.4), "index_episode_num": 1, "age_at_admission": 60, "sex_category": "Female", "cci_score": 2,
-            "race_category": "Black or African American", "ethnicity_category": "Non-Hispanic", "language_category": "English",
+            "bmi": 27.5, "race_category": "Black or African American", "ethnicity_category": "Non-Hispanic", "language_category": "English",
             "first_icu_end": INTUBATION + timedelta(days=3),
             "mv_count_in_whole_hospitalization": 1, "mv_count_in_index_icu_stay": 1, "first_icu_los_hours": 72.0,
             "death_flag": 0, "days_to_death": None, "extubation_flag": 1, "time_to_extubation": 3.4, "death_in_hosp": 0, "died_or_hospice": 0,
@@ -420,6 +420,17 @@ def test_the_icu_stay_after_the_landmark_starts_48_hours_after_the_intubation():
     _, f2 = build([sat_day("H1"), sat_day("H2"), sat_day("H3")], [sbt_day("H1"), sbt_day("H2"), sbt_day("H3")], hosps=("H1", "H2", "H3"),
                   H2={"first_icu_end": INTUBATION + timedelta(hours=49)}, H3={"first_icu_end": INTUBATION + timedelta(hours=40)})
     assert f2["ICU_LOS_after_landmark"].to_list() == pytest.approx([1.0, 1 / 24, -8 / 24])
+
+
+def test_table_1_has_the_body_mass_index_the_rass_and_every_sedative():
+    """D-101: for the description of the patients only. A RASS off the scale is a charting error and has no value."""
+    days = [sat_day(day=1), sat_day(day=2, rass_prior=-4.0, ketamine_prior=True), sat_day(day=3, rass_prior=-1.0, dexmedetomidine_prior=True),
+            sat_day(day=4, rass_prior=50.0, dexmedetomidine_prior=True)]
+    f1, f2 = build(days, [sbt_day(day=day) for day in (1, 2, 3, 4)])
+    assert f1["RASS_prior"].to_list() == [None, -4, -1, None]
+    assert f1["ketamine_prior_flag"].to_list() == [0, 1, 0, 0]
+    row = f2.row(0, named=True)
+    assert (row["bmi"], row["RASS_mean"], row["ketamine_mean"], row["dexmedetomidine_mean"]) == (27.5, -2.5, 0.25, 0.5)
 
 
 def test_race_ethnicity_and_language_have_one_name_in_clif_2_and_3():

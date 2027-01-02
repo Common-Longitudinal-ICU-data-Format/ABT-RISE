@@ -38,11 +38,11 @@ stopifnot(identical(names(table$notes), c("first", "second")), identical(is_sect
 
 # ---- Table 1 ----
 category <- function(variable, level, group, n_group, n, n_low = n, n_high = n) {
-  made_up(variable, kind = "categorical", level, group, n_group, n, n_low, n_high, percent_low = 100 * n_low / n_group, percent_high = 100 * n_high / n_group,
+  made_up(variable, kind = "categorical", level, group, n_group, n_missing_low = 0, n_missing_high = 0, n, n_low, n_high, percent_low = 100 * n_low / n_group, percent_high = 100 * n_high / n_group,
           mean = NA, sd = NA, median_cell = NA)
 }
 number <- function(variable, group, n, median_cell) {
-  made_up(variable, kind = "continuous", level = NA, group, n_group = n, n, n_low = n, n_high = n, percent_low = NA, percent_high = NA, mean = 0.5, sd = 0.25, median_cell)
+  made_up(variable, kind = "continuous", level = NA, group, n_group = n, n_missing_low = 0, n_missing_high = 0, n, n_low = n, n_high = n, percent_low = NA, percent_high = NA, mean = 0.5, sd = 0.25, median_cell)
 }
 pooled <- rbind(
   number("Age", "Overall", 1000, "63 (49-73)"), number("Age", "SAT-Eligible", 800, "62 (49-73)"), number("Age", "SBT-Eligible", 400, "not available"),
@@ -64,7 +64,15 @@ stopifnot(identical(names(table1$rows)[2:3], c("All\n(n = 1000)", "SAT eligible[
           identical(cell(table1, "Asian", 3), "<11"), identical(cell(table1, "White", 3), "640-648 (80.0-81.0)"),
           identical(cell(table1, "Unknown", 4), "0"),
           identical(cell(table1, "In-hospital death, No. (%)", 4), "<11"),
-          identical(names(table1$notes), c("overlap", "race")))
+          identical(names(table1$notes), c("known", "overlap", "race")))
+
+# The patients without a value (STROBE item 14b): no line for a variable that everyone has, and no small count, also not by subtraction.
+no_value <- transform(pooled, n_missing_low = ifelse(variable == "Race", c(Overall = 60, `SAT-Eligible` = 55, `SBT-Eligible` = 4)[group], 0))
+no_value$n_missing_high <- ifelse(no_value$group == "Overall" & no_value$variable == "Race", 80, no_value$n_missing_low)
+every <- all_characteristics_table(no_value)
+missing_line <- which(every$rows[[1]] == "Without a value, No.") + 1
+stopifnot(trimws(every$rows[[1]][missing_line]) == "Race", missing_line == nrow(every$rows), identical(unname(unlist(every$rows[missing_line, -1])), c("60-80", "55", "<11")),
+          identical(missing_cells(c(60, 55, 0), c(60, 55, 0)), c("60", "NR", "0")))
 
 # The eligible patients by whether a trial was found: the three columns do not give a small count back.
 in_parts <- rbind(
@@ -77,7 +85,7 @@ stopifnot(identical(names(found$rows)[2:4], c("SAT eligible\n(n = 800)", "SAT fo
           identical(unname(unlist(found$rows[trimws(found$rows[[1]]) == "Female", -1])), c("400 (50.0)", "260 (52.0)", "140 (46.7)")),
           identical(unname(unlist(found$rows[trimws(found$rows[[1]]) == "Asian", -1])), c("54 (6.8)", "<11", "NR")),
           identical(unname(unlist(found$rows[trimws(found$rows[[1]]) == "Other", -1])), c("46 (5.8)", "NR", "NR")),
-          identical(names(found$notes), c("found", "race")), stops(trial_found_table(in_parts, "SBT")))
+          identical(names(found$notes), c("known", "found", "race")), stops(trial_found_table(in_parts, "SBT")))
 
 # ---- agreement: percents with a small cell, without the counts that give it back ----
 agreement <- function(trial, TP, FP, FN, TN) {
@@ -133,8 +141,17 @@ stopifnot(sum(!is_section(every_measure$rows)) == 16, setequal(AGREEMENT_LABELS$
           cell(all_measures_table(all_measures, both[both$trial == "SAT", ]), "PABAK", 5) == "NA")
 stopifnot(any(grepl("^MIN_DAYS_FOR_RANGE <- 30$", readLines("code/coordinating/combine_sites.R", warn = FALSE))))       # the footnote of Table 2 says 30
 # The lines of Analysis 2 have other numbers than the definitions.
-stopifnot(identical(definition_of(c("primary", "2S17_hours_added_up_SAT", "2S8_30min_SBT", "2S21_nee_01_SBT", "2S5_charted_days_SAT", "2S23_half_charted_SBT")),
-                    c("Main", "S12_hours_added_up", "S4_30min_SBT", "S14_nee_01_SBT", "charted_days", "half_charted")))
+stopifnot(identical(definition_of(c("primary", "2S17_hours_added_up_SAT", "2S8_30min_SBT", "2S21_nee_01_SBT", "2S5_charted_days_SAT", "2S23_half_charted_SBT", "2S24_ventilated_24h_SAT", "age_lt65")),
+                    c("Main", "S12_hours_added_up", "S4_30min_SBT", "S14_nee_01_SBT", "charted_days", "half_charted", "ventilated_24h", "age_lt65")),
+          all(c("charted_days", "half_charted", "ventilated_24h", "age_lt65", "age_ge65") %in% names(DAYS_COMPARED_LABELS)))
+
+# An age group with a hidden count: Table 2 less the other group would give it back, so neither is printed.
+by_age <- rbind(agreement("SAT", 200, 50, 30, 400), transform(agreement("SAT", 90, 25, 15, 200), sensitivity_label = "age_lt65"),
+                transform(agreement("SAT", 110, 25, 15, 200), sensitivity_label = "age_ge65"), agreement("SBT", 200, 50, 30, 400))
+age_line <- function(pooled, label) unname(unlist(agreement_definitions_table(pooled)$rows[trimws(agreement_definitions_table(pooled)$rows[[1]]) == DAYS_COMPARED_LABELS[label], -1]))
+hidden_age <- by_age
+hidden_age$share_pooled[hidden_age$sensitivity_label == "age_ge65"] <- NA
+stopifnot(age_line(by_age, "age_lt65")[4] == "0.77", all(age_line(hidden_age, "age_lt65") == "NR"), all(age_line(hidden_age, "age_ge65") == "NR"))
 
 # ---- outcomes ----
 estimates <- function(model, role, measure, n_events = NA, pooled = TRUE, n_sites = 12) {
@@ -143,15 +160,22 @@ estimates <- function(model, role, measure, n_events = NA, pooled = TRUE, n_site
 }
 models <- rbind(estimates("A3_primary_discrete_time", "primary", "Odds ratio", 1400), estimates("A5_ICU_LOS_ZTNB", "primary", "Rate ratio"),
                 estimates("A5_mortality_logistic", "secondary", "Odds ratio", 8, pooled = FALSE, n_sites = 1),
-                estimates("A5_mortality_anydeath", "other definition of death", "Odds ratio"))
+                estimates("A5_mortality_anydeath", "other definition of death", "Odds ratio"),
+                estimates("SA_age65_A5_mortality_logistic", "age under 65", "Odds ratio"), estimates("SA_age65_A3_finegray", "age under 65", "Subdistribution hazard ratio"),
+                estimates("A3_dt_patient_only_glm", "without the hospital", "Odds ratio"))
 table3 <- outcomes_table(models)
 stopifnot(identical(trimws(table3$rows[[1]]), c("Primary outcomes", "Extubation, per ventilator day[^daily]", "ICU length of stay[^episode]",
                                                 "Secondary outcomes", "In-hospital death or discharge to hospice[^episode]")),
           identical(unname(unlist(table3$rows[2, -1])), c("2000", "1400", "OR", "1.25 (1.10-1.40)", "<.001", "1.50 (0.90-2.50)", ".12")),
           table3$rows[3, 3] == "NA", table3$rows[5, 3] == "<11", table3$rows[5, 5] == "1.25 (1.10-1.40)[^single]",
           identical(names(table3$notes), c("ci", "daily", "episode", "single")),
-          identical(trimws(checks_table(models)$rows[[1]]), c("In-hospital death or discharge to hospice", "Any recorded death")),
+          identical(trimws(checks_table(models)$rows[[1]]), c("Extubation, per ventilator day", "No term for the hospital", "Extubation within 28 d, with competing events", "Patients younger than 65 y",
+                                                              "In-hospital death or discharge to hospice", "Any recorded death", "Patients younger than 65 y")),
           stops(check_label("A5_mortality_a_new_check")))
+# A check with 1 to 10 events fewer than the main model would give that number back.
+near <- checks_table(rbind(estimates("A3_primary_discrete_time", "primary", "Odds ratio", 1400), estimates("A3_discrete_time_7d", "other rule", "Odds ratio", 1392),
+                           estimates("A3_discrete_time_hospice_never", "other rule", "Odds ratio", 1400), estimates("A3_discrete_time_complete_case", "complete rows", "Odds ratio", 1300)))$rows
+stopifnot(identical(near[["Events, No."]], c("", "NR", "1400", "1300")), all(near[["Hospitalizations, No."]][-1] == "2000"))
 
 # ---- the factors of delivery: an odds ratio per unit becomes that for the step of its label ----
 factors <- made_up(trial = rep(c("SAT", "SBT"), each = 2), term = c("age", "sexMale"), pooled = c(TRUE, FALSE, TRUE, TRUE), estimate = c(0.99, 1.2, 1.01, 1), conf.low = 0.98, conf.high = 1.3)

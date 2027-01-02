@@ -878,7 +878,9 @@ write_site <- function(root, site, log_sat, version = checkout_version(), site_c
   write_file(site_cells, folder, paste0("A2_criterion/models/", site, "_A2_confusion_by_hospital.csv"))
   site_row <- site_cells %>% group_by(trial, sensitivity_label) %>% summarise(across(c(TP, TN, FP, FN), sum), .groups = "drop")
   if (site == "B") site_row$TP <- site_row$TP + 1                               # the hospitals of site B do not add up to its site row
-  write_file(site_row, folder, paste0("A2_criterion/models/", site, "_A2_confusion_matrix.csv"))
+  of_age <- startsWith(site_row$sensitivity_label, "age_")                       # the two age groups have their own file
+  write_file(site_row[!of_age, ], folder, paste0("A2_criterion/models/", site, "_A2_confusion_matrix.csv"))
+  if (any(of_age)) write_file(site_row[of_age, ], folder, paste0("A2_criterion/models/", site, "_A2_age_stratified_confusion_matrix.csv"))
   write_file(charted_years(site, 1)[-1], folder, paste0("diagnostics/", site, "_flowsheet_documented_years.csv"))
   write_file(site_delivery, folder, paste0("diagnostics/", site, "_delivery_counts_by_hospital.csv"))
   write_file(by_tens[-1], folder, paste0("diagnostics/", site, "_table1_ranges.csv"))
@@ -1072,6 +1074,9 @@ stopifnot(is.na(trouble_sat$pi.low), nrow(left_out) == 6, setequal(left_out$site
           near(left_out$estimate[left_out$term == "SAT_delivered_primary" & left_out$site_left_out == "K"], exp(mean(y[1:2])), 1e-4),
           all(is.na(trouble_models$bayes_estimate)), said("Sensitivity B, columns bayes_: not computed"))      # turned off at the top of this test
 
+# A median below 0, such as a RASS: "to" stands between two numbers with a minus sign.
+stopifnot(quartile_cell("-4.0", "-3.0", "-1.0") == "-3.0 (-4.0 to -1.0)", quartile_cell("1", "2", "3") == "2 (1-3)")
+
 # ---- a study of the real size: 12 sites and 24 hospitals -----------------------------------------------
 # Every product is made. The prediction interval is there, and so are the estimate without each site in turn, the
 # estimate over all sites whatever their covariates, the mixed model of 24 hospitals and the bivariate model of agreement.
@@ -1089,12 +1094,12 @@ paper_files <- function(folder, site, n = 400) {
                                             levels = factor(sample(c("first", "second"), n, TRUE)))
   patients <- data.frame(Map(values, lines$variable, lines$show))
   names(patients) <- lines$variable
-  patients$share <- runif(n) * rbinom(n, 1, 0.5)
+  patients$found <- runif(n) < 0.5
   groups <- list(Overall = patients, `SAT-Eligible` = patients[1:300, ], `SBT-Eligible` = patients[101:400, ])
-  groups <- c(groups, site_code$split_by_trial(groups[[2]], "share", "SAT"), site_code$split_by_trial(groups[[3]], "share", "SBT"))
+  groups <- c(groups, site_code$split_by_trial(groups[[2]], "found", "SAT"), site_code$split_by_trial(groups[[3]], "found", "SBT"))
   write_file(site_code$table1_pooling(groups, variables), folder, paste0("diagnostics/", site, "_table1_pooling.csv"))
   write_file(site_code$table1_ranges(groups, variables), folder, paste0("diagnostics/", site, "_table1_ranges.csv"))
-  write_file(model_rows_of("A5_mortality_anydeath", 0.1), folder, paste0("A5_mort_outcomes/models/", site, "_A5_mortality_anydeath_coefs.csv"))
+  for (model in names(OTHER_MODELS)) write_file(model_rows_of(model, 0.1), folder, sub("{site}", site, OTHER_MODELS[[model]][2], fixed = TRUE))
 
   box <- function(id, ..., kind = "box") list(kind = kind, id = id, lines = list(...))
   trial_days <- function(delivery) list(
@@ -1110,6 +1115,10 @@ paper_files <- function(folder, site, n = 400) {
     sat_days = trial_days("primary_delivery"), sbt_days = trial_days("SBT_delivery_2min_primary"))
   for (diagram in names(diagrams)) writeLines(jsonlite::toJSON(list(diagram = diagram, nodes = diagrams[[diagram]]), auto_unbox = TRUE), site_file(folder, site, FLOW_FILES[[diagram]]))
 }
+# Models beside the main ones: the kind that the pooled table gives each, and its file.
+OTHER_MODELS <- list(A5_mortality_anydeath = c("other definition of death", "A5_mort_outcomes/models/{site}_A5_mortality_anydeath_coefs.csv"),
+                     SA_age65_A5_mortality_logistic = c("age under 65", "A5_mort_outcomes/models/{site}_SA_age65_A5_coefs.csv"),
+                     A3_dt_patient_only_glm = c("without the hospital", "A3_tte_outcomes/models/{site}_A3_dt_patient_only_coefs.csv"))
 study <- tempfile("coordinating_study_")
 study_sites <- sprintf("S%02d", 1:12)
 study_log_sat <- round(rnorm(12, 0.3, 0.25), 3)
@@ -1121,9 +1130,9 @@ for (i in 1:12) {
   two_delivered <- data.frame(hospital_id = paste0("H", 1:2), trial = "SBT", definition = "Main", delivered_column = "SBT_delivered_2min",
                               eligible_column = "SBT_eligible", n_vent_days = 900, n_eligible_days = eligible,
                               n_delivered = rbinom(2, eligible, plogis(rnorm(2, -0.5, 0.7))))
-  write_site(study, study_sites[i], study_log_sat[i], site_cells = two_hospitals, site_delivery = two_delivered)
+  write_site(study, study_sites[i], study_log_sat[i], site_cells = rbind(two_hospitals, transform(two_hospitals, sensitivity_label = "age_lt65")), site_delivery = two_delivered)
   paper_files(file.path(study, study_sites[i]), study_sites[i])
-  change_file(file.path(study, study_sites[i]), study_sites[i], FILES[["specifications"]], function(table) rbind(table, transform(table[1, ], model = "A5_mortality_anydeath")))
+  change_file(file.path(study, study_sites[i]), study_sites[i], FILES[["specifications"]], function(table) rbind(table, merge(table[1, names(table) != "model"], data.frame(model = names(OTHER_MODELS)))[names(table)]))
   write_manifest(file.path(study, study_sites[i]), study_sites[i], version)
 }
 change_file(file.path(study, "S12"), "S12", FILES[["specifications"]], function(table) transform(table, covariates_used = "age; sex"))   # other covariates
@@ -1143,8 +1152,10 @@ of_group <- function(group) study_found$n[study_found$group == group]
 stopifnot(length(studied$skipped) == 0, file.exists(file.path(output_study, c(expected, "outcome_models_leave_one_out.csv"))),
           study_sat$n_sites == 11, near(study_sat$estimate, exp(eleven$estimate), 1e-5),                               # S12 has other covariates
           near(c(study_sat$pi.low, study_sat$pi.high), exp(c(eleven$pi.low, eleven$pi.high)), 1e-5),                   # 11 sites: a prediction interval
+          all(vapply(names(OTHER_MODELS), function(model) all(study_models$role[study_models$model == model] == OTHER_MODELS[[model]][1]) && sum(study_models$model == model) == 2, TRUE)),
           study_sat$all_sites_n == 12, near(study_sat$all_sites_estimate, exp(twelve$estimate), 1e-5),
           nrow(read_study("outcome_models_leave_one_out.csv")) == 22,                                                  # 11 sites in each of 2 terms
+          setequal(study_agreement$sensitivity_label, c("primary", "age_lt65")),                                       # each site checks its age group too
           all(study_agreement$n_hospitals[study_agreement$metric != "Kappa"] == 24), study_delivery$n_hospitals == 24,
           grepl("mixed model", study_delivery$method), !is.na(study_delivery$tau2),
           all(!is.na(study_agreement$bivariate_share[study_agreement$metric %in% two])),

@@ -142,11 +142,19 @@ TABLE1_LINES <- rbind(
   characteristic("Demographic", "Sex", "Sex, No. (%)", "levels"),
   characteristic("Demographic", "Race", "Race, No. (%)[^race]", "levels"),
   characteristic("Demographic", "Ethnicity", "Ethnicity, No. (%)[^race]", "levels"),
+  characteristic("Demographic", "Preferred language", "Preferred language, No. (%)", "levels"),
+  characteristic("Demographic", "Body mass index", "Body mass index, median (IQR)[^bmi]", "median"),
   characteristic("Setting", "Hospital type", "Hospital type, No. (%)", "levels"),
   characteristic("Setting", "ICU type", "ICU type, No. (%)", "levels"),
   characteristic("Severity of illness", "Charlson Comorbidity Index", "Charlson Comorbidity Index, median (IQR)[^cci]", "median"),
   characteristic("Severity of illness", "Mean SOFA score", "Mean SOFA score, median (IQR)[^sofa]", "median"),
-  characteristic("Severity of illness", "Vasopressor use (any day)", "Vasopressor on any ventilator day, No. (%)", "yes"),
+  characteristic("Severity of illness", "Mean RASS", "Mean RASS score, median (IQR)[^rass]", "median"),
+  characteristic("Severity of illness", "Vasopressor use (any day)", "Vasopressor, No. (%)[^before]", "yes"),
+  characteristic("Sedation and analgesia, No. (%)[^before]", "Propofol (any day)", "Propofol", "yes"),
+  characteristic("Sedation and analgesia, No. (%)[^before]", "Benzodiazepine (any day)", "Benzodiazepine", "yes"),
+  characteristic("Sedation and analgesia, No. (%)[^before]", "Dexmedetomidine (any day)", "Dexmedetomidine", "yes"),
+  characteristic("Sedation and analgesia, No. (%)[^before]", "Ketamine (any day)", "Ketamine", "yes"),
+  characteristic("Sedation and analgesia, No. (%)[^before]", "Opioid (any day)", "Opioid", "yes"),
   characteristic("Ventilation and trials", "Vent days (index episode)", "Ventilator days, median (IQR)", "median"),
   characteristic("Ventilation and trials", "SAT-eligible days", "SAT-eligible days, median (IQR)", "median"),
   characteristic("Ventilation and trials", "SBT-eligible days", "SBT-eligible days, median (IQR)", "median"),
@@ -160,9 +168,13 @@ TABLE1_LINES <- rbind(
 DAYS_NOTE <- c(window = "Ventilator days 1 to 28, which all analyses use. Figure 1 counts every ventilator day.")
 
 TABLE1_NOTES <- c(
+  known = "Percents are of the hospitalizations with a value. eTable 2 counts those without one.",
   race = "From the electronic health record of each site, in the categories of the CLIF data model.",
   cci = "From 0; a higher score means more comorbidity.",
-  sofa = "Mean of the daily scores on ventilator days. Each score ranges from 0 to 24; a higher score means more organ dysfunction.",
+  bmi = "Calculated as weight in kilograms divided by height in meters squared, from the last values charted in the hospitalization.",
+  sofa = "Mean, over the ventilator days, of the score of the day before. Each score ranges from 0 to 24; a higher score means more organ dysfunction.",
+  rass = "Mean, over the ventilator days, of the median score of the day before. Each score ranges from -5 (unarousable) to 4 (combative); 0 is alert and calm.",
+  before = "Given on the day before at least 1 ventilator day.",
   overlap = "The groups overlap: one hospitalization can be eligible for both trials. Each has at least 1 eligible day on ventilator days 1 to 28.")
 
 LEVEL_LABELS <- c("american indian or alaska native" = "American Indian or Alaska Native", "black or african american" = "Black or African American",
@@ -171,9 +183,9 @@ LEVEL_LABELS <- c("american indian or alaska native" = "American Indian or Alask
 capitalized <- function(text) paste0(toupper(substring(text, 1, 1)), substring(text, 2))
 level_label <- function(level) ifelse(level %in% names(LEVEL_LABELS), unname(LEVEL_LABELS[level]), capitalized(level))
 
-# Race and ethnicity in the order of the alphabet, with "other" and "unknown" last. The rest as the sites give them.
+# Race, ethnicity and language in the order of the alphabet, with "other" and "unknown" last. The rest as the sites give them.
 in_order <- function(rows) {
-  if (!rows$variable[1] %in% c("Race", "Ethnicity")) return(rows)
+  if (!rows$variable[1] %in% c("Race", "Ethnicity", "Preferred language")) return(rows)
   rows[order(rows$level == "unknown", rows$level == "other", level_label(rows$level)), ]
 }
 
@@ -240,13 +252,13 @@ characteristics_table <- function(pooled, title, lines = TABLE1_LINES, notes = T
   lines <- lines[lines$variable %in% pooled$variable, ]
   sizes <- pooled$n_group[match(groups, pooled$group)]
   if (split && any(is_small(sizes))) stop("A group has 1 to ", LARGEST_CENSORED, " hospitalizations, and the other two give that number back")
-  headings <- c("Characteristic", paste0(names(groups), "\n(n = ", ifelse(is_small(sizes), SMALL, count_text(sizes)), ")"))
+  headings <- c("Characteristic[^known]", paste0(names(groups), "\n(n = ", ifelse(is_small(sizes), SMALL, count_text(sizes)), ")"))
   by_heading <- lapply(unique(lines$heading), function(heading) {
     of_heading <- which(lines$heading == heading)
     rows <- do.call(rbind, lapply(of_heading, function(i) setNames(characteristic_rows(pooled, lines[i, ], groups, split), headings)))
     section(heading, rows)
   })
-  paper_table(do.call(rbind, by_heading), title, "FiO2, fraction of inspired oxygen; ICU, intensive care unit; IQR, interquartile range; NR, not reported; PEEP, positive end-expiratory pressure; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial; SOFA, Sequential Organ Failure Assessment.", notes)
+  paper_table(do.call(rbind, by_heading), title, "FiO2, fraction of inspired oxygen; ICU, intensive care unit; IQR, interquartile range; NR, not reported; PEEP, positive end-expiratory pressure; RASS, Richmond Agitation-Sedation Scale; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial; SOFA, Sequential Organ Failure Assessment.", notes)
 }
 
 # The eligible patients of one trial by whether the signature found it on any of their eligible days. Without adjustment.
@@ -266,6 +278,32 @@ every_line <- function(pooled) {
   label <- sub("\\b([0-9]+)d\\b", "\\1 d", label)
   characteristic(ifelse(is_number, "Numbers, mean (SD)", "Categories, No. (%)"), first$variable, label,
                  ifelse(is_number, "mean", "levels"))
+}
+
+# How many hospitalizations have no value, in all and then in each group of them. A site that hid its number makes it a range.
+# A group in which 1 to 10 fewer have none than in all would give that number back.
+missing_cells <- function(low, high) {
+  known <- low == high
+  text <- ifelse(known, count_text(low), ifelse(low <= LARGEST_CENSORED, paste0("\u2264", count_text(high)), span_text(count_text(low), count_text(high))))
+  text[high <= LARGEST_CENSORED & high > 0] <- SMALL
+  text[known & known[1] & is_small(low[1] - low)] <- NOT_REPORTED
+  text
+}
+
+# The supplement: every line, and below them the number of hospitalizations without a value (STROBE, item 14b).
+all_characteristics_table <- function(pooled) {
+  table <- characteristics_table(pooled, "All Characteristics of the Patients", every_line(pooled),
+                                 c(TABLE1_NOTES["overlap"], known = "Percents are of the hospitalizations with a value. Scores, ventilator settings and drugs are those of the day before each ventilator day, over the whole first ventilation."))
+  lines <- every_line(pooled)
+  cells <- t(vapply(lines$variable, function(variable) {
+    rows <- pooled[pooled$variable == variable, ]
+    rows <- rows[match(c("Overall", "SAT-Eligible", "SBT-Eligible"), rows$group), ]
+    missing_cells(rows$n_missing_low, rows$n_missing_high)
+  }, character(3)))
+  some <- rowSums(cells != "0") > 0
+  rows <- setNames(data.frame(lines$label[some], cells[some, , drop = FALSE], stringsAsFactors = FALSE), names(table$rows))
+  table$rows <- rbind(table$rows, section("Without a value, No.", rows))
+  table
 }
 
 # ---- 5. agreement with the flowsheet --------------------------------------------------------
@@ -445,7 +483,9 @@ definition_of <- function(label) {
 
 # The lines of Analysis 2 that change which days are compared, and not the definition of the trial.
 DAYS_COMPARED_LABELS <- c(charted_days = "Only days with a delivery entry in the flowsheet",
-                          half_charted = "Only hospital-years in which 50% of the hospitalizations have an entry")
+                          half_charted = "Only hospital-years in which 50% of the hospitalizations have an entry",
+                          ventilated_24h = "Only patients ventilated for at least 24 h",
+                          age_lt65 = "Only patients younger than 65 y", age_ge65 = "Only patients 65 y or older")
 
 # Agreement under every definition. The lines "screen_union", with another reference, check the data and are no result.
 agreement_definitions_table <- function(pooled) {
@@ -454,14 +494,17 @@ agreement_definitions_table <- function(pooled) {
     labels <- labels[definition_order(definition_of(labels))]                                                   # definition_order(): figures.R
     name <- ifelse(definition_of(labels) %in% names(DAYS_COMPARED_LABELS), DAYS_COMPARED_LABELS[definition_of(labels)], definition_label(definition_of(labels)))
     cells <- function(metric, as_cell) vapply(labels, function(label) as_cell(agreement_row(pooled, trial, metric, label)), "")
-    section(trial, data.frame(Definition = name,
-                              "Positive percent agreement (95% CI)" = cells("Positive percent agreement", agreement_cell),
-                              "Negative percent agreement (95% CI)" = cells("Negative percent agreement", agreement_cell),
-                              "Overall percent agreement (95% CI)" = cells("Overall percent agreement", agreement_cell),
-                              "Cohen \u03ba" = cells("Kappa", kappa_cell), row.names = NULL, check.names = FALSE, stringsAsFactors = FALSE))
+    rows <- data.frame(Definition = name,
+                       "Positive percent agreement (95% CI)" = cells("Positive percent agreement", agreement_cell),
+                       "Negative percent agreement (95% CI)" = cells("Negative percent agreement", agreement_cell),
+                       "Overall percent agreement (95% CI)" = cells("Overall percent agreement", agreement_cell),
+                       "Cohen \u03ba" = cells("Kappa", kappa_cell), row.names = NULL, check.names = FALSE, stringsAsFactors = FALSE)
+    ages <- definition_of(labels) %in% c("age_lt65", "age_ge65")
+    if (any(rows[ages, -1] == NOT_ESTIMATED)) rows[ages, -1] <- NOT_REPORTED      # a hidden count: Table 2 less the other age group would give it back
+    section(trial, rows)
   }
   paper_table(rbind(one_trial("SAT"), one_trial("SBT")), "Agreement Between the Electronic Signature and the Flowsheet by Definition of the Trial",
-              "NE, not estimated; PEEP, positive end-expiratory pressure; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial.", SUMMED_NOTE)
+              "NE, not estimated; NR, not reported; PEEP, positive end-expiratory pressure; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial.", SUMMED_NOTE)
 }
 
 # ---- 6. delivery ----------------------------------------------------------------------------
@@ -498,9 +541,9 @@ delivery_table <- function(pooled, adjusted = NULL) {
 
 # ---- 7. outcomes ----------------------------------------------------------------------------
 
-# The outcome of a model, by how its name starts. The first that fits is used.
+# The outcome of a model, by how its name starts after the mark of the patients younger than 65 years. The first that fits is used.
 OUTCOME_LABELS <- c(
-  "^A3_(primary_)?discrete_time" = "Extubation, per ventilator day",
+  "^A3_(primary_discrete_time|discrete_time|dt)" = "Extubation, per ventilator day",
   "^A3_(secondary_)?cox" = "Extubation, cause-specific",
   "^A3_(secondary_)?finegray" = "Extubation within 28 d, with competing events",
   "^A4_part1" = "Alive at 28 d",
@@ -508,16 +551,17 @@ OUTCOME_LABELS <- c(
   "^A5_(ICU_)?LOS" = "ICU length of stay",
   "^A5_mortality" = "In-hospital death or discharge to hospice")
 outcome_label <- function(model) vapply(model, function(name) {
-  fits <- vapply(names(OUTCOME_LABELS), grepl, TRUE, x = name)
+  fits <- vapply(names(OUTCOME_LABELS), grepl, TRUE, x = sub("^SA_age65_", "", name))
   if (any(fits)) unname(OUTCOME_LABELS[fits][1]) else name
 }, "", USE.NAMES = FALSE)
 
-# What a check changes, by how the name of its model ends. Without a label the name is an error, not a guess.
+# What a check changes, by how the name of its model ends, or by the mark of the patients younger than 65 years. Without a label the name is an error, not a guess.
 CHECK_LABELS <- c(
   every_extubation = "every first extubation counts", "7d" = "no death or hospice within 7 d in place of 48 h", hospice_never = "a discharge to hospice is not a death",
   transfers_censored = "a transfer on the ventilator ends the follow-up", deaths_only = "deaths only, without hospice", anydeath = "any recorded death",
-  complete_case = "complete rows, no imputation", episode_means = "covariates as means of the ventilation")
+  complete_case = "complete rows, no imputation", episode_means = "covariates as means of the ventilation", patient_only_glm = "no term for the hospital")
 check_label <- function(model) vapply(model, function(name) {
+  if (startsWith(name, "SA_age65_")) return("patients younger than 65 y")
   fits <- vapply(names(CHECK_LABELS), function(end) endsWith(name, paste0("_", end)), TRUE)
   if (!any(fits)) stop("No label for the model ", name, ": add one to CHECK_LABELS")
   unname(CHECK_LABELS[fits][1])
@@ -598,10 +642,15 @@ known_effect_table <- function(known_effect, landmark) {
 
 # Every check of the outcome models: another rule, another definition of death, complete rows, other covariates.
 checks_table <- function(pooled) {
-  rows <- pooled[!pooled$role %in% c("primary", "secondary"), ]
+  is_main <- pooled$role %in% c("primary", "secondary")
+  main <- pooled[is_main, ]
+  rows <- pooled[!is_main, ]
   if (!nrow(rows)) stop("No site sent a check of the outcome models")
   rows <- rows[order(match(rows$role, unique(rows$role))), ]
   outcome <- outcome_label(rows$model)
+  main <- main[match(outcome, outcome_label(main$model)), ]
+  for (number in c("n_hospitalizations", "n_events"))      # 1 to 10 more or fewer than in Table 3 would give that number back
+    rows[[number]][is_small(abs(rows[[number]] - main[[number]]))] <- NA
   blocks <- lapply(intersect(OUTCOME_LABELS, outcome), function(one) {
     section(one, side_by_side(rows[outcome == one, ], capitalized(check_label(rows$model[outcome == one]))))
   })

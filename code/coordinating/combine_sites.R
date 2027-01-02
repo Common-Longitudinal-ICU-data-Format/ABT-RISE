@@ -137,6 +137,15 @@ MODEL_FILES <- list(
   "other definition of death" = c("A4_VFD_outcomes/models/{site}_A4_deaths_only_coefs.csv",
                                   "A5_mort_outcomes/models/{site}_A5_mortality_deaths_only_coefs.csv",
                                   "A5_mort_outcomes/models/{site}_A5_mortality_anydeath_coefs.csv"),
+  # The plan specified these before the data were seen: patients younger than 65 years, and no term for the hospital (D-102)
+  "age under 65" = c("A3_tte_outcomes/models/{site}_SA_age65_A3_dt_coefs.csv",
+                     "A3_tte_outcomes/models/{site}_SA_age65_A3_cox_coefs.csv",
+                     "A3_tte_outcomes/models/{site}_SA_age65_A3_fg_coefs.csv",
+                     "A4_VFD_outcomes/models/{site}_SA_age65_A4_coefs.csv",
+                     "A5_mort_outcomes/models/{site}_SA_age65_A5_coefs.csv"),
+  "without the hospital" = c("A3_tte_outcomes/models/{site}_A3_dt_patient_only_coefs.csv",
+                             "A4_VFD_outcomes/models/{site}_A4_patient_only_coefs.csv",
+                             "A5_mort_outcomes/models/{site}_A5_patient_only_coefs.csv"),
   "complete rows" = "A5_mort_outcomes/models/{site}_A345_complete_case_coefs.csv",
   "episode means" = "A5_mort_outcomes/models/{site}_A345_episode_means_sensitivity_coefs.csv")
 
@@ -151,6 +160,7 @@ FILES <- c(
   agreement      = "A2_criterion/models/{site}_A2_confusion_by_hospital.csv",
   agreement_main = "A2_criterion/models/{site}_A2_confusion_matrix.csv",
   agreement_more = "A2_criterion/models/{site}_A2_sensitivity_confusion_matrix.csv",
+  agreement_age  = "A2_criterion/models/{site}_A2_age_stratified_confusion_matrix.csv",
   charted_years  = "diagnostics/{site}_flowsheet_documented_years.csv",
   delivery       = "diagnostics/{site}_delivery_counts_by_hospital.csv",
   factors_sat    = "A6_benchmark_outcomes/models/{site}_A6_SAT_glmm_coefs.csv",
@@ -180,6 +190,7 @@ REQUIRED_COLUMNS <- list(
   agreement        = c("trial", "sensitivity_label", "idx_var", "hospital_id", "n_hospitalizations", "TP", "TN", "FP", "FN", "n_pairs"),
   agreement_main   = c("trial", "sensitivity_label", "TP", "TN", "FP", "FN"),
   agreement_more   = c("trial", "sensitivity_label", "TP", "TN", "FP", "FN"),
+  agreement_age    = c("trial", "sensitivity_label", "TP", "TN", "FP", "FN"),
   charted_years    = c("trial", "hospital_id", "n_hospitals", "n_hospitals_used", "n_years", "n_years_used", "n_years_screen_only", "n_hospitalizations",
                        "n_hospitalizations_used", "n_eligible_days", "n_eligible_days_used", "n_delivered", "n_delivered_used"),
   delivery         = c("hospital_id", "trial", "definition", "n_vent_days", "n_eligible_days", "n_delivered"),
@@ -384,7 +395,7 @@ without_repeated_hospitals <- function(run, pattern, table, keys) {
 
 # The site rows of Analysis 2 of every site. Without any, an empty table with the columns that are compared.
 agreement_site_rows <- function(run, by_hospital) {
-  site_rows <- bind_rows(read_kind(run, FILES[["agreement_main"]]), read_kind(run, FILES[["agreement_more"]]))
+  site_rows <- bind_rows(lapply(FILES[c("agreement_main", "agreement_more", "agreement_age")], function(file) read_kind(run, file)))
   if (nrow(site_rows)) site_rows else by_hospital[0, c("site", AGREEMENT_KEYS, CELLS)]
 }
 

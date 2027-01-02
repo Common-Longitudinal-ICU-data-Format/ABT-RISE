@@ -1,6 +1,6 @@
 # What changed in the R code since commit 0882f68, and where we need your advice
 
-For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-10`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
+For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-11`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
 
 ## Start here
 
@@ -311,7 +311,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 
 25. **What the coordinating center reads.**
     - **(2027-01-01)** A draft of a coordinating center script is now in `code/coordinating/` (section 2.13, item M11). Its setting for the version is `EXPECTED_DEFINITIONS_VERSION`.
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-10` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-11` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
     - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT`, `3S12_hours_added_up`, `3S13_carry_6h` and `3S14_nee_01_SBT` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT`, `2S18_hours_added_up_SBT`, `2S19_carry_6h_SAT`, `2S20_carry_6h_SBT` and `2S21_nee_01_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
     - **(2027-01-01)** Two more new files, from the proposed additions of section 2.10: `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/` (section 3.K, D-87) and `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/` (section 5.L, D-88).
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
@@ -409,7 +409,7 @@ Words used below:
 | A4, A5 | **(new)** When `glm.nb` fails in a model without the hospital term and quasi-Poisson replaces it, the log line and `warnings` say on how many copies it failed and what it reported | Before, the second fit replaced the messages of the first, so the reason was lost | `fit_model()` in `models.R` | Choice | M4 in section 1.0 |
 | A3 Fine-Gray, A4, A5 | **(2027-01-01)** The episode models are fitted again from the landmark: the patients still on the first ventilation at 48 hours, with the trials counted up to then (section 2.10) | D-88. The proportion over the whole ventilation is known only when the ventilation is over | Section 5.L of script 345, `at_landmark()` in `outcomes.R` | Proposal | M1 |
 | A4 part 1, A5 mortality | **(2027-01-01)** Mortality is reported as a secondary outcome. The models are unchanged | D-89. The trials do not support mortality as a reliable known effect | Labels and text only | PI decision | None |
-| All | The specification version is `2027-01-01-rules-10` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
+| All | The specification version is `2027-01-01-rules-11` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
 
@@ -532,6 +532,7 @@ The three models now:
 |---|---|---|---|---|
 | **(new)** Only hospital-years in which at least 10% of the hospitalizations have any field of the trial charted on a ventilator day. SAT and SBT apart, year of the intubation. `flowsheet_documented_years.csv` counts the years and hospitalizations that stay, and the hospitalizations without a hospital | D-61. In the other years an empty chart says nothing about the care | `hospital_years()` and `in_documented_years()` in `flowsheet.R`, script 01 | Choice | 23 |
 | **(2027-01-01)** A delivery field must be charted in the hospital-year, with any answer. `flowsheet_documented_years.csv` also has a row for each hospital, the eligible days and the trials found | D-100. A hospital that charts only screens entered as one in which no trial was ever done | `hospital_years()` and `documented_years_summary()` in `flowsheet.R`. Test: `test_outcomes.R` | Choice | 23 |
+| **(2027-01-01)** 2S24 and 2S25, patients ventilated for at least 24 hours, for the SAT and the SBT. Before, two files without the four cells | D-102. They can now be pooled by hospital | Script 02 | Correction | None |
 | **(2027-01-01)** 2S22 and 2S23, hospital-years in which 50% of the hospitalizations have the trial charted | D-100. The 10% is a judgment | Script 02 | Choice | 23 |
 | A site is in when a delivery field is charted on an eligible day of those years. Before, it needed at least one charted delivery | MV r33-34. A site that charts only "No" was left out | `site_has_flowsheet()` in script 01 | Correction | None |
 | The script runs at a site without flowsheets. Before, it stopped with an error | OV r3 | Script 02 | Correction | None |
@@ -779,7 +780,7 @@ PI decision of 2027-01-01 (D-99). No model and no definition changed.
 
 ### 2.17 Table 2, the agreement with the flowsheet (2027-01-01)
 
-PI decision of 2027-01-01 (D-100). The metrics of a site and their bootstrap intervals are computed as before. Which hospital-years enter is stricter, so **every site runs again**, and the version is `2027-01-01-rules-10`.
+PI decision of 2027-01-01 (D-100). The metrics of a site and their bootstrap intervals are computed as before. Which hospital-years enter is stricter, so **every site runs again**. The version was `2027-01-01-rules-10`; section 2.18 has the next one.
 
 | Change | Where | What you see |
 |---|---|---|
@@ -792,6 +793,21 @@ PI decision of 2027-01-01 (D-100). The metrics of a site and their bootstrap int
 
 - **For you:** (a) question 23. (b) The interval of κ, F1 and the other measures from the summed days is a jackknife over the hospitals with Student's t. In 2,000 made-up studies for each setting, with 5 to 30 very unequal hospitals, it covered the true value 91% to 94% of the time, and a normal interval 81% to 92%. Is that enough, or do you prefer another interval? (c) The percents of agreement come from a model of the hospitals, as before. They describe a hospital with an average effect, so they can differ from the share of the days in the same table. A footnote says so. (d) The prevalence-adjusted κ (PABAK) is in the supplement only.
 - **Tests:** new parts of `tests/test_outcomes.R`, `tests/test_coordinating.R` and `tests/test_manuscript.R`.
+
+### 2.18 The items of the paper (2027-01-01)
+
+An audit of every table, figure and sensitivity analysis of the paper: [paper-items.md](paper-items.md) (D-101, D-102). No model and no definition changed. File 1, File 2 and the shared files have new columns and rows, so **every site runs again**, and the version is `2027-01-01-rules-11`.
+
+| Change | Where | What you see |
+|---|---|---|
+| New lines of Table 1: body mass index, RASS, five drugs | `TABLE1_PEOPLE` and `GIVEN_ANY_DAY` in script 01, `TABLE1_GRIDS` in `site_summaries.R` | More rows in `table1_pooling.csv` and `table1_ranges.csv` |
+| A trial is "found" by ventilator days 1 to 28 | `any_SAT_found` and `any_SBT_found` in script 01, `split_by_trial()` in `site_summaries.R` | eTables 3 and 4. **A correction:** a trial after day 28 counted before |
+| Ventilated for at least 24 hours | 2S24 and 2S25 in script 02 | Rows of `A2_confusion_by_hospital.csv` and the files of the sensitivities. The two `A2_cohort_gate_sensitivity` files are gone |
+| Agreement by age group, for each hospital | Script 02 | Rows `age_lt65` and `age_ge65` of `A2_confusion_by_hospital.csv` |
+| The models below 65 years and those without the hospital are pooled | `MODEL_FILES` in `combine_sites.R` | eTable 10 |
+
+- **For you:** the questions in [paper-items.md](paper-items.md#4-questions). Numbers 5 to 9 are statistical: the difference in ventilator-free days in days, a table of how the ventilation ended, missing values and small counts, quartiles from wide ranges, and which days count in "a trial was found".
+- **Tests:** new parts of `tests/test_site_summaries.R`, `tests/test_coordinating.R` and `tests/test_manuscript.R`.
 
 ## 3. How the shared functions work
 

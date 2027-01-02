@@ -203,7 +203,6 @@ SHARED = {
         over=(("trial",), ("n_eligible_days", "n_any_field", "n_delivery_charted"))),
     "A2_criterion/models/A2_multiplicity_assessment.csv": Rule(parts=(("n_days_several_deliveries", "n_flowsheet_positive_days"),)),
     "A2_criterion/models/A2_*metrics.csv": Rule(),
-    "A2_criterion/models/A2_cohort_gate_sensitivity_*.csv": Rule(),
     "A2_criterion/figures/A2_*boot_dist.csv": Rule(),
     "A2_criterion/figures/A2_D4_kappa_by_ventday*_data.csv": Rule(shares=(("pct_fs_pos", "n_pairs"), ("pct_alg_pos", "n_pairs"))),
     # Analyses 3 to 6: coefficients, variances and curves

@@ -1063,6 +1063,7 @@ table1_denominators <- function(bounded) {
     group_by(variable, group) %>%
     summarise(n_sites = n_distinct(site), sites = paste(sort(unique(site)), collapse = "; "),
               known_low = sum(n_group - missing_high), known_high = sum(n_group - missing_low),
+              n_missing_low = sum(missing_low), n_missing_high = sum(missing_high),
               all_in_group = sum(n_group), without_value = sum(ifelse(missing_is_hidden, NA, n_missing)), .groups = "drop") %>%
     rename(n_group = all_in_group, n_missing = without_value)
 }
@@ -1120,7 +1121,7 @@ pool_table1 <- function(table1, percent_of = "known values", digits = 1, ranges 
   # The rows keep the order of the sites' tables: variables, then levels, then groups.
   pooled <- pooled[order(match(pooled$variable, table1$variable), match(pooled$level, table1$level),
                          match(pooled$group, table1$group)), ]
-  columns <- c("variable", "kind", "level", "group", "n_sites", "sites", "n_group", "n_missing", "n", "n_low", "n_high", "n_sites_hidden",
+  columns <- c("variable", "kind", "level", "group", "n_sites", "sites", "n_group", "n_missing", "n_missing_low", "n_missing_high", "n", "n_low", "n_high", "n_sites_hidden",
                "percent", "percent_low", "percent_high", "mean", "sd", "cell_kind", "cell")
   with_medians(as.data.frame(pooled[columns]), ranges, digits)
 }
@@ -1654,11 +1655,11 @@ quartile_of_ranges <- function(rows, prob, scale, digits) {
 }
 
 # The text cell "median (lower quartile-upper quartile)".
-#   "2 (1-3)"           every quartile is known
+#   "2 (1-3)"           every quartile is known, and "-3 (-4 to -1)" with a minus sign
 #   "3 to 4 (2; >4)"    a quartile is a range or lies in an open range: a semicolon then stands between the two quartiles
 quartile_cell <- function(q25, median, q75) {
   plain <- !any(grepl(" to |[<>]|not available", c(q25, median, q75)))
-  paste0(median, " (", q25, if (plain) "-" else "; ", q75, ")")
+  paste0(median, " (", q25, if (!plain) "; " else if (startsWith(q25, "-")) " to " else "-", q75, ")")
 }
 
 # The median and the quartiles of one group of patients from its ranges, in one row.

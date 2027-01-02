@@ -170,7 +170,15 @@ from_script <- function(name) {
   stopifnot(sum(assigned == name) == 1)
   eval(script[[which(assigned == name)]], globalenv())
 }
-for (name in c("med_iqr", "n_pct", "n_pct_cat", "build_row", "build_t1_rows", "TABLE1_ROWS", "TABLE1_PEOPLE", "t1_for_pooling")) from_script(name)
+for (name in c("med_iqr", "n_pct", "n_pct_cat", "build_row", "build_t1_rows", "TABLE1_ROWS", "TABLE1_PEOPLE", "GIVEN_ANY_DAY", "t1_for_pooling")) from_script(name)
+
+# Who was eligible, and for whom the signature found the trial: both on the same ventilator days, 1 to 28 (D-101). Patient B had a
+# trial on a day that was not eligible, and patient C has no value for it.
+df_pp <- data.frame(hospitalization_id = c("A", "A", "B", "B", "C"), SAT_eligible = c(1, 1, 1, 0, 1), SBT_eligible = c(0, 1, 0, 0, 1),
+                    SAT_delivered_primary = c(0, 1, 0, 1, NA), SBT_delivered_2min = c(0, 0, 0, 0, 1))
+from_script("hosp_elig")
+stopifnot(hosp_elig$any_SAT_eligible, identical(hosp_elig$any_SAT_found, c(TRUE, FALSE, FALSE)),
+          identical(hosp_elig$any_SBT_eligible, c(TRUE, FALSE, TRUE)), identical(hosp_elig$any_SBT_found, c(FALSE, FALSE, TRUE)))
 
 n <- 200
 sometimes_missing <- function(values) replace(values, sample(n, 15), NA)
@@ -180,12 +188,14 @@ df_t1 <- data.frame(hospitalization_id = seq_len(n),
                     icu_type = icu_type(sometimes_missing(sample(c(names(ICU_TYPE), "burn_icu"), n, TRUE))),
                     any_SAT_eligible = runif(n) < 0.7, any_SBT_eligible = runif(n) < 0.6)
 df_t1$any_either_eligible <- df_t1$any_SAT_eligible | df_t1$any_SBT_eligible
-numbers <- setdiff(TABLE1_ROWS$column[is.na(TABLE1_ROWS$level)], names(df_t1))
+df_t1$any_SAT_found <- df_t1$any_SAT_eligible & runif(n) < 0.5
+df_t1$any_SBT_found <- df_t1$any_SBT_eligible & runif(n) < 0.3
+numbers <- setdiff(c(TABLE1_ROWS$column[is.na(TABLE1_ROWS$level)], TABLE1_PEOPLE$column[TABLE1_PEOPLE$kind == "continuous"], unlist(GIVEN_ANY_DAY)), names(df_t1))
 flags <- setdiff(TABLE1_ROWS$column[which(TABLE1_ROWS$level == "Yes")], names(df_t1))
 for (column in numbers) df_t1[[column]] <- sometimes_missing(round(runif(n, 0, 40), 2))
 for (column in flags) df_t1[[column]] <- sometimes_missing(rbinom(n, 1, 0.4))
 stopifnot(length(setdiff(TABLE1_ROWS$column, names(df_t1))) == 0)
-for (column in TABLE1_PEOPLE$column) df_t1[[column]] <- sometimes_missing(sample(c("a", "b"), n, TRUE))
+for (column in c("race", "ethnicity", "language")) df_t1[[column]] <- sometimes_missing(sample(c("a", "b"), n, TRUE))
 
 for (name in c("d_all", "d_sat", "d_sbt", "d_either", "t1_groups")) from_script(name)
 sizes <- vapply(t1_groups, nrow, 0L)
@@ -196,8 +206,7 @@ pooled <- table1_pooling(t1_groups, variables)
 
 stopifnot(identical(names(t1_groups), c("Overall", "SAT-Eligible", "SBT-Eligible", "Either-Eligible")),
           identical(trimws(text$variable), TABLE1_ROWS$text_row),
-          identical(unique(pooled$variable), c(unique(TABLE1_ROWS$variable), "Race", "Ethnicity", "Preferred language")),
-          nrow(variables) == n_distinct(TABLE1_ROWS$variable) + 3,
+          identical(unique(pooled$variable), c(unique(TABLE1_ROWS$variable), TABLE1_PEOPLE$variable)),
           setequal(names(TABLE1_GRIDS), variables$variable[variables$kind == "continuous"]), sizes > 20, sizes[-1] < n)
 one_decimal <- function(x) round(x, 1)
 for (i in seq_len(nrow(TABLE1_ROWS))) for (g in seq_along(t1_groups)) {
@@ -207,17 +216,23 @@ for (i in seq_len(nrow(TABLE1_ROWS))) for (g in seq_along(t1_groups)) {
   stopifnot(row$n_group == sizes[[g]], identical(as_text, text[[g + 1]][i]))
 }
 # The eligible patients by whether the signature found the trial: two groups that add up to the eligible patients, level by level.
-# An eligible patient whose share is not known has no trial found.
 parts <- from_script("t1_by_trial")
 split <- table1_pooling(c(t1_groups, parts), variables)
 in_group <- function(group) split[split$group == group & split$kind == "categorical", ]$n
 stopifnot(identical(names(parts), c("SAT-Found", "SAT-Not found", "SBT-Found", "SBT-Not found")),
-          nrow(parts[["SAT-Found"]]) == sum(d_sat$SAT_prop_final_primary > 0, na.rm = TRUE),
+          nrow(parts[["SAT-Found"]]) == sum(df_t1$any_SAT_found), nrow(parts[["SBT-Found"]]) == sum(df_t1$any_SBT_found),
           all(in_group("SAT-Found") + in_group("SAT-Not found") == in_group("SAT-Eligible")),
           all(in_group("SBT-Found") + in_group("SBT-Not found") == in_group("SBT-Eligible")))
 # The levels that the text table does not show are there too: the other sex, the other hospital type, No.
 stopifnot(pooled_row(pooled, "Sex", "Overall", "Female")$n == sum(df_t1$sex == "Female", na.rm = TRUE),
           pooled_row(pooled, "Sex", "Overall", "Female")$n_missing == 15,
           pooled_row(pooled, "Hospital type", "Overall", "community")$n == sum(df_t1$hospital_type == "community"))
+
+# A sedative or an opioid on any day: a class counts when one of its drugs was given.
+any_day <- function(...) sum(rowSums(df_t1[c(...)] > 0, na.rm = TRUE) > 0)
+stopifnot(pooled_row(pooled, "Propofol (any day)", "Overall", "Yes")$n == any_day("propofol_mean"),
+          pooled_row(pooled, "Benzodiazepine (any day)", "Overall", "Yes")$n == any_day("midazolam_mean", "lorazepam_mean"),
+          pooled_row(pooled, "Ketamine (any day)", "Overall", "No")$n == n - any_day("ketamine_mean"),
+          pooled_row(pooled, "Body mass index", "Overall")$n == sum(!is.na(df_t1$bmi)))
 
 cat("Site summaries passed\n")
