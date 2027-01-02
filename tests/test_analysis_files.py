@@ -365,24 +365,49 @@ def test_first_hours_window():
     assert out["vaso_24h"] == 1
 
 
-def test_confirmation_must_precede_landmark():
-    """The switch is 3 minutes before the landmark: held 2 minutes by then, but not yet 5."""
-    landmark = P("analysis_files.landmark_hours")
-    sbt = frame([sbt_day(at=at(landmark) - timedelta(minutes=3), done=1), sbt_day(day=2, at=at(680), done=1)])
+def test_landmark_requires_complete_day_and_confirmation_before_cutoff():
+    """Morning-2 days whose trial window extends past the 48h landmark stay out of the landmark denominator;
+    complete days still require confirmation at or before the landmark cutoff."""
+    # Intubated Jan 1 12:00 -> landmark Jan 3 12:00.
+    # Day 1 (Jan 2 04:00, ends Jan 3 00:00 <= cutoff): complete, counts in landmark.
+    # Day 2 (Jan 3 04:00, ends Jan 4 00:00 > cutoff): incomplete morning-2 day, excluded from landmark but in 28d.
+    sbt = frame([
+        sbt_day(day=1, at=datetime(2020, 1, 2, 4), done=1,
+                SBT_delivery_2min_primary_time=datetime(2020, 1, 2, 10),
+                SBT_delivery_5min_secondary_time=datetime(2020, 1, 2, 10)),
+        sbt_day(day=2, at=datetime(2020, 1, 3, 4), done=0),
+        sbt_day(day=3, at=at(680), done=1),
+    ])
     row = rules.window_exposures(sbt, cohort("H1"), "SBT", P).row(0, named=True)
-    assert row["SBT_eligible_28d"] == 1
-    assert row["SBT_prop_final_2min_landmark"] == 1
-    assert row["SBT_prop_final_5min_landmark"] == 0
-    assert row["SBT_prop_final_5min_28d"] == 1
+    assert row["SBT_eligible_landmark"] == 1
+    assert row["SBT_eligible_28d"] == 2
+    assert row["SBT_prop_final_2min_landmark"] == 1.0
+
+    # Intubated Jan 1 00:00 -> landmark Jan 3 00:00. Day 1 ends exactly at cutoff; a switch 3 min before
+    # midnight confirms 2 min before cutoff but 5 min after cutoff.
+    midnight_cohort = cohort("H1").with_columns(intubation_time=pl.lit(datetime(2020, 1, 1, 0)))
+    near_end = frame([sbt_day(
+        day=1, at=datetime(2020, 1, 2, 4), done=1,
+        SBT_delivery_2min_primary_time=datetime(2020, 1, 2, 23, 57),
+        SBT_delivery_5min_secondary_time=datetime(2020, 1, 2, 23, 57),
+    )])
+    row2 = rules.window_exposures(near_end, midnight_cohort, "SBT", P).row(0, named=True)
+    assert row2["SBT_eligible_landmark"] == 1
+    assert row2["SBT_prop_final_2min_landmark"] == 1
+    assert row2["SBT_prop_final_5min_landmark"] == 0
+    assert row2["SBT_prop_final_5min_28d"] == 1
 
 
 def test_the_landmark_holds_in_the_summer_of_a_shifted_year():
     """The same 3 minutes in July 2150, where polars alone has no daylight saving time and would be an hour late."""
-    landmark = timedelta(hours=P("analysis_files.landmark_hours"))
-    intubation = pl.Series([datetime(2150, 7, 10, 16)], dtype=pl.Datetime("us", "UTC"))     # noon in New York
+    intubation = pl.Series([datetime(2150, 7, 10, 4)], dtype=pl.Datetime("us", "UTC"))     # midnight in New York (EDT, UTC-4)
     who = cohort("H1").with_columns(intubation.dt.convert_time_zone("America/New_York").alias("intubation_time_instant"))
-    switch = datetime(2150, 7, 10, 12) + landmark - timedelta(minutes=3)
-    row = rules.window_exposures(frame([sbt_day(at=switch, done=1)]), who, "SBT", P).row(0, named=True)
+    row_data = sbt_day(
+        day=1, at=datetime(2150, 7, 11, 4), done=1,
+        SBT_delivery_2min_primary_time=datetime(2150, 7, 11, 23, 57),
+        SBT_delivery_5min_secondary_time=datetime(2150, 7, 11, 23, 57),
+    )
+    row = rules.window_exposures(frame([row_data]), who, "SBT", P).row(0, named=True)
     assert (row["SBT_prop_final_2min_landmark"], row["SBT_prop_final_5min_landmark"]) == (1, 0)
 
 

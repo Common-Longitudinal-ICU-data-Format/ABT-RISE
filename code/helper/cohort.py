@@ -488,6 +488,15 @@ def local_death_time(patient: pl.DataFrame, timezone: str) -> pl.DataFrame:
     return patient.with_columns(instant(pl.col("death_dttm").cast(pl.Datetime("us")), timezone))
 
 
+# CLIF discharge_category closed dispositions (shared with analysis_files.py and first_extubation.py; Compass V10-11).
+CLOSED = {
+    "home", "skilled nursing facility (snf)", "expired", "acute inpatient rehab facility",
+    "hospice", "long term care hospital (ltach)", "acute care hospital", "group home",
+    "chemical dependency", "against medical advice (ama)", "assisted living", "other",
+    "psychiatric hospital", "shelter", "jail",
+}
+
+
 def discharged_to(category: str) -> pl.Expr:
     """The discharge category is this one, in any case. A category that is not charted is not."""
     return (pl.col("discharge_category").cast(pl.Utf8).str.to_lowercase() == category).fill_null(False)
@@ -528,13 +537,16 @@ def death_columns(cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
     """Needs death_dttm, discharge_dttm, discharge_category and intubation_time.
 
     died_or_hospice: died in hospital or discharged to hospice, at any time of the stay (rule 10).
+    Unclosed or missing discharge dispositions leave in-hospital vital status unknown (null), matching 28-day outcomes.
     """
+    closed = pl.col("discharge_category").cast(pl.String).str.to_lowercase().is_in(CLOSED).fill_null(False)
     expired, hospice = discharged_to(p("death.expired_category")), discharged_to(p("death.hospice_category"))
     died = pl.col("death_dttm")
+    in_hosp = in_hospital_death(p, "intubation_time")
     return cohort.with_columns(
-        (in_hospital_death(p, "intubation_time") | hospice).cast(pl.Int8).alias("died_or_hospice"),
+        pl.when(closed).then((in_hosp | hospice).cast(pl.Int8)).alias("died_or_hospice"),
         (expired | died.is_not_null()).cast(pl.Int8).alias("death_flag"),
-        in_hospital_death(p, "intubation_time").cast(pl.Int8).alias("death_in_hosp"),
+        pl.when(closed).then(in_hosp.cast(pl.Int8)).alias("death_in_hosp"),
         (hours(died - pl.col("intubation_time")) / 24).alias("days_to_death"),
     )
 
