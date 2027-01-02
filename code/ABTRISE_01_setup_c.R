@@ -144,7 +144,7 @@ for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2027-01-01-rules-10"
+SPEC_VERSION <- "2027-01-01-rules-11"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -1144,12 +1144,15 @@ cat("-- 2.10 Table 1: Analytic cohort characteristics\n")
 # Join episode-level eligibility summary from df_pp to df_hosp
 # any_SAT_eligible / any_SBT_eligible = TRUE if >= 1 eligible vent day
 # any_either_eligible = union of the two (SAT OR SBT eligible)
+# any_SAT_found / any_SBT_found = the signature found the trial on >= 1 eligible vent day, on the same days 1 to 28 (D-101)
 
 hosp_elig <- df_pp %>%
   group_by(hospitalization_id) %>%
   summarise(
     any_SAT_eligible    = any(SAT_eligible == 1, na.rm = TRUE),
     any_SBT_eligible    = any(SBT_eligible == 1, na.rm = TRUE),
+    any_SAT_found       = any(SAT_eligible == 1 & SAT_delivered_primary == 1, na.rm = TRUE),
+    any_SBT_found       = any(SBT_eligible == 1 & SBT_delivered_2min == 1, na.rm = TRUE),
     n_SAT_eligible_days = sum(SAT_eligible == 1, na.rm = TRUE),
     n_SBT_eligible_days = sum(SBT_eligible == 1, na.rm = TRUE),
     .groups = "drop"
@@ -1158,8 +1161,7 @@ hosp_elig <- df_pp %>%
 df_t1 <- df_hosp %>%
   left_join(hosp_elig, by = "hospitalization_id") %>%
   mutate(
-    any_SAT_eligible    = replace_na(any_SAT_eligible, FALSE),
-    any_SBT_eligible    = replace_na(any_SBT_eligible, FALSE),
+    across(c(any_SAT_eligible, any_SBT_eligible, any_SAT_found, any_SBT_found), ~ replace_na(.x, FALSE)),
     any_either_eligible = any_SAT_eligible | any_SBT_eligible
   )
 
@@ -1678,7 +1680,7 @@ t1_footnotes <- tibble(
     paste0("* Age < 65: ", n_u65,
            " (", round(n_u65/n_overall*100,1),
            "%) -- derived flag used in sensitivity analysis SA_age65"),
-    "* Sedation variables: proportion of algorithm-captured vent days (days 1-28) with agent delivered",
+    "* Sedation variables: proportion of the ventilator days of the episode with the agent on the day before",
     "* Continuous variables: median (IQR). Categorical: n (%)",
     paste0("* Site: ", site_id, " | Single hospital: ", single_hospital,
            " | Run date: ", format(Sys.Date(), "%Y-%m-%d"))
@@ -1741,23 +1743,36 @@ TABLE1_ROWS <- tribble(
   "In-hospital death, n (%)",                                                   "In-hospital death",                                            "Yes",      "death_in_hosp"
 )
 
-# Who the patients are. These are in the table for pooling only, with the names that File 2 gives the categories (D-95).
+# Who the patients are, and how they were sedated. These are in the table for pooling only, with the names that File 2
+# gives the categories (D-95, D-101).
 TABLE1_PEOPLE <- tribble(
-  ~variable,            ~kind,         ~column,
-  "Race",               "categorical", "race",
-  "Ethnicity",          "categorical", "ethnicity",
-  "Preferred language", "categorical", "language")
+  ~variable,                   ~kind,         ~column,
+  "Race",                      "categorical", "race",
+  "Ethnicity",                 "categorical", "ethnicity",
+  "Preferred language",        "categorical", "language",
+  "Body mass index",           "continuous",  "bmi",
+  "Mean RASS",                 "continuous",  "RASS_mean",
+  "Propofol (any day)",        "categorical", "propofol_any",
+  "Benzodiazepine (any day)",  "categorical", "benzodiazepine_any",
+  "Dexmedetomidine (any day)", "categorical", "dexmedetomidine_any",
+  "Ketamine (any day)",        "categorical", "ketamine_any",
+  "Opioid (any day)",          "categorical", "opioid_any")
+# The shares of ventilator days with each drug behind the rows "any day": above 0 for one of them is Yes.
+GIVEN_ANY_DAY <- list(propofol_any = "propofol_mean", benzodiazepine_any = c("midazolam_mean", "lorazepam_mean"),
+                      dexmedetomidine_any = "dexmedetomidine_mean", ketamine_any = "ketamine_mean",
+                      opioid_any = c("fentanyl_mean", "hydromorphone_mean", "morphine_mean"))
 
 # A flag becomes No and Yes, and sex Female and Male, so that every site has the same levels.
 t1_for_pooling <- function(d) {
   flags <- TABLE1_ROWS$column[which(TABLE1_ROWS$level == "Yes")]
+  for (drug in names(GIVEN_ANY_DAY)) d[[drug]] <- yes_no(rowSums(d[GIVEN_ANY_DAY[[drug]]] > 0, na.rm = TRUE) > 0)
   mutate(d, across(all_of(flags), yes_no), sex = factor(sex, levels = c("Female", "Male")))
 }
 t1_groups <- lapply(list(Overall = d_all, `SAT-Eligible` = d_sat, `SBT-Eligible` = d_sbt, `Either-Eligible` = d_either),
                     t1_for_pooling)
 # The eligible patients again, in two parts: the signature found the trial on at least one eligible day, or on none (D-99).
-t1_by_trial <- c(split_by_trial(t1_groups[["SAT-Eligible"]], "SAT_prop_final_primary", "SAT"),
-                 split_by_trial(t1_groups[["SBT-Eligible"]], "SBT_prop_final_2min", "SBT"))
+t1_by_trial <- c(split_by_trial(t1_groups[["SAT-Eligible"]], "any_SAT_found", "SAT"),
+                 split_by_trial(t1_groups[["SBT-Eligible"]], "any_SBT_found", "SBT"))
 t1_variables <- TABLE1_ROWS %>%
   transmute(variable, kind = if_else(is.na(level), "continuous", "categorical"), column) %>%
   distinct() %>%
@@ -1823,8 +1838,8 @@ cat("  Age-split Table 1 exported: <65 n=", n_overall_u65,
 variables_1b <- c("age", "female", "CCI", TIME_ZERO, ICU_INDICATORS)
 df_1b <- df_t1 %>% mutate(female = as.integer(tolower(sex) == "female"))
 table_1b <- bind_rows(
-  SAT = filter(df_1b, any_SAT_eligible) %>% compare_groups(.$SAT_prop_final_primary > 0, variables_1b),
-  SBT = filter(df_1b, any_SBT_eligible) %>% compare_groups(.$SBT_prop_final_2min > 0, variables_1b),
+  SAT = filter(df_1b, any_SAT_eligible) %>% compare_groups(.$any_SAT_found, variables_1b),
+  SBT = filter(df_1b, any_SBT_eligible) %>% compare_groups(.$any_SBT_found, variables_1b),
   .id = "trial"
 )
 export_csv(table_1b, "diagnostics", "table1b_delivered_vs_not_smd.csv")

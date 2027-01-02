@@ -56,8 +56,9 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 | `models/A2_confusion_matrix.csv`, `models/A2_sensitivity_confusion_matrix.csv` | The same for the site | Must equal the sum of the hospitals |
 | `models/A2_metrics.csv`, `models/A2_sensitivity_metrics.csv` | The agreement of the site, with bootstrap intervals | Check |
 | `models/A2_flowsheet_coverage.csv`, `models/A2_multiplicity_assessment.csv` | How often each hospital charts the flowsheet, and days with several entries | Check |
-| `models/A2_denominator_comparison.csv`, `models/A2_cohort_gate_sensitivity_wide.csv`, `models/A2_cohort_gate_sensitivity_delta.csv` | Agreement on other sets of days | Check |
-| `models/A2_age_stratified_metrics.csv`, `models/A2_age_stratified_confusion_matrix.csv` | Agreement by age group | Check |
+| `models/A2_denominator_comparison.csv` | Agreement on other sets of days | Check |
+| `models/A2_age_stratified_confusion_matrix.csv` | The four counts of the site by age group | Must equal the sum of the hospitals |
+| `models/A2_age_stratified_metrics.csv` | Agreement by age group | Check |
 | `figures/A2_SAT_boot_dist.csv`, `figures/A2_SBT_boot_dist.csv`, `figures/A2_sensitivity_boot_dist.csv`, `figures/A2_age_stratified_boot_dist.csv` | The bootstrap copies | Check |
 | `figures/A2_D4_kappa_by_ventday_data.csv`, `figures/A2_D4_kappa_by_ventday_age_stratified_data.csv` | Agreement by ventilator day | Check |
 
@@ -72,12 +73,13 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 | `A3_outcome_checks_coefs.csv`, `A4_deaths_only_coefs.csv`, `A5_mortality_deaths_only_coefs.csv`, `A5_mortality_anydeath_coefs.csv`, `A345_complete_case_coefs.csv`, `A345_episode_means_sensitivity_coefs.csv` | The checks of the outcome models | eTable 10 |
 | `A4_vfd_counts.csv`, `A5_los_counts.csv` | Patients in ranges of days, by the trials found | eTable 13 |
 | `A3_sensitivity_coefs.csv`, `A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv` | The definitions one analysis at a time; `sensitivity_definitions_all.csv` has them together | Check |
-| `A3_dt_patient_only_coefs.csv`, `A4_patient_only_coefs.csv`, `A5_patient_only_coefs.csv` | The models without the hospital | Check |
+| `A3_dt_patient_only_coefs.csv`, `A4_patient_only_coefs.csv`, `A5_patient_only_coefs.csv` | The models without the hospital | eTable 10 |
 | `A3_sensitivity_liberation_landmark.csv`, `A3_sensitivity_liberation_landmark_cif.csv`, `A4_sensitivity_mean_difference.csv`, `A4_multistate_probabilities.csv` | The sensitivities beyond the plan | Check |
 | `A3_fg_cumulative_incidence.csv`, `A3_dt_primary_re_variance.csv`, `A3_days_left_out.csv`, `A5_icu_los_overdispersion.csv` | Curves, variance between hospitals, days left out, and the fit of the ICU stay model | Check |
 | `A3_endings.csv` | How the ventilation ended, in the rows of the model. `outcome_counts/a3_endings.csv` has the whole cohort | Check |
 | `A4_vfd28_descriptive.csv`, `A4_mortality_ascertainment.csv` | Ventilator-free days by the trials found, and where the deaths come from | Check |
-| `SA_age65_A3_dt_coefs.csv`, `SA_age65_A3_cox_coefs.csv`, `SA_age65_A3_fg_coefs.csv`, `SA_age65_A3_fg_cumulative_incidence.csv`, `SA_age65_A4_coefs.csv`, `SA_age65_A5_coefs.csv` | The models by age group | Check |
+| `SA_age65_A3_dt_coefs.csv`, `SA_age65_A3_cox_coefs.csv`, `SA_age65_A3_fg_coefs.csv`, `SA_age65_A4_coefs.csv`, `SA_age65_A5_coefs.csv` | The models in patients younger than 65 years | eTable 10 |
+| `SA_age65_A3_fg_cumulative_incidence.csv` | The curves of these patients | Check |
 
 ### `A6_benchmark_outcomes/`: delivery between hospitals
 

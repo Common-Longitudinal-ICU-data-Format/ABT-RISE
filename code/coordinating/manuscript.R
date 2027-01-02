@@ -130,10 +130,7 @@ main_tables <- function(read) list(
 
 supplement_tables <- function(read, adjusted) list(
   "eTable 1" = function() eligibility_table(read("flow_pooled.csv")),
-  "eTable 2" = function() {
-    table1 <- read("table1_pooled.csv")
-    characteristics_table(table1, "All Characteristics of the Patients", every_line(table1), c(TABLE1_NOTES["overlap"]))
-  },
+  "eTable 2" = function() all_characteristics_table(read("table1_pooled.csv")),
   "eTable 3" = function() trial_found_table(read("table1_pooled.csv"), "SAT"),
   "eTable 4" = function() trial_found_table(read("table1_pooled.csv"), "SBT"),
   "eTable 5" = function() charted_years_table(read("flowsheet_years_pooled.csv"), read("agreement_pooled.csv")),

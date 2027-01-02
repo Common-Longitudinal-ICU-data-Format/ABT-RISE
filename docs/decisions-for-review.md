@@ -1,6 +1,6 @@
 # Decisions for review: what the code does, why, and who decided
 
-For the clinical collaborators, the data scientist and the statistician. This document lists every clinical decision in the code with its evidence, the recorded team meeting in which it was agreed, and its entry in the [decision log](DECISION_LOG.md). It describes the definitions version `2027-01-01-rules-10`.
+For the clinical collaborators, the data scientist and the statistician. This document lists every clinical decision in the code with its evidence, the recorded team meeting in which it was agreed, and its entry in the [decision log](DECISION_LOG.md). It describes the definitions version `2027-01-01-rules-11`.
 
 **What we ask you to decide or confirm**
 
@@ -303,6 +303,7 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 | Section 2.14 and item M12 | What changed before other sites run: small counts hidden, counts in ranges, one reference patient, the ICU stay from the landmark (D-93 to D-96) |
 | Sections 2.11 and 2.12 | What the reporting guidelines asked for (D-90), and the five new files for the coordinating center (D-91). No model changes |
 | Section 2.13 and item M11 | A draft of the coordinating center's script, in `code/coordinating/` (D-92). Every statistical choice in it is a draft default for you to confirm, change or replace |
+| Section 2.18 and [paper-items.md](paper-items.md) | Every table, figure and sensitivity analysis of the paper, and the questions about them (D-101, D-102) |
 | Section 5.1 | The 14 definitions S1 to S14. S3 is now "dexmedetomidine must stop". S8 has no model. S10 and S11 replace one PEEP sensitivity. S12, S13 and S14 are new |
 
 **What changed in the R files**
@@ -321,11 +322,11 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 
 **Mortality is a secondary outcome (D-89).** The models are unchanged: only labels and text change. [reporting.md](reporting.md) names the reporting guidelines and what is not yet in the code or the plan.
 
-**The coordinating center** must read `2027-01-01-rules-10` as the version, and `competing` in the cumulative incidence files. Two result files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`. Since D-90 every run writes `<site>_shared_files_manifest.csv`, the list of its shared files with the version and a checksum. Since D-91 five files hold what can be added up across sites: `diagnostics/table1_pooling.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A4_vfd_counts.csv` and `A5_los_counts.csv`.
+**The coordinating center** must read `2027-01-01-rules-11` as the version, and `competing` in the cumulative incidence files. Two result files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`. Since D-90 every run writes `<site>_shared_files_manifest.csv`, the list of its shared files with the version and a checksum. Since D-91 five files hold what can be added up across sites: `diagnostics/table1_pooling.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A4_vfd_counts.csv` and `A5_los_counts.csv`.
 
 ## 5. For a site that runs the code
 
-- Use a fresh clone and run from step 01. Files of an earlier version are refused. The version is `2027-01-01-rules-10`.
+- Use a fresh clone and run from step 01. Files of an earlier version are refused. The version is `2027-01-01-rules-11`.
 - The first files to look at are named in the README, and in section 3 above.
 - New count tables of 2027-01-01, all in `output/final_no_phi/`:
   - `dose_conversion_counts_<site>.csv` has two new columns, `n_rows_median_weight` and `n_hospitalizations_median_weight`: the doses converted with the median weight of the site (D-80).

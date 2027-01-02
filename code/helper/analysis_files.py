@@ -69,12 +69,12 @@ OTHER_UNKNOWN = ["SAT_elig_unknown_dex_off", "SAT_elig_unknown_5h", "SAT_elig_un
                  "SAT_elig_unknown_carry_6h", "SAT_elig_unknown_sedative", "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok",
                  "SBT_elig_unknown_paralytic_24h", "SBT_elig_unknown_night_peep5", "SBT_elig_unknown_added_up",
                  "SBT_elig_unknown_carry_6h", "SBT_elig_unknown_nee_01"]
-AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb"]
+AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb", "ketamine", "dexmedetomidine"]
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]
 PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "peep_prior", "NEE_prior": "nee_prior",
          "NEE_prior_mean": "nee_prior_mean", "NEE_prior_max": "nee_prior_max"}
 MEANS = {"SOFA_mean": "SOFA_prior", "FiO2_mean": "FiO2_prior", "PEEP_mean": "PEEP_prior", "NEE_mean": "NEE_prior",
-         "NEE_unknown_mean": "NEE_unknown_prior", "vaso_mean": "vaso_prior",
+         "NEE_unknown_mean": "NEE_unknown_prior", "vaso_mean": "vaso_prior", "RASS_mean": "RASS_prior",
          "sedation_mean": "sedation_prior", **{f"{a}_mean": f"{a}_prior_flag" for a in AGENTS}}
 AWAKENING = ["RASS_charted", "awakening_group", "awakening_4h", "time_to_RASS0_h", "RASS0_event", "time_to_reinit_h", "reinit_event"]
 HOSPITAL = ["hospital_id", "hospital_type", "location_type"]
@@ -124,6 +124,8 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
         # 1.18 gives a death on the same day priority. These two do not: Analysis 3 looks at the 48 hours after the extubation.
         pl.col("extubation_day", "died_today").fill_null(False).cast(pl.Int8),
         *(pl.col(source).alias(name) for name, source in PRIOR.items()),
+        # For the description of the patients only (D-101). A value off the scale is a charting error.
+        pl.when(pl.col("rass_prior").is_between(-5, 4)).then("rass_prior").alias("RASS_prior"),
         # A vasopressor ran at a dose that is not known: NEE_prior does not show it.
         pl.col("nee_unknown_prior").fill_null(False).cast(pl.Int8).alias("NEE_unknown_prior"),
         # A vasopressor at any charted row of the day before.
@@ -337,6 +339,7 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
             pl.when(level_name("language_category").is_in(["unknown", "unknown or nan"])).then(None)
             .when(level_name("language_category") == "english").then(pl.lit("english"))
             .when(pl.col("language_category").is_not_null()).then(pl.lit("other")).alias("language"),
+            "bmi",                                                                                # also description only (D-101)
             *proportions, *MEANS, *windows, "n_vent_days", "mv_count_in_whole_hospitalization", "mv_count_in_index_icu_stay",
             (pl.col("first_icu_los_hours") / 24).alias("ICU_LOS"),
             # From the landmark to the end of the first ICU stay, in days (D-94). Negative: the patient left it before.

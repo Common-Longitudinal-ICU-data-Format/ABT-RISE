@@ -392,15 +392,17 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   #            main analysis, which can flatter the agreement (Begg & Greenes 1983). The positive percent agreement
   #            is the same as in the main analysis: a day with a charted trial is always a charted day
   #   2S22/2S23: only hospital-years in which half of the hospitalizations have the trial charted, not 10% (D-100)
+  #   2S24/2S25: only patients ventilated for at least 24 hours (section 2.G of the plan, D-102)
   TRIALS <- list(
     SAT = list(run = site_has_flowsheet_sat, delivered = "SAT_delivered_primary", union = "2S3_screen_union_SAT", charted = "2S5_charted_days_SAT",
-               half = "2S22_half_charted_SAT"),
+               half = "2S22_half_charted_SAT", longer = "2S24_ventilated_24h_SAT"),
     SBT = list(run = site_has_flowsheet_sbt, delivered = "SBT_delivered_2min", union = "2S4_screen_union_SBT", charted = "2S6_charted_days_SBT",
-               half = "2S23_half_charted_SBT")
+               half = "2S23_half_charted_SBT", longer = "2S25_ventilated_24h_SBT")
   )
   TRIALS <- TRIALS[vapply(TRIALS, `[[`, logical(1), "run")]
   flowsheet_days <- lapply(setNames(nm = names(TRIALS)), function(trial) add_flowsheet_columns(documented_days[[trial]], trial))
 
+  ventilated_24h <- df_hosp$hospitalization_id[which(df_hosp$index_imv_hours >= 24)]
   for (trial in names(TRIALS)) {
     df_fs <- flowsheet_days[[trial]]
     run <- TRIALS[[trial]]
@@ -408,9 +410,10 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     sens_list[[run$union]] <- run_a2_analysis(trial, paste0(trial, "_screen_union"), run$delivered, eligible, run$union, df_fs)
     sens_list[[run$charted]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$charted,
                                                 df_fs[df_fs[[paste0(trial, "_delivery_charted")]], ])
-    half_charted <- in_documented_years(df_pp, trial, min_pct = 50)
-    if (any(half_charted[[eligible]] == 1)) {
-      sens_list[[run$half]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$half, half_charted)
+    fewer_days <- setNames(list(in_documented_years(df_pp, trial, min_pct = 50), filter(df_fs, hospitalization_id %in% ventilated_24h)),
+                           c(run$half, run$longer))
+    for (label in names(fewer_days)) if (any(fewer_days[[label]][[eligible]] == 1)) {
+      sens_list[[label]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, label, fewer_days[[label]])
     }
   }
 
@@ -425,7 +428,7 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   a2_by_hospital <- purrr::map_dfr(c(main_list, sens_list), ~ .x$by_hospital)
   
   # ---------------------------------------------------------------------------
-  # 2.4 FLOWSHEET COVERAGE, 2.M SEVERAL DELIVERIES A DAY, 2.G VENTILATED >= 24 H
+  # 2.4 FLOWSHEET COVERAGE, 2.M SEVERAL DELIVERIES A DAY
   # ---------------------------------------------------------------------------
 
   # Coverage is about every ventilator day, also in the hospital-years that Analysis 2 leaves out.
@@ -433,21 +436,6 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
              "A2_criterion/models", "A2_flowsheet_coverage.csv")
   export_csv(bind_rows(lapply(names(TRIALS), function(trial) multiplicity(flowsheet_days[[trial]], trial, TRIALS[[trial]]$delivered))),
              "A2_criterion/models", "A2_multiplicity_assessment.csv")
-
-  # Point estimates only: all patients against those ventilated for at least 24 h.
-  ventilated_24h <- df_hosp$hospitalization_id[which(df_hosp$index_imv_hours >= 24)]
-  metrics_of <- function(days, trial) {
-    eligible <- days[which(days[[paste0(trial, "_eligible")]] == 1), ]
-    unlist(compute_a2_metrics(eligible[[paste0("flowsheet_", trial)]], eligible[[TRIALS[[trial]]$delivered]]))
-  }
-  gate <- bind_rows(lapply(names(TRIALS), function(trial) {
-    everyone <- metrics_of(flowsheet_days[[trial]], trial)
-    longer   <- metrics_of(filter(flowsheet_days[[trial]], hospitalization_id %in% ventilated_24h), trial)
-    tibble(trial = trial, metric = names(everyone), all_patients = everyone, ventilated_24h = longer)
-  }))
-  export_csv(gate, "A2_criterion/models", "A2_cohort_gate_sensitivity_wide.csv")
-  export_csv(transmute(gate, trial, metric, delta = ventilated_24h - all_patients),
-             "A2_criterion/models", "A2_cohort_gate_sensitivity_delta.csv")
 
   # ---------------------------------------------------------------------------
   # 2.A AGE-STRATIFIED CRITERION VALIDITY
@@ -478,6 +466,7 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
       a2_age_results <- purrr::map_dfr(age_list, ~ .x$metrics)
       a2_age_cm      <- purrr::map_dfr(age_list, ~ .x$confusion)
       a2_age_boot    <- purrr::map_dfr(age_list, ~ .x$boot_dist)
+      a2_by_hospital <- bind_rows(a2_by_hospital, purrr::map_dfr(age_list, ~ .x$by_hospital))   # the coordinating center pools them too (D-102)
     }
     
     cat("  Age-stratified analyses complete.\n\n")

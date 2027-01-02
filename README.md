@@ -7,7 +7,7 @@ Awakening & Breathing Trial Rule-based ICU Signature from EHR. A federated study
 
 Status: the code is tested on made-up and synthetic data. No model has been fitted on the data of a site yet.
 
-Definitions version: `2027-01-01-rules-10`. See [When the version changes](#when-the-version-changes).
+Definitions version: `2027-01-01-rules-11`. See [When the version changes](#when-the-version-changes).
 
 ## What to read first
 
@@ -44,6 +44,7 @@ The paper validates this EHR signature and moves away from the human flowsheet a
 |---|---|
 | [Outcome definitions](docs/outcomes.md) | How survival, ventilator-free days, the outcome of Analysis 3 and the sensitivity definitions S1 to S14 are calculated, and what the outcome models are for |
 | [Reporting](docs/reporting.md) | What kind of study this is and what it claims, the reporting guidelines the paper follows, where the code produces what each section of the paper reports, and what is not yet in the code or the plan |
+| [Items of the paper](docs/paper-items.md) | Each table, figure and sensitivity analysis of the paper: what makes it, where it is printed, and the open questions |
 | [Decisions for review](docs/decisions-for-review.md) | **Start here to review.** Each clinical decision with its evidence and the team meeting that agreed it, what the PI decided alone, and what each reviewer should check |
 | [Decision log](docs/DECISION_LOG.md) | Every decision of the study, and every departure from the analysis plan, with its reason |
 | [Variable crosswalk](docs/variable_crosswalk.csv) | Each variable of the analysis plan, its column and the line of code that makes it |
@@ -398,7 +399,7 @@ Look through `output/final_no_phi_second_round/` and send it. It holds one small
 
 ## When the version changes
 
-The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-10`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
+The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-11`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
 
 When the coordinating center announces a new version:
 

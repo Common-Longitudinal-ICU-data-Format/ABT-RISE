@@ -14,7 +14,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 | 4 | The rest of **part B**: the rules document of 2026-12-23 and the PI decisions of 2026-12-31 | 22 of its 28 | about 3,400 words | Merged: pull request 7, commit `4959b92` |
 | 5 | The rest of **part A**: drug rules, VFD-28 and local time | 21 of its 22 | about 2,500 words | Merged: pull request 6, commit `2e8538f` |
 
-- **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-01-rules-10`, and every file must be made again ([section 3](#3-what-to-rerun)).
+- **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-01-rules-11`, and every file must be made again ([section 3](#3-what-to-rerun)).
 - **Part A** (22 entries, about 2,700 words) is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** (28 entries, about 4,300 words) up to P2 is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
 - **Names of today.** Every function, file, setting, column and test named here exists under that name at commit `1641fab`, also in parts A and B. Where part C renamed or removed one, the entry gives the name of today or says that it is gone. At that commit all 537 Python tests pass. C12 to C15 came after that commit, and with them the suite has 546 tests. They read made-up patients only and take under a minute.
@@ -132,6 +132,7 @@ R, V and S are the numbers of the work list for the rules document. P1 to P3 are
 | C15 | File 1 says which started SBTs the end of the ventilation cut short, for the known-effect test in R | column (added) | D-85, D-87 |
 | C16 | A last step makes the folder to share and hides small counts. All steps write to `output/intermediate_phi/results/` | output | D-93 |
 | C17 | File 2 has the ICU stay after the landmark, and race, ethnicity and language for the description of the patients | columns (added) | D-94, D-95 |
+| C18 | File 1 and File 2 have the body mass index, the RASS, ketamine and dexmedetomidine for the description of the patients | columns (added) | D-101 |
 
 D-86 fixes the bounds of a later check of the median weight. It is not coded, so it has no entry (section 9, point 3). D-87 is a proposed addition to the outcome analysis in R, for the statistician's review: C15 is its Python part. D-88, the episode models from the landmark, and D-89, mortality as a secondary outcome and the reporting guidelines, change no Python code. D-88 reads the `*_landmark` columns that File 2 has since A13. [changes-r.md](changes-r.md), section 2.10, has all three. D-90 and D-91 change the R output only: sections 2.11 and 2.12 there.
 
@@ -167,7 +168,7 @@ New since `0882f68`: the step `02b_sofa.py`, and the modules `comorbidity.py`, `
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-10`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-11`: never pool results of two versions.
 
 - Every step, and R, stops when one of its input files has another version (`versions.py`). So after a change of version, a run that starts later than step 01 stops with an error.
 - Part A: step 01 reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
@@ -284,6 +285,7 @@ Part A:
 | `CCI` | integer | More spellings of the ICD format are recognized | values, A18 |
 | `discharge_category` | text | Now in lower case | values, A18 |
 | `SAT_prop_final_primary`, `SAT_prop_final_modified`, `SBT_prop_final_2min`, `SBT_prop_final_5min`, `n_vent_days` | number | Follow File 1 | values |
+| `bmi`, `RASS_mean`, `ketamine_mean`, `dexmedetomidine_mean` | number | The last weight and height of the hospitalization, and means of File 1 columns over the ventilator days. For Table 1 only | new |
 | `SOFA_mean`, `FiO2_mean`, `PEEP_mean`, `NEE_mean`, `sedation_mean`, `propofol_mean`, `fentanyl_mean`, `hydromorphone_mean`, `morphine_mean`, `lorazepam_mean`, `midazolam_mean`, `nmb_mean` | number | Means of the File 1 columns over the ventilator days. They follow File 1 | values |
 
 `death_flag` and `days_to_death` still hold the record as charted, also when it is impossible. Use the linked columns for analysis.
@@ -1135,7 +1137,14 @@ No Python change. Python still writes `SAT_delivered_or_extubated` and its propo
 ### C17. New columns of File 2
 
 - **Now:** `ICU_LOS_after_landmark`, in days, negative for a patient who left the first ICU before the landmark (D-94). `race`, `ethnicity` and `language` with one name per category in CLIF 2.1 and 3.0 (D-95). No model reads the last three. `age` is in completed years, as CLIF defines it: a patient charted as 65.9 is 65.
-- **Test:** the last two tests of `tests/test_analysis_files.py`.
+- **Test:** `tests/test_analysis_files.py`.
+
+### C18. Columns for Table 1
+
+- **Now:** File 1 has `RASS_prior`, the median RASS of the day before, without values outside -5 to 4, and `ketamine_prior_flag` and `dexmedetomidine_prior_flag`. File 2 has `RASS_mean`, `ketamine_mean`, `dexmedetomidine_mean` and `bmi`, from the last weight and height of the hospitalization. No model reads them.
+- **Why:** the first draft of the paper has them in Table 1 (D-101).
+- **Where:** `analysis_files.py`: `AGENTS`, `file1` and `file2`.
+- **Test:** `tests/test_analysis_files.py`.
 
 ### Small changes of part C without a decision
 

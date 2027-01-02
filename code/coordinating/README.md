@@ -138,7 +138,7 @@ The script pools the log of each SAT and SBT ratio (odds ratio, hazard ratio, su
 13. `EXPECTED_DEFINITIONS_VERSION <- "this checkout"` and `POOL_OTHER_VERSIONS <- FALSE`: the sites must have run the definitions version of the checkout that holds this script (`config/abtrise_params.yaml`). A site with another version, with none, or with a run that was not complete is set aside. CLIF-HROHCA stops when the versions differ; here the other sites are still pooled. `NULL` expects the version of more than half of the sites and stops when there is none.
 14. `ACCEPTED_CHECKSUMS <- character(0)`: a file is used only when its checksum is the one in the site's manifest. Two sites with the same expected files are both set aside.
 15. `PRIMARY_MODELS` and `SECONDARY_MODELS`: the discrete-time and Fine-Gray models of Analysis 3, ventilator-free days among survivors and ICU stay are primary; the Cox model, alive at 28 days and mortality are secondary (D-89). The landmark models are pooled in their own file: whether they become the main episode analysis is the statistician's decision (D-88).
-16. Which models are pooled at all (`MODEL_FILES`): the main models, the four other rules for the end of ventilation, the other definitions of death, complete rows and episode means. Only SAT and SBT terms are pooled, not covariates. The one exception is Analysis 6, where the covariates are the question: which patients get a trial. Its coefficients are pooled one by one, without the Bayesian sensitivity (D-99).
+16. Which models are pooled at all (`MODEL_FILES`): the main models, the four other rules for the end of ventilation, the other definitions of death, complete rows, episode means, patients younger than 65 years, and the models without a term for the hospital (D-102). Only SAT and SBT terms are pooled, not covariates. The one exception is Analysis 6, where the covariates are the question: which patients get a trial. Its coefficients are pooled one by one, without the Bayesian sensitivity (D-99).
 17. The label "Rate ratio" for the negative binomial models of ventilator-free days and ICU stay. For the zero-truncated model it is the ratio of the means before truncation.
 18. No correction for the number of models and definitions.
 19. A site's numbers must be on the right scale: `log_estimate` is the log of `estimate`, and the limits span at least 1.9 standard errors on each side. A row that fails is "not usable". There is no upper limit, because after Rubin's rules with few copies the factor can be large.
@@ -207,10 +207,10 @@ It makes two folders inside the first one. They need the packages `flextable` an
 | Table 3 | The outcomes of patients with and without a trial found |
 | Figure 1 | Flow of hospitalizations and ventilator days |
 | Figure 2 | Delivery in each hospital, adjusted for case mix when the second round is given |
-| eTables 1 and 2 | Why a day is not eligible; every line of Table 1 |
+| eTables 1 and 2 | Why a day is not eligible; every line of Table 1, and the patients without a value |
 | eTables 3 and 4 | Patients eligible for an SAT or an SBT, with and without a trial found |
 | eTables 5 and 6 | The hospital-years that chart the trial, beside the others; every measure of agreement |
-| eTables 7 and 8 | Agreement and delivery under each definition of the trials |
+| eTables 7 and 8 | Agreement and delivery under each definition of the trials; agreement by age and after 24 hours of ventilation |
 | eTables 9 and 10 | The known-effect test and the models from 48 hours; the checks of the outcome models |
 | eTables 11 to 13 | Heterogeneity; each site left out in turn; quartiles of ventilator-free days and ICU stay |
 | eFigure 1 | Agreement with the flowsheet in each hospital |
@@ -218,7 +218,7 @@ It makes two folders inside the first one. They need the packages `flextable` an
 | The next eFigures | One outcome each, under every definition of the trials |
 | The last eFigures | One primary outcome and trial each, site by site |
 
-**Only these two folders may leave the coordinating center.** A count of 1 to 10 is printed as "<11", and a number that would give it back as "NR" (D-98). Sites and hospitals are numbered. `site_numbers.csv`, which names the sites, stays with the pooled results. Look through both folders before you send them.
+**Only these two folders may leave the coordinating center.** A count of 1 to 10 is printed as "<11", and a number that would give it back as "NR" (D-98), also in the checks of eTable 10 and the age groups of eTable 7. Sites and hospitals are numbered. `site_numbers.csv`, which names the sites, stays with the pooled results. Look through both folders before you send them.
 
 Figure 1 and eTable 1 count every ventilator day. All analyses, and so every other item, use ventilator days 1 to 28. The items say so. When the two numbers of eligible days differ by 1 to 10, the script prints `LOOK`: leave one of them out.
 
@@ -244,7 +244,6 @@ An item that cannot be made is named with the reason, and the script then ends w
 ## Not built yet
 
 - **The pooled cumulative incidence of extubation.** The sites' curves step at their own days, start at zero, where the complementary log-log scale has no value, and would need one pooled model for each day with a standard error carried to that scale. That is not simple, so it is left out for now.
-- The pooled age-under-65 models and the models without a hospital term.
 - Analysis 6: the pooled hospital models and their figures.
 - A negative control outcome: the statistician decides.
 

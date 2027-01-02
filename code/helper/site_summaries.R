@@ -67,10 +67,9 @@ table1_pooling <- function(groups, variables) {
 }
 
 # The eligible patients of one trial in two groups, which add up to all of them: the signature found the trial on at least
-# one eligible day, or on none. `share` names the column with the share of eligible days that had the trial.
-split_by_trial <- function(eligible, share, trial) {
-  found <- coalesce(eligible[[share]], 0) > 0
-  setNames(list(eligible[found, ], eligible[!found, ]), paste0(trial, c("-Found", "-Not found")))
+# one eligible day, or on none. `found` names the column that is TRUE for the patients whose trial was found.
+split_by_trial <- function(eligible, found, trial) {
+  setNames(split(eligible, factor(eligible[[found]], levels = c(TRUE, FALSE))), paste0(trial, c("-Found", "-Not found")))
 }
 
 # ---- Table 1 in ranges -----------------------------------------------------------------
@@ -88,6 +87,7 @@ TABLE1_GRIDS <- list(
   "Morphine (proportion of vent days)" = SHARE_OF_DAYS, "Neuromuscular blockade (proportion of vent days)" = SHARE_OF_DAYS,
   "SAT delivery (primary, proportion of eligible days)" = SHARE_OF_DAYS, "SBT initiation (2 min, primary, proportion of eligible days)" = SHARE_OF_DAYS,
   "SBT of at least 30 min (proportion of eligible days)" = SHARE_OF_DAYS,
+  "Body mass index" = range_grid("continuous", c(0, 12:70)), "Mean RASS" = range_grid("continuous", seq(-5, 3.75, 0.25), end = 4),
   "Index ICU admission LOS (days)" = range_grid("continuous", seq(0, 30, 0.5)), "Ventilator-free days at 28d" = range_grid("continuous", c(0, 0.001, 1:27), end = 28))
 
 # One row per number of Table 1, group and range (D-95). groups and variables are those of table1_pooling().

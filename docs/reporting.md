@@ -23,11 +23,13 @@ The paper says these six things in plain words:
 5. The signature does not say whether a trial was passed, or what was done after it.
 6. Local charting and workflow limit how far the results generalize.
 
+[paper-items.md](paper-items.md) follows every table, figure and sensitivity analysis from the site to the page, and lists the open questions.
+
 ## 2. The reporting guidelines
 
 | Guideline | What it covers | Part | Role |
 |---|---|---|---|
-| STROBE for cohort studies (von Elm 2007, PMID 18064739) | Observational cohort studies | The whole paper | Main |
+| STROBE for cohort studies (von Elm 2007, PMID 17941714) | Observational cohort studies | The whole paper | Main |
 | RECORD (Benchimol 2015, PMID 26440803) | The extension of STROBE for routinely collected health data | The whole paper | Main, with STROBE |
 | STARD 2015 (Bossuyt 2015, PMID 26511519) | Studies of diagnostic accuracy | Part A, Analysis 2 | For part A. The flowsheet is an imperfect reference standard, not a gold standard |
 | TRIPOD-Cluster (Debray 2023, PMID 36750236) | Prediction models in clustered data | Results by hospital | By analogy: its clustered-data items only. The study has no prediction model, so TRIPOD does not apply as such |
@@ -47,7 +49,7 @@ All files are in `output/intermediate_phi/results/` at the site. `output/final_n
 | Methods: data cleaning | Values outside the CLIF ranges, and rows without a time | RECORD 12.2 | `docs/DECISION_LOG.md` (D-09, D-64), `data_checks/data_element_audit_<site>.csv` |
 | Methods: the models | What each model was: its outcome, exposures, covariates, rows and hospitals | STROBE 12 | `diagnostics/model_specs_a345.csv` |
 | Methods: how the sites are combined | The checks of the site folders, the pooling model, the heterogeneity between sites, and which sites and models are behind each pooled number | STROBE 12. No guideline covers federated pooling | `code/coordinating/README.md` (D-92, a draft). From the coordinating center's run: `methods_as_run.txt` and `disposition.csv` |
-| Methods and Results: missing data | How much is missing, in the full cohort and in each analysis | STROBE 12(c) and 14(b) | `diagnostics/missingness_full_cohort.csv`, `diagnostics/missingness_analytic.csv`, `diagnostics/missingness_analysis_level_summary.csv` |
+| Methods and Results: missing data | How much is missing, in the full cohort and in each analysis | STROBE 12(c) and 14(b) | eTable 2 counts the patients without a value for each line of Table 1. At the site: `diagnostics/missingness_full_cohort.csv`, `diagnostics/missingness_analytic.csv`, `diagnostics/missingness_analysis_level_summary.csv` |
 | Results: participants | The numbers at each step, with the reasons, and the flow diagrams | STROBE 13; RECORD 13.1; STARD 19 for part A | Figure 1 and eTable 1 of the paper. At the site, in `flow_diagrams/`: `consort_cohort_<site>.json/.png`, `consort_vent_days_<site>.*`, `consort_sat_days_<site>.*`, `consort_sbt_days_<site>.*`. Also `diagnostics/exclusion_waterfall.csv`, `diagnostics/exclusion_waterfall_a345.csv`, `diagnostics/fig_consort_file1.png`, `diagnostics/fig_consort_file2.png` |
 | Methods and Results: days with an eligibility that is not known | How such days are handled, and how many there are | STARD 15 | `flow_diagrams/consort_sat_days_<site>.*`, `flow_diagrams/consort_sbt_days_<site>.*` |
 | Results: the patients | Table 1, and the patients with and without a trial found (eTables 2 to 4) | STROBE 14(a); STARD 20 for part A | `diagnostics/table1_cohort_characteristics.csv`. For the pooled table: `diagnostics/table1_pooling.csv` (D-91) and `diagnostics/table1_ranges.csv` (D-95) |
@@ -97,6 +99,8 @@ The analysis plan is version 8 of 2026-12-08. "Added" means added after it, with
 | Analysis 2: agreement with the flowsheet, main definitions | Plan | 2026-12-08 | D-47 |
 | Analysis 2: its sensitivities 2S3 to 2S6, and flowsheet coverage | Plan, written into the scripts later | 2026-12-31 | D-54 |
 | Analysis 2: one line for each other definition of the trials (2S1, 2S2, 2S7 to 2S21) | As the definition, below | | |
+| Analysis 2: patients ventilated for at least 24 hours (2S24, 2S25), and by age group | Plan. Pooled by hospital later | 2027-01-01 | D-102 |
+| Analyses 3 to 5: patients younger than 65 years, and models without the hospital | Plan. Pooled later | 2027-01-01 | D-102 |
 | Analysis 3: discrete-time, Cox and Fine-Gray models | Plan | 2026-12-08 | D-47, D-53 |
 | Analysis 3: which extubation counts (death or hospice within 48 hours), and the competing events | Added: the plan marked its 12-hour rule as interim | 2027-01-01 | D-73 |
 | Analysis 3: four checks of that outcome | Added | 2027-01-01 | D-74 |
@@ -126,4 +130,5 @@ The analysis plan is version 8 of 2026-12-08. "Added" means added after it, with
 | F1 score of the agreement | Added, from the first draft of the paper | 2027-01-01 | D-99 |
 | Agreement: a charted delivery field is needed, the 50% sensitivity (2S22, 2S23), and the further measures | Added | 2027-01-01 | D-100 |
 | The hospitals of all sites compared in a second round | Added, after the CLIF proning study | 2027-01-01 | D-97 |
+| Table 1: body mass index, RASS, sedatives and opioids | Added, from the first draft of the paper | 2027-01-01 | D-101 |
 | One reference patient for Analysis 6 at every site | Changed: the plan has the site medians as an interim rule | 2027-01-01 | D-96 |
