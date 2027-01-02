@@ -1,14 +1,14 @@
 # Numbers that a site shares so that the coordinating center can add the sites up (D-91).
 # ABTRISE_01_setup_c.R loads this file. tests/test_site_summaries.R checks it.
 #
-# Two things could not be combined from what a site shared before:
+# Three things could not be combined from what a site shared before:
 #   - Table 1. It is text: "median (IQR)" and "n (%)". Medians and quartiles of several sites cannot be pooled.
-#     Counts, means and standard deviations can. table1_pooling() gives them.
+#     Counts, means and standard deviations can. table1_pooling() gives them, and table1_ranges() the number of patients
+#     in each range, from which the median and the quartiles of all patients follow.
 #   - Delivery by hospital. The counts were there for some definitions of the trials only.
 #     delivery_counts_by_hospital() gives them for every definition, each on its own eligible days.
 #
-# Both tables hold counts and summaries. No row describes one patient. A small hospital or a rare category
-# can still give a small count: check the files before they leave the site (README).
+# The tables hold counts and summaries. No row describes one patient. Step 07 hides small counts before they leave the site.
 
 # ---- Table 1 in numbers ----------------------------------------------------------------
 # A 0/1 flag as No and Yes. Both levels then have a row at every site, also where nobody has one of them.
@@ -64,6 +64,35 @@ table1_pooling <- function(groups, variables) {
     arrange(rows, match(level, unique(level)))
   }
   bind_rows(lapply(seq_len(nrow(variables)), one_variable))
+}
+
+# ---- Table 1 in ranges -----------------------------------------------------------------
+# The ranges of every number of Table 1, by its name in the table (TABLE1_ROWS in ABTRISE_01_setup_c.R). A share has a range
+# of its own for 0, which many patients have.
+SHARE_OF_DAYS <- range_grid("continuous", c(0, 0.001, seq(0.05, 0.95, 0.05)), end = 1)
+COUNT_OF_DAYS <- range_grid("whole", 0:31)
+TABLE1_GRIDS <- list(
+  "Age" = range_grid("whole", 18:90), "Charlson Comorbidity Index" = range_grid("whole", 0:20), "Mean SOFA score" = range_grid("continuous", seq(0, 24, 0.5), end = 24),
+  "Mean FiO2" = range_grid("continuous", seq(0.2, 0.98, 0.02), end = 1), "Mean PEEP (cmH2O)" = range_grid("continuous", seq(0, 25, 0.5)),
+  "Vent days (index episode)" = COUNT_OF_DAYS, "Ventilation episodes (index ICU stay)" = range_grid("whole", 0:6), "Ventilation episodes (whole hospitalization)" = range_grid("whole", 0:6),
+  "SAT-eligible days" = COUNT_OF_DAYS, "SBT-eligible days" = COUNT_OF_DAYS,
+  "Any sedation (proportion of vent days)" = SHARE_OF_DAYS, "Propofol (proportion of vent days)" = SHARE_OF_DAYS, "Midazolam (proportion of vent days)" = SHARE_OF_DAYS,
+  "Lorazepam (proportion of vent days)" = SHARE_OF_DAYS, "Fentanyl (proportion of vent days)" = SHARE_OF_DAYS, "Hydromorphone (proportion of vent days)" = SHARE_OF_DAYS,
+  "Morphine (proportion of vent days)" = SHARE_OF_DAYS, "Neuromuscular blockade (proportion of vent days)" = SHARE_OF_DAYS,
+  "SAT delivery (primary, proportion of eligible days)" = SHARE_OF_DAYS, "SBT initiation (2 min, primary, proportion of eligible days)" = SHARE_OF_DAYS,
+  "SBT of at least 30 min (proportion of eligible days)" = SHARE_OF_DAYS,
+  "Index ICU admission LOS (days)" = range_grid("continuous", seq(0, 30, 0.5)), "Ventilator-free days at 28d" = range_grid("continuous", 0:27, end = 28))
+
+# One row per number of Table 1, group and range (D-95). groups and variables are those of table1_pooling().
+table1_ranges <- function(groups, variables, grids = TABLE1_GRIDS) {
+  numbers <- variables[variables$kind == "continuous", ]
+  absent <- setdiff(numbers$variable, names(grids))
+  if (length(absent) > 0) stop("TABLE1_GRIDS has no ranges for: ", paste(absent, collapse = ", "))
+  one <- function(i, group) {
+    grid <- grids[[numbers$variable[i]]]
+    data.frame(variable = numbers$variable[i], group = group, scale = grid$scale[1], count_in_ranges(groups[[group]][[numbers$column[i]]], grid))
+  }
+  bind_rows(lapply(seq_len(nrow(numbers)), function(i) bind_rows(lapply(names(groups), function(group) one(i, group)))))
 }
 
 # ---- delivery by hospital, for every definition of the trials ---------------------------------

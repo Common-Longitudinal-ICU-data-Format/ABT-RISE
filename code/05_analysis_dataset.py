@@ -15,15 +15,15 @@ def _():
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
     from helper import first_extubation, reports, sofa, versions
-    from helper.params import ROOT, load_params, load_site_config
+    from helper.params import RESULTS, ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
-    SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
+    SITE, PHI = cfg["site_name"], ROOT / "output_phi"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
     return (
         P,
         PHI,
-        SHARE,
+        RESULTS,
         SITE,
         cfg,
         cohort_rules,
@@ -65,7 +65,7 @@ def _(P, PHI, cohort, pl, rules, sofa, wide):
 
 
 @app.cell
-def _(P, PHI, SHARE, SITE, cohort, cohort_rules, first_extubation, pl, rules, sbt_days):
+def _(P, PHI, RESULTS, SITE, cohort, cohort_rules, first_extubation, pl, rules, sbt_days):
     # Final liberation and recurrent IMV transitions through day 28 (2.12).
     if "intubation_time_instant" not in cohort.columns:
         raise ValueError("Rebuild from step 01 to retain time zones for elapsed VFD-28")
@@ -90,7 +90,7 @@ def _(P, PHI, SHARE, SITE, cohort, cohort_rules, first_extubation, pl, rules, sb
         "a3_reintubation": first_extubation.reintubation_table(_clock, _groups, _episodes, P),
         "a3_trials_followed": first_extubation.trials_followed(cohort, sbt_days, P)}
     for _name, _table in _tables.items():
-        _table.select(pl.lit(SITE).alias("site"), pl.all()).write_csv(SHARE / f"{_name}_{SITE}.csv")
+        _table.select(pl.lit(SITE).alias("site"), pl.all()).write_csv(RESULTS / f"{_name}_{SITE}.csv")
         with pl.Config(tbl_rows=40, fmt_str_lengths=60):
             print(_name, _table)
     if _open := rules.without_an_outcome(cohort):
@@ -113,20 +113,20 @@ def _(P, PHI, cohort, first, outcome, pl, rules, sat_days, sbt_days, versions):
 
 
 @app.cell
-def _(SHARE, SITE, cohort, pl, reports, sat_days, sbt_days):
+def _(RESULTS, SITE, cohort, pl, reports, sat_days, sbt_days):
     # Shared, counts only: trials, extubations and deaths before a patient was first eligible (D-68)
     _before = pl.concat([reports.before_eligibility(sat_days, cohort, "sat"), reports.before_eligibility(sbt_days, cohort, "sbt")])
-    _before.write_csv(SHARE / f"before_eligibility_{SITE}.csv")
+    _before.write_csv(RESULTS / f"before_eligibility_{SITE}.csv")
     with pl.Config(tbl_rows=40, fmt_str_lengths=80):
         print(_before)
     return
 
 
 @app.cell
-def _(SHARE, SITE, file1, file2, pl, rules):
+def _(RESULTS, SITE, file1, file2, pl, rules):
     # Shared: counts only. Every column, its type and how often it is empty.
     _summary = rules.column_summary({"file1": file1, "file2": file2})
-    _summary.write_csv(SHARE / f"analysis_files_columns_{SITE}.csv")
+    _summary.write_csv(RESULTS / f"analysis_files_columns_{SITE}.csv")
     with pl.Config(tbl_rows=120, fmt_str_lengths=40):
         print(_summary.filter(pl.col("n_missing") > 0))
     return

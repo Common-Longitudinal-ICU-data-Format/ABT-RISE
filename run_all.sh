@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ABT-RISE pipeline runner (macOS/Linux)
 #
-# Runs 6 Python steps then the R orchestrator. Tees everything to
+# Runs 6 Python steps, the R scripts, and the step that makes the folder to share. Tees everything to
 # run_log_YYYYMMDD_HHMM.log at the repo root. Skips R gracefully and
 # prints RStudio fallback instructions if Rscript is not on PATH.
 #
@@ -59,7 +59,7 @@ echo
 FAILED=0
 PASSED=0
 STEP=0
-TOTAL=7
+TOTAL=8
 
 RED=$'\033[1;31m'
 RESET=$'\033[0m'
@@ -94,6 +94,7 @@ run_step "05 Analysis dataset"   uv run python code/05_analysis_dataset.py
 if [ "$R_AVAILABLE" -eq 1 ]; then
   run_step "06 R analysis (ABTRISE_run_all.R)" \
     Rscript --vanilla code/ABTRISE_run_all.R
+  run_step "07 Folder to share"  uv run python code/07_share.py
 else
   STEP=$((STEP + 1))
   echo "[$STEP/$TOTAL] R analysis"
@@ -104,6 +105,7 @@ else
   echo "    1. Start a new R session in RStudio."
   echo "    2. Run:  setwd(\"$PROJECT_ROOT\")"
   echo "    3. Run:  source(\"code/ABTRISE_run_all.R\")"
+  echo "    4. Then, in this terminal:  uv run python code/07_share.py   (makes output_to_share/)"
   echo
   echo "  That single source() will run all four analysis scripts in order:"
   echo "    - code/ABTRISE_01_setup_c.R          (auto-sourced by the next three)"

@@ -355,7 +355,7 @@ vfd_percentiles <- df_a4 %>%
   reframe(percentile = 1:99, vfd_value = quantile(VFD_28, probs = (1:99) / 100))
 
 # The same patients and groups, counted by whole day. Counts of all sites can be added up, and percentiles cannot.
-vfd_counts <- counts_by_value(df_a4, "VFD_28", "delivery_group")
+vfd_counts <- counts_by_group(df_a4, "VFD_28", "delivery_group", VFD_DAYS)
 
 # --- 4.4 Figure ---------------------------------------------------------------
 
@@ -495,11 +495,10 @@ los_percentiles <- a5_los$data %>%
   group_by(delivery_group = delivery_group(SAT_prop_final_primary, SBT_prop_final_2min)) %>%
   reframe(percentile = 1:99, los_value = quantile(ICU_LOS, probs = (1:99) / 100))
 
-# The same patients and groups, counted by whole day. Every stay above 60 days is in one last row,
-# ICU_LOS = 61, so that a long stay does not stand alone.
+# The same patients and groups, counted by whole day. Every stay above 30 days is in the last row (D-95).
 los_counts <- a5_los$data %>%
   mutate(delivery_group = delivery_group(SAT_prop_final_primary, SBT_prop_final_2min)) %>%
-  counts_by_value("ICU_LOS", "delivery_group", cap = 60)
+  counts_by_group("ICU_LOS", "delivery_group", ICU_STAY_DAYS)
 
 # --- 5.S Sensitivity: alternative exposure definitions ----------------------------
 
@@ -599,13 +598,14 @@ cat("\n-- 5.L From the landmark\n")
 
 landmark_patients   <- each_copy(imputed$patients, at_landmark)
 landmark_covariates <- c(covariates_episode, LANDMARK_OPPORTUNITY)
-landmark_a5         <- with_a5_outcomes(landmark_patients)
+landmark_a5         <- with_a5_outcomes(landmark_patients)                                          # still in the first ICU
+landmark_known      <- each_copy(landmark_patients, function(d) filter(d, !is.na(died_or_hospice)))  # everyone
 from_landmark <- list(
   A3_fg        = fit_fine_gray("A3_finegray_landmark", landmark_patients, landmark_covariates),
   A4_alive     = fit_alive("A4_part1_landmark", landmark_patients, covariates = landmark_covariates),
   A4_vfd       = fit_vfd("A4_part2_landmark", landmark_patients, covariates = landmark_covariates),
   A5_los       = fit_los("A5_LOS_landmark", landmark_a5, covariates = landmark_covariates),
-  A5_mortality = fit_mortality("A5_mortality_landmark", landmark_a5, covariates = landmark_covariates)
+  A5_mortality = fit_mortality("A5_mortality_landmark", landmark_known, covariates = landmark_covariates)
 )
 export_csv(bind_rows(lapply(from_landmark, coefficients_of)) %>% mutate(sensitivity = "landmark"),
            "A5_mort_outcomes/models", "A345_landmark_coefs.csv")

@@ -185,8 +185,10 @@ stopifnot(identical(known_effect_days(ke, "SAT", "eligible_days")$SAT_trial, c(1
 
 # ---- the episode models from the landmark (D-88) ----------------------------------------------
 # Landmark of 24 hours = day 1. The first patient left the ventilator at the landmark, and the second had the event by then.
-lm_patients <- transform(x[1:6, ], time_fg = c(5, 1, 3, 4, 5, 6))
+lm_patients <- transform(x[1:6, ], time_fg = c(5, 1, 3, 4, 5, 6), ICU_LOS = 9, ICU_LOS_after_landmark = c(9, 9, 0.04, 2.5, 7, -0.3))
 from_lm <- at_landmark(lm_patients)
+# The ICU stay is counted from the landmark too, in whole days: every started day is one. Nobody left in the first ICU has none.
+stopifnot(identical(from_lm$ICU_LOS, c(1L, 3L, 7L, NA)))
 stopifnot(identical(from_lm$hospitalization_id, 3:6), all.equal(from_lm$time_fg, c(2, 3, 4, 5)),   # the clock starts at the landmark
           all.equal(from_lm$SAT_prop_final_primary, x$SAT_prop_final_primary_landmark[3:6]),
           identical(from_lm$no_sat, rep(0L, 4)), identical(at_landmark(transform(lm_patients, SBT_eligible_landmark = 0))$no_sbt, rep(1L, 4)))
@@ -325,14 +327,16 @@ no_name <- hospital_cells(site_days$ref, site_days$idx, rep(NA_character_, 8), s
 stopifnot(nrow(no_name) == 1, is.na(no_name$hospital_id), no_name$n_hospitalizations == 5, no_name$n_pairs == 8,
           nrow(hospital_cells(numeric(0), numeric(0), character(0), character(0))) == 0)
 
-# ---- hospitalizations counted by whole day, in Analyses 4 and 5 ------------------------------
-# Nobody in "Both" stays 2 days: that value has no row. The stays of 61 and 90 days share the last row, 61. The stay of 60 days keeps its own.
-stays <- data.frame(arm = rep(c("Both", "Neither"), c(3, 4)), ICU_LOS = c(1, 1, 3, 2, 60, 61, 90))
-counted <- counts_by_value(stays, "ICU_LOS", "arm", cap = 60)
-stopifnot(identical(names(counted), c("group", "ICU_LOS", "n")), identical(as.character(counted$group), rep(c("Both", "Neither"), c(2, 3))),
-          counted$ICU_LOS == c(1, 3, 2, 60, 61), counted$n == c(2, 1, 1, 1, 2), sum(counted$n) == nrow(stays))
-# Without a cap every value keeps its row. A value that is not a whole number stops the count.
-half_days <- try(counts_by_value(transform(stays, ICU_LOS = ICU_LOS + .5), "ICU_LOS", "arm"), silent = TRUE)
-stopifnot(counts_by_value(stays, "ICU_LOS", "arm")$ICU_LOS == c(1, 3, 2, 60, 61, 90), inherits(half_days, "try-error"))
+# ---- counts by whole day, for the coordinating center ------------------------------------------
+# The full grid: a day that nobody has is a row with the count 0. Step 07 merges small neighbours (code/helper/disclosure.py).
+stays <- data.frame(arm = rep(c("Both", "Neither"), c(3, 4)), ICU_LOS = c(1, 1, 3, 2, 4, 5, 90))
+counted <- counts_by_group(stays, "ICU_LOS", "arm", range_grid("whole", 1:5))
+stopifnot(identical(names(counted), c("group", "from", "to", "n")), identical(as.character(counted$group), rep(c("Both", "Neither"), each = 5)),
+          counted$from == c(1:5, 1:5), identical(counted$to, rep(c(1, 2, 3, 4, NA), 2)),          # the last range is open: 5 days or more
+          counted$n == c(2, 0, 1, 0, 0, 0, 1, 0, 1, 2), sum(counted$n) == nrow(stays))
+# A value outside the grid, or one that is not a whole number, stops the count.
+stopifnot(inherits(try(counts_by_group(transform(stays, ICU_LOS = ICU_LOS + .5), "ICU_LOS", "arm", range_grid("whole", 1:5)), silent = TRUE), "try-error"),
+          inherits(try(counts_by_group(stays, "ICU_LOS", "arm", range_grid("whole", 2:5)), silent = TRUE), "try-error"),
+          inherits(try(counts_by_group(stays, "ICU_LOS", "arm", range_grid("whole", 1:5, end = 5)), silent = TRUE), "try-error"))
 
 cat("Synthetic outcome models passed\n")

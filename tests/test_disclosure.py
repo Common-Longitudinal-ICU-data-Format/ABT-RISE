@@ -1,0 +1,213 @@
+"""The folder that leaves the site: small counts are hidden, and no shown number gives one back. Made-up numbers only."""
+import csv
+import json
+
+import pytest
+
+from helper import consort, disclosure
+from helper.disclosure import Rule
+
+
+def rows(header: str, *lines: str) -> list[dict]:
+    names = header.split(",")
+    return [dict(zip(names, line.split(","), strict=True)) for line in lines]
+
+
+def column(table: list[dict], name: str) -> list[str]:
+    return [row[name] for row in table]
+
+
+# ---- one table ----------------------------------------------------------------------------------
+def test_counts_of_1_to_10_are_hidden_and_zero_is_shown():
+    table = disclosure.protect(rows("reason,n_days", "a,0", "b,1", "c,10", "d,11", "e,NA"), Rule())
+    assert column(table, "n_days") == ["0", "", "", "11", "NA"]      # NA: never known. Empty: hidden
+
+
+def test_a_hidden_count_takes_the_numbers_made_from_it_along():
+    table = disclosure.protect(rows("vent_day,n,pct_died,median_vfd,sd", "1,200,12.5,20,3.1", "2,7,14.3,21,2.2"), Rule())
+    assert table[0] == {"vent_day": "1", "n": "200", "pct_died": "12.5", "median_vfd": "20", "sd": "3.1"}
+    assert table[1] == {"vent_day": "2", "n": "", "pct_died": "", "median_vfd": "", "sd": ""}
+
+
+def test_numbers_of_hospitals_and_copies_are_not_counts_of_patients():
+    table = disclosure.protect(rows("term,estimate,n,n_hospitals,n_copies", "SAT,1.25,900,4,2"), Rule())
+    assert table == rows("term,estimate,n,n_hospitals,n_copies", "SAT,1.25,900,4,2")
+
+
+def test_a_part_is_hidden_when_the_rest_is_small():
+    # 300 eligible days, 295 with a trial: 5 days without one can be worked out
+    table = disclosure.protect(rows("h,n_eligible,n_delivered,raw_rate", "A,300,295,0.983", "B,300,200,0.667"),
+                               Rule(parts=[("n_delivered", "n_eligible")]))
+    assert column(table, "n_eligible") == ["300", "300"]
+    assert column(table, "n_delivered") == ["", "200"] and column(table, "raw_rate") == ["", "0.667"]
+
+
+def test_a_hidden_cell_cannot_be_subtracted_from_its_total():
+    table = disclosure.protect(rows("TP,TN,FP,FN,n_pairs", "60,400,25,5,490"), Rule(sums=[("TP", "TN", "FP", "FN", "n_pairs")]))
+    assert table == rows("TP,TN,FP,FN,n_pairs", "60,400,,,490")      # the next smallest cell goes too, not the total
+
+
+def test_a_hidden_hospital_cannot_be_subtracted_from_the_site():
+    table = disclosure.protect(rows("trial,hospital_id,n", "SAT,A,500", "SAT,B,4", "SAT,C,80", "SBT,A,90", "SBT,B,70"),
+                               Rule(over=(("trial",), ("n",))))
+    assert column(table, "n") == ["500", "", "", "90", "70"]
+
+
+def test_rows_and_columns_are_protected_together():
+    # Hiding B's second cell leaves one hidden cell in a column, which then needs a partner as well
+    table = disclosure.protect(rows("h,TP,FN,n_pairs", "A,50,60,110", "B,20,5,25", "C,30,40,70"),
+                               Rule(sums=[("TP", "FN", "n_pairs")], over=((), ("TP", "FN", "n_pairs"))))
+    for name in ("TP", "FN", "n_pairs"):
+        assert column(table, name).count("") != 1
+    for row in table:
+        assert [row["TP"], row["FN"], row["n_pairs"]].count("") != 1
+
+
+def test_a_share_that_gives_a_small_count_back_is_hidden():
+    table = disclosure.protect(rows("day,n_days,rate", "1,200,50.0", "2,200,2.5", "3,200,98.0"), Rule(shares=[("rate", "n_days")]))
+    assert column(table, "rate") == ["50.0", "", ""]
+
+
+def test_a_dropped_column_is_gone():
+    assert disclosure.protect(rows("element,median,max", "age,63,104"), Rule(drop=("max",))) == [{"element": "age", "median": "63"}]
+
+
+# ---- ranges -------------------------------------------------------------------------------------
+def test_neighbouring_ranges_are_merged_until_each_has_11_patients():
+    table = rows("group,from,to,n", "a,0,0,40", "a,1,1,3", "a,2,2,4", "a,3,3,0", "a,4,4,9", "a,5,,2")
+    merged = disclosure.protect(table, Rule(ranges=("group",)))
+    assert merged == rows("group,from,to,n", "a,0,0,40", "a,1,,18")      # the last ones join the range before them
+    assert sum(int(row["n"]) for row in merged) == sum(int(row["n"]) for row in table)
+
+
+def test_a_group_of_fewer_than_11_patients_has_one_row_without_a_count():
+    merged = disclosure.protect(rows("group,from,to,n", "a,0,0,4", "a,1,,5", "b,0,0,0", "b,1,,30"), Rule(ranges=("group",)))
+    assert merged == rows("group,from,to,n", "a,0,,", "b,0,,30")
+
+
+# ---- the flow diagram ---------------------------------------------------------------------------
+def flow(excluded: int) -> dict:
+    nodes = [consort.box("all", consort.line("all", "All", 1000)),
+             consort.exclusion("first", excluded, [consort.line("a", "Reason A", excluded - 2), consort.line("b", "Reason B", 2)]),
+             consort.box("left", consort.line("left", "Left", 1000 - excluded)),
+             consort.exclusion("second", 300, [consort.line("c", "Reason C", 300)]),
+             consort.box("end", consort.line("end", "End", 700 - excluded))]
+    return consort.diagram("cohort", "Cohort", "X", nodes, {}, "v")
+
+
+def test_no_step_of_the_flow_diagram_gives_a_hidden_number_back():
+    doc = disclosure.protect_diagram(flow(7))
+    n = {(node["id"], line["id"]): line["n"] for node in doc["nodes"] for line in node["lines"]}
+    assert n[("first", "total")] is None and n[("first", "a")] is None and n[("first", "b")] is None
+    assert n[("left", "left")] is None                               # 1000 - Left would be the excluded
+    assert n[("all", "all")] == 1000 and n[("end", "end")] == 693
+    assert n[("second", "total")] is None                            # Left = End + second exclusion
+    consort.check(doc)                                               # a hidden step is not an error
+
+
+def test_a_denominator_does_not_show_a_hidden_step():
+    nodes = [*flow(7)["nodes"], consort.panel("more", "Of these", consort.line("x", "X", 400, 993))]
+    doc = disclosure.protect_diagram(consort.diagram("cohort", "Cohort", "X", nodes, {}, "v"))
+    assert doc["nodes"][-1]["lines"][0] == {"id": "x", "label": "X", "n": 400, "denominator": None}
+
+
+def test_a_diagram_with_large_steps_stays_as_it_is():
+    nodes = flow(7)["nodes"]
+    large = [nodes[0], consort.exclusion("first", 300, [consort.line("a", "A", 200), consort.line("b", "B", 100)]),
+             consort.box("left", consort.line("left", "Left", 700))]
+    doc = consort.diagram("cohort", "Cohort", "X", large, {}, "v")
+    assert disclosure.protect_diagram(doc) == doc
+
+
+def test_hidden_steps_stay_unknown_when_sites_are_added_up(tmp_path):
+    other = flow(100)
+    other["sites"] = ["Y"]
+    pooled = consort.pool([disclosure.protect_diagram(flow(7)), other])
+    n = {node["id"]: node["lines"][0]["n"] for node in pooled["nodes"]}
+    assert n["first"] is None and n["all"] == 2000 and n["end"] == 693 + 600
+    consort.save(pooled, tmp_path)                                   # it can be drawn
+
+
+# ---- the rules of single files: found by trying to work hidden counts of a made-up run out --------
+@pytest.mark.parametrize("name, table, hidden", [
+    ("diagnostics/SAT_awakening_summary.csv", rows("sat_definition,hospital_id,n_interruptions,n_awake_4h,n_extubated_first,n_not_awake", "p,A,300,200,6,94"),
+     {"n_extubated_first", "n_not_awake"}),
+    ("diagnostics/missingness_analysis_level_summary.csv", rows("analysis,n_total,n_complete,n_excluded", "A3,900,895,5"), {"n_complete", "n_excluded"}),
+])
+def test_a_hidden_count_of_this_file_cannot_be_worked_out(name, table, hidden):
+    (row,) = disclosure.protect(table, disclosure.rule_for(name))
+    assert {column for column, text in row.items() if text == ""} == hidden
+
+
+# ---- the whole folder ---------------------------------------------------------------------------
+def write(folder, name: str, text: str) -> None:
+    (folder / name).parent.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def results(tmp_path):
+    folder = tmp_path / "results"
+    write(folder, "diagnostics/X_delivery_counts_by_hospital.csv",
+          "hospital_id,trial,definition,delivered_column,eligible_column,n_vent_days,n_eligible_days,n_delivered\n"
+          "A,SAT,Main,d,e,900,500,200\nB,SAT,Main,d,e,300,100,6\nC,SAT,Main,d,e,400,150,70\n")
+    write(folder, "diagnostics/X_table1_cohort_characteristics.csv", "Variable,Overall\nDied,3 (1.0%)\n")
+    write(folder, "diagnostics/X_something_new.csv", "n\n3\n")
+    write(folder, "diagnostics/X_fig_a.png", "picture")
+    write(folder, "export_metadata_X.json", json.dumps({"definitions_version": "v9", "git_commit": "abc", "git_uncommitted_changes": False}))
+    write(folder, "run_status.json", json.dumps({"ABTRISE_01_setup_c.R": "success"}))
+    (folder / "consort").mkdir()
+    consort.save(flow(7), folder)
+    return folder
+
+
+def test_the_shared_folder_holds_protected_tables_and_a_manifest(results, tmp_path):
+    share = tmp_path / "share"
+    write(share, "X_old_file.csv", "left from an earlier run\n")
+    disclosure.build_share(results, share, "X")
+    files = {str(path.relative_to(share)).replace("\\", "/") for path in share.rglob("*") if path.is_file()}
+    assert files == {"diagnostics/X_delivery_counts_by_hospital.csv", "export_metadata_X.json", "consort_cohort_X.json",
+                     "consort_cohort_X.png", "X_shared_files_manifest.csv"}
+    with open(share / "X_shared_files_manifest.csv", encoding="utf-8", newline="") as handle:
+        manifest = list(csv.DictReader(handle))
+    assert {row["file"] for row in manifest} == files - {"X_shared_files_manifest.csv"}
+    assert {(row["site"], row["definitions_version"], row["code_commit"], row["run_status"], row["uncommitted_changes"]) for row in manifest} == {
+        ("X", "v9", "abc", "complete", "false")}
+    assert "B,SAT,Main,d,e,300,100,\n" in (share / "diagnostics/X_delivery_counts_by_hospital.csv").read_text(encoding="utf-8")
+
+
+def test_the_site_reads_what_was_hidden_and_what_stayed(results, tmp_path):
+    report = disclosure.build_share(results, tmp_path / "share", "X")
+    assert report["stayed"] == ["diagnostics/X_fig_a.png", "diagnostics/X_something_new.csv", "diagnostics/X_table1_cohort_characteristics.csv"]
+    assert report["hidden"]["diagnostics/X_delivery_counts_by_hospital.csv"] == 2      # B, and C so that B cannot be worked out
+
+
+@pytest.mark.parametrize("status", ['{"ABTRISE_01_setup_c.R": "error"}', None])
+def test_a_run_that_did_not_finish_gives_nothing_to_share(results, tmp_path, status):
+    if status is None:
+        (results / "run_status.json").unlink()
+    else:
+        write(results, "run_status.json", status)
+    share = tmp_path / "share"
+    write(share, "X_old_file.csv", "left from an earlier run\n")
+    with pytest.raises(ValueError, match="not complete"):
+        disclosure.build_share(results, share, "X")
+    assert not share.exists()
+
+
+def test_a_column_with_an_identifier_stops_the_step_and_leaves_nothing(results, tmp_path):
+    write(results, "diagnostics/X_delivery_rates_by_hospital.csv", "hospital_id,hospitalization_id,n_vent_days\nA,1,500\n")
+    with pytest.raises(ValueError, match="hospitalization_id"):
+        disclosure.build_share(results, tmp_path / "share", "X")
+    assert not (tmp_path / "share").exists()
+
+
+def test_a_new_run_starts_with_empty_folders_and_keeps_the_old_results(tmp_path):
+    phi, share = tmp_path / "output_phi", tmp_path / "output_to_share"
+    write(phi / "results", "X_old.csv", "n\n500\n")
+    write(share, "X_old.csv", "n\n500\n")
+    disclosure.start_run(phi, share)
+    assert not share.exists() and list((phi / "results").iterdir()) == []
+    assert [path.name for path in (phi / "earlier_results").rglob("*.csv")] == ["X_old.csv"]
+    disclosure.start_run(phi, share)                                 # nothing to keep: no second folder
+    assert len(list((phi / "earlier_results").iterdir())) == 1

@@ -7,7 +7,7 @@ Awakening & Breathing Trial Rule-based ICU Signature from EHR. A federated study
 
 Status: the code is tested on made-up and synthetic data. No model has been fitted on the data of a site yet.
 
-Definitions version: `2027-01-01-rules-8`. See [When the version changes](#when-the-version-changes).
+Definitions version: `2027-01-01-rules-9`. See [When the version changes](#when-the-version-changes).
 
 ## What to read first
 
@@ -168,12 +168,12 @@ Two folders appear in the project folder. Git ignores both.
 
 | Folder | Content | Share? |
 |---|---|---|
-| `output_phi/` | Row-level data: one row per patient, per day or per charted time. The working files of the steps, such as `wide_dataset.parquet` and `wide_dataset_carry_6h.parquet` of step 02, and File 1 and File 2 in `output_phi/analysis/` | **Never.** It must not leave your site |
-| `output_to_share/` | Aggregate tables, figures and model results | Yes, after [your check](#5-check-and-share-the-results) |
+| `output_phi/` | Row-level data: one row per patient, per day or per charted time. The working files of the steps, such as `wide_dataset.parquet` and `wide_dataset_carry_6h.parquet` of step 02, and File 1 and File 2 in `output_phi/analysis/`. Also the **full results** in `output_phi/results/`, with every table, figure and small count, for your own use, and those of earlier runs in `output_phi/earlier_results/` | **Never.** It must not leave your site |
+| `output_to_share/` | Aggregate tables and model results, made by the last step from the full results. Counts of 1 to 10 are hidden | Yes, after [your check](#5-check-and-share-the-results) |
 
-Look at every file in `output_to_share/` for small counts before you share it: some count tables can hold counts below 10. The code hides small groups in one file only, `flowsheet_charting_matrix_<site>.csv`.
+An empty cell in `output_to_share/` is a number that was hidden. `NA` is one that was never known. Pictures (except the four flow diagrams) and the text versions of Table 1 stay in `output_phi/results/`, because their numbers cannot be hidden.
 
-In `output_to_share/`, `<site>` is your `site_name`. Steps 01 to 05 write these files:
+In the file names, `<site>` is your `site_name`. Steps 01 to 05 write these files to `output_phi/results/`:
 
 | Files | Step | Content |
 |---|---|---|
@@ -251,7 +251,7 @@ Edit `clif_config.json`. Git ignores this file.
 | `data_directory` | Full path of the folder with your CLIF tables. On Windows, use forward slashes: `"C:/CLIF/tables"`. |
 | `filetype` | `parquet` or `csv` |
 | `timezone` | Time zone of your hospital, such as `US/Central`. The run stops without it. |
-| `output_directory`, `abtrise_input_dir`, `abtrise_output_dir` | Leave as they are. The Python steps always write to `output_phi/` and `output_to_share/`. R reads File 1 and File 2 from `abtrise_input_dir` and writes to `abtrise_output_dir`. |
+| `abtrise_input_dir` | Leave it as it is. R reads File 1 and File 2 there. |
 | `sofa_batch_size` | Hospitalizations per SOFA batch. Leave it at `10000`, and use a lower number if step 02b runs out of memory. The results do not change. |
 
 **Two data sets, such as your own and MIMIC.** Clone the repository once for each, in two folders. Each clone has its own `clif_config.json` and its own output folders, so nothing mixes. For MIMIC, `site_name` must be `mimic`: the code then expects its shifted years.
@@ -343,7 +343,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\run_all.ps1
 ```
 
-The script runs seven steps. After a step fails, it skips the steps that follow:
+The script runs eight steps. After a step fails, it skips the steps that follow:
 
 | Step | Script | What it does |
 |---|---|---|
@@ -354,8 +354,9 @@ The script runs seven steps. After a step fails, it skips the steps that follow:
 | 04 | `code/04_sbt_both.py` | SBT eligibility and delivery |
 | 05 | `code/05_analysis_dataset.py` | File 1 (one row per ventilator day) and File 2 (one row per hospitalization) |
 | 06 | `code/ABTRISE_run_all.R` | Analyses A2 to A6 |
+| 07 | `code/07_share.py` | The folder to share, `output_to_share/`, from the full results. It hides small counts and prints in which files |
 
-A complete run ends with `Passed: 7 / 7`. The console output is also saved as `run_log_<date>_<time>.log` in the project folder.
+A complete run ends with `Passed: 8 / 8`. The console output is also saved as `run_log_<date>_<time>.log` in the project folder.
 
 **Run time.** The R step fills gaps in covariates 20 times and fits most models 20 times. On macOS and Linux the script chooses how many of these fits run at the same time from the machine: its physical cores less one, and at most one for every 2 GB of memory. It prints the number after the gaps are filled, as `Copies fitted at the same time`. To set it yourself, for example on a shared server, set `ABTRISE_CORES` before the run: `ABTRISE_CORES=4 ./run_all.sh`. Windows always uses one, whatever `ABTRISE_CORES` says. A large site should plan for hours, and longer on Windows.
 
@@ -371,41 +372,43 @@ uv run python code/03_sat.py
 uv run python code/04_sbt_both.py
 uv run python code/05_analysis_dataset.py
 Rscript --vanilla code/ABTRISE_run_all.R
+uv run python code/07_share.py
 ```
 
-**R in RStudio.** If the terminal cannot find `Rscript`, the script reports `Passed: 6 / 7`. Start a new R session in RStudio and run, with your own path:
+**R in RStudio.** If the terminal cannot find `Rscript`, the script reports `Passed: 6 / 8`. Start a new R session in RStudio and run, with your own path:
 
 ```r
 setwd("/path/to/ABT-RISE")
 source("code/ABTRISE_run_all.R")
 ```
 
+Then make the folder to share, in the terminal: `uv run python code/07_share.py`.
+
 ### 5. Check and share the results
 
 > [!WARNING]
-> **The code does not hide small counts**, except in `flowsheet_charting_matrix_<site>.csv`, where the values that fewer than 10 hospitalizations have are added up. CLIF asks for at least 10 patients behind every shared number. Some tables can hold smaller counts, for example in a small hospital or a rare category. Check every file before it leaves your site.
+> **The last step hides counts of 1 to 10 in each table, and a second count where a total would give one back.** CLIF asks for at least 10 patients behind every shared number. The step does not compare the tables with each other, and it does not know the rules of your site. Look through the folder before it leaves your site.
 
-1. Confirm that all seven steps passed and that the R summary lists no failed script.
-2. Look at `consort_cohort_<site>.png` and at Table 1 in `diagnostics/`. Do the numbers fit your ICUs?
+1. Confirm that all eight steps passed. Without that there is no `output_to_share/`.
+2. In `output_phi/results/`, look at `consort_cohort_<site>.png` and at Table 1 in `diagnostics/`. Do the numbers fit your ICUs?
 3. Open `data_element_audit_<site>.csv`. Is something missing that your site does chart?
 4. Look at the files that show how your data meet the rules:
    - `dose_entry_gaps_<site>.csv`: a large `share_over_12h` means that many running doses end without a charted stop
    - `diagnosis_code_formats_<site>.csv`: which diagnosis formats your site has
    - `analysis_files_columns_<site>.csv`: columns that are empty
    - the flow diagrams of the SAT and SBT days: how many days are "Not known"
-5. Check for data that could identify a patient:
-   - counts below 10
+5. In `output_to_share/`, check for data that could identify a patient:
+   - a number that your site would not share, or one that two files together give away
    - names or comments among the charted values in `flowsheet_charting_matrix_<site>.csv`, and local flowsheet names in `sat_sbt_assessment_category_name_counts.csv`
-   - the lowest and highest values in `data_element_audit_<site>.csv`, which can come from one patient
    - hospital names in `hospital_id`, if your site does not share them
-6. If something must be hidden, follow your site's rules and tell the coordinating center which files you changed.
+6. If your site's rules ask for more, tell the coordinating center before you change a file. A changed file no longer has the checksum of your run, and the coordinating center sets it aside.
 7. Copy `output_to_share/`, name the copy `<site>_<date>`, and send the whole folder to the coordinating center by the route it gives you. Some file names do not hold the site name, so the folder name matters.
 
-Never send `output_phi/`, `clif_config.json`, or any patient-level file. Keep the run log at your site: it prints counts too.
+Never send `output_phi/`, also not its `results/` folder, `clif_config.json`, or any patient-level file. Keep the run log at your site: it prints counts too.
 
 ## When the version changes
 
-The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-8`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
+The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-9`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
 
 When the coordinating center announces a new version:
 
@@ -416,7 +419,7 @@ When the coordinating center announces a new version:
 Never mix files of two versions:
 
 - Do not copy files from an old `output_phi/` or `output_to_share/` into the new folder, and do not add old files to what you share.
-- If you must use the old folder again, delete `output_phi/` and `output_to_share/` first. The code does not empty them, so a file that the new version no longer writes would stay.
+- If you use the old folder again, step 01 empties `output_to_share/` and moves the old results to `output_phi/earlier_results/`.
 - The code refuses working files of another version. A Python step stops with `Not made with definitions version ...` when a file it reads is of another version. R stops with `was not made with definitions version ...` and does not read such a File 1 or File 2.
 - Results of two versions cannot be pooled.
 

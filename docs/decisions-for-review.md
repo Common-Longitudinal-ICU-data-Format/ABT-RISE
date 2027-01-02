@@ -1,6 +1,6 @@
 # Decisions for review: what the code does, why, and who decided
 
-For the clinical collaborators, the data scientist and the statistician. This document lists every clinical decision in the code with its evidence, the recorded team meeting in which it was agreed, and its entry in the [decision log](DECISION_LOG.md). It describes the definitions version `2027-01-01-rules-8`.
+For the clinical collaborators, the data scientist and the statistician. This document lists every clinical decision in the code with its evidence, the recorded team meeting in which it was agreed, and its entry in the [decision log](DECISION_LOG.md). It describes the definitions version `2027-01-01-rules-9`.
 
 **What we ask you to decide or confirm**
 
@@ -152,7 +152,7 @@ The PI also decided outside a meeting on 2026-12-30 and 2026-12-31. Section 2 ma
 | a | The source for the PEEP limit of 8 in the SBT screen. The code describes it as the study team's limit. An advisor reports that the ABC trial screened at a PEEP of 8 or less. The PI will confirm that sentence in the paper before the code cites it | Analysis plan, P28; section 2, SBT |
 | b | Where the decisions dated 2026-12-15, 2026-12-18 and 2026-12-29 were made. No meeting was recorded on those dates | Section 1.3 |
 | c | Outcome models with the flowsheet trial as the exposure. They are not coded yet. They are part of item M1, the first item for the meeting with the statistician on 2027-01-06. They would set the two kinds of trial side by side: the flowsheet is not the standard that the signature is judged against | [changes-r.md](changes-r.md), section 1.0, item M1 |
-| d | Whether counts under 10 in the shared files must be hidden. The code shows them as they are | D-75; [changes-r.md](changes-r.md), question 27 |
+| d | The reference patient of Analysis 6. Its values are proposed, and the statistician sets them | D-96; [changes-r.md](changes-r.md), item M12 |
 | e | A check of the median weight: the same doses treated as "not known", and a low and a high weight in place of the median. The bounds are fixed: 50 kg and 120 kg, or the 5th and 95th percentile of weight by sex at the site. It will be added only if the counts at the sites are not small | D-80, D-86 |
 | f | How each site charts a T-piece: as a device, as a mode name or as the mode category Blow by | D-34, D-70 |
 | h | How the sites are pooled. A draft script exists, and every statistical choice in it waits for the statistician: the pooling model and its interval, when a prediction interval is reported, and which sites are left out of a pooled estimate | D-92; [changes-r.md](changes-r.md), item M11 |
@@ -299,6 +299,7 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 | Section 2.6 | Analysis 2: the lines 2S7 to 2S21 for the other definitions of the trials. 2S17 and 2S18 are the SAT and the SBT with the hours added up (S12). 2S19 and 2S20 are the SAT and the SBT with every running dose carried for 6 hours (S13). 2S21 is the SBT with a vasopressor limit of 0.1 (S14) |
 | Section 2.9 | The decisions of 2027-01-01, the four checks, the new files, and three questions for you |
 | Section 2.10 | The two proposed additions: the known-effect test of the daily model (section 3.K of script 345, D-87) and the episode models from the landmark (section 5.L, D-88). You decide which analysis is the main one |
+| Section 2.14 and item M12 | What changed before other sites run: small counts hidden, counts in ranges, one reference patient, the ICU stay from the landmark (D-93 to D-96) |
 | Sections 2.11 and 2.12 | What the reporting guidelines asked for (D-90), and the five new files for the coordinating center (D-91). No model changes |
 | Section 2.13 and item M11 | A draft of the coordinating center's script, in `code/coordinating/` (D-92). Every statistical choice in it is a draft default for you to confirm, change or replace |
 | Section 5.1 | The 14 definitions S1 to S14. S3 is now "dexmedetomidine must stop". S8 has no model. S10 and S11 replace one PEEP sensitivity. S12, S13 and S14 are new |
@@ -315,15 +316,15 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 - `code/helper/imputation.R`: the predictors use the new names (`ended_today`, `hazard_competing`).
 - Each helper says why its methods were chosen, with PubMed IDs.
 
-**Still due from you:** the test of the two options for a patient without any weight, an imputed weight or a minimum dose (D-80), and your answer on small counts in shared files (question 27). New on 2027-01-01: your decision on which outcome analysis is the main one (D-87, D-88), and your answers to the two questions on Analysis 5 (items M9 and M10).
+**Still due from you:** the test of the two options for a patient without any weight, an imputed weight or a minimum dose (D-80). New on 2027-01-01: your decision on which outcome analysis is the main one (D-87, D-88), and your answers to the two questions on Analysis 5 (items M9 and M10).
 
 **Mortality is a secondary outcome (D-89).** The models are unchanged: only labels and text change. [reporting.md](reporting.md) names the reporting guidelines and what is not yet in the code or the plan.
 
-**The coordinating center** must read `2027-01-01-rules-8` as the version, and `competing` in the cumulative incidence files. Two result files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`. Since D-90 every run writes `<site>_shared_files_manifest.csv`, the list of its shared files with the version and a checksum. Since D-91 five files hold what can be added up across sites: `diagnostics/table1_pooling.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A4_vfd_counts.csv` and `A5_los_counts.csv`.
+**The coordinating center** must read `2027-01-01-rules-9` as the version, and `competing` in the cumulative incidence files. Two result files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`. Since D-90 every run writes `<site>_shared_files_manifest.csv`, the list of its shared files with the version and a checksum. Since D-91 five files hold what can be added up across sites: `diagnostics/table1_pooling.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A4_vfd_counts.csv` and `A5_los_counts.csv`.
 
 ## 5. For a site that runs the code
 
-- Use a fresh clone and run from step 01. Files of an earlier version are refused. The version is `2027-01-01-rules-8`.
+- Use a fresh clone and run from step 01. Files of an earlier version are refused. The version is `2027-01-01-rules-9`.
 - The first files to look at are named in the README, and in section 3 above.
 - New count tables of 2027-01-01, all in `output_to_share/`:
   - `dose_conversion_counts_<site>.csv` has two new columns, `n_rows_median_weight` and `n_hospitalizations_median_weight`: the doses converted with the median weight of the site (D-80).
@@ -333,4 +334,4 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 - New files from the R scripts, also in `output_to_share/` (D-90, D-91): `<site>_shared_files_manifest.csv`, `diagnostics/table1_pooling.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `A4_VFD_outcomes/models/A4_vfd_counts.csv` and `A5_mort_outcomes/models/A5_los_counts.csv`. The last five hold counts per hospital or per day: look for small counts in them first.
 - Step 02 now writes a second table for the sensitivity S13, `output_phi/wide_dataset_carry_6h.parquet` (D-83). It is row-level: never share it. `dose_entry_gaps_<site>.csv` shows how often your running doses go 6, 12 and 24 hours without a newer entry.
 - Please tell the PI how your site charts a T-piece: as a device, as a mode name or as the mode category Blow by (section 1.4, point f).
-- Share counts only, and review small counts before sharing: the code does not hide them. Do not put results of a site in this repository, an issue or a pull request.
+- Share only `output_to_share/`, after you looked through it. The last step hides counts of 1 to 10 in each table (D-93); it does not compare the tables with each other. The full results stay in `output_phi/results/`. Do not put results of a site in this repository, an issue or a pull request.

@@ -201,16 +201,21 @@ add_icu_indicators <- function(data) {
 }
 
 # ---- the reference patient of Analysis 6 ------------------------------------------
-# Site median of each number, more common value of each 0/1 and category (interim rule of the plan).
-reference_patient <- function(data, covariates) {
-  typical <- function(name) {
-    v <- data[[name]]
-    if (all(is.na(v))) return(if (is.numeric(v)) NA_real_ else NA_character_)
-    if (is_quantity(name)) return(median(v, na.rm = TRUE))
-    common <- names(which.max(table(v)))
-    if (is.numeric(v)) as.numeric(common) else common
+# The same at every site (D-96). A hospital's risk-adjusted rate is the rate of this
+# patient at that hospital. With the medians of each site, as before, the rates of two sites were for two different
+# patients and could not be compared. CLIF-epi-of-vaso fixes one patient too (code/05_site_variation_analysis.py).
+# The values are round numbers for a typical ventilated adult, chosen without looking at the data of any site:
+# PROPOSED, for the statistician to set. The order of the hospitals does not depend on them; the level of the rates does.
+REFERENCE_PATIENT <- list(age = 65, sex = "Male", CCI = 3, SOFA_prior = 7, FiO2_prior = 0.4, PEEP_prior = 5, sedation_prior = 1, NEE_prior = 0)
+
+# One row. An ICU type is 0: the reference is the medical ICU.
+reference_patient <- function(covariates) {
+  value <- function(name) {
+    if (startsWith(name, "icu_")) return(0)
+    if (!name %in% names(REFERENCE_PATIENT)) stop("REFERENCE_PATIENT has no value for ", name)
+    REFERENCE_PATIENT[[name]]
   }
-  as.data.frame(lapply(setNames(covariates, covariates), typical))
+  as.data.frame(lapply(setNames(covariates, covariates), value))
 }
 
 # ---- delivered or never delivered (Table 1b) ----------------------------------------

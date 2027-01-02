@@ -24,15 +24,15 @@ def _():
     from helper import cohort as cohort_rules
     from helper import consort, reports, trials, versions
     from helper import sbt as rules
-    from helper.params import ROOT, load_params, load_site_config
+    from helper.params import RESULTS, ROOT, load_params, load_site_config
 
     P = load_params()
-    SITE, PHI, SHARE = load_site_config()["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
-    (SHARE / "sbt_both_stabilities").mkdir(parents=True, exist_ok=True)
+    SITE, PHI = load_site_config()["site_name"], ROOT / "output_phi"
+    (RESULTS / "sbt_both_stabilities").mkdir(parents=True, exist_ok=True)
     return (
         P,
         PHI,
-        SHARE,
+        RESULTS,
         SITE,
         cohort_rules,
         consort,
@@ -103,9 +103,9 @@ def _(P, PHI, assessments, icu_days, pl, rules, trials, versions, wide, wide_6h)
 
 
 @app.cell
-def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, sbt_days):
+def _(P, RESULTS, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, sbt_days):
     # Shared files: counts only
-    _flags, _out = list(rules.DELIVERY), SHARE / "sbt_both_stabilities"
+    _flags, _out = list(rules.DELIVERY), RESULTS / "sbt_both_stabilities"
     _doc = consort.diagram(
         "sbt_days", "ABT-RISE SBT days", SITE,
         cohort_rules.vent_day_nodes(sbt_days) + rules.consort_nodes(sbt_days, cohort_rules.day_box, P),
@@ -124,7 +124,7 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
                "pressure support the patient is taken to be on "
                + ("CPAP." if P("sbt.blank_ps_is_cpap") else "a support that is not known.")],
     )
-    print(f"CONSORT: {consort.save(_doc, SHARE)}")
+    print(f"CONSORT: {consort.save(_doc, RESULTS)}")
 
     _vent = sbt_days.filter("is_vent_day")
     _table, _raw = reports.table1(_vent, cohort, {

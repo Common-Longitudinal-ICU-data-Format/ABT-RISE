@@ -16,6 +16,7 @@ import polars as pl
 from helper.cohort import death_before_discharge, linked_death
 from helper.localtime import instant
 from helper.params import Params
+from helper.reports import level_name
 from helper.sbt import DELIVERY as sbt_minutes
 from helper.trials import DAY, ID, minutes
 
@@ -331,8 +332,16 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
         .select(
             ID, *HOSPITAL,
             pl.col("age_at_admission").alias("age"), pl.col("sex_category").alias("sex"), pl.col("cci_score").alias("CCI"),
+            # For the description of the patients only (D-95). One name for each category, in CLIF 2.1 and 3.0
+            level_name("race_category").alias("race"), level_name("ethnicity_category").alias("ethnicity"),
+            pl.when(level_name("language_category").is_in(["unknown", "unknown or nan"])).then(None)
+            .when(level_name("language_category") == "english").then(pl.lit("english"))
+            .when(pl.col("language_category").is_not_null()).then(pl.lit("other")).alias("language"),
             *proportions, *MEANS, *windows, "n_vent_days", "mv_count_in_whole_hospitalization", "mv_count_in_index_icu_stay",
             (pl.col("first_icu_los_hours") / 24).alias("ICU_LOS"),
+            # From the landmark to the end of the first ICU stay, in days (D-94). Negative: the patient left it before.
+            (((pl.col("first_icu_end") - pl.col("intubation_time")).dt.total_seconds() / 3600
+              - p("analysis_files.landmark_hours")) / 24).alias("ICU_LOS_after_landmark"),
             "death_flag", "days_to_death", "extubation_flag", "time_to_extubation",
             "VFD_28", "death_28d", "vfd_incomplete", "liberation_event", "liberation_time",
             pl.lit(p("analysis_files.landmark_hours")).alias("landmark_hours"),

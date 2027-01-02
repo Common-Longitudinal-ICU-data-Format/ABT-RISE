@@ -78,6 +78,8 @@ def frame(rows):
 def cohort(*hosps, **extra):
     base = {"hospital_id": "A", "hospital_type": "academic", "location_type": "medical_icu", "intubation_time": INTUBATION,
             "imv_outcome": "extubated", "imv_outcome_time": INTUBATION + timedelta(days=3.4), "index_episode_num": 1, "age_at_admission": 60, "sex_category": "Female", "cci_score": 2,
+            "race_category": "Black or African American", "ethnicity_category": "Non-Hispanic", "language_category": "English",
+            "first_icu_end": INTUBATION + timedelta(days=3),
             "mv_count_in_whole_hospitalization": 1, "mv_count_in_index_icu_stay": 1, "first_icu_los_hours": 72.0,
             "death_flag": 0, "days_to_death": None, "extubation_flag": 1, "time_to_extubation": 3.4, "death_in_hosp": 0, "died_or_hospice": 0,
             "discharge_category": "Home", "admission_dttm": INTUBATION, "death_dttm": None,
@@ -405,3 +407,18 @@ def test_only_a_sedative_may_keep_running_in_the_sensitivity():
     from helper.params import validate
     with pytest.raises(ValueError, match="may_keep_running"):
         validate(P.replace(sat__may_keep_running=["fentanyl"]))
+
+
+def test_the_icu_stay_after_the_landmark_starts_48_hours_after_the_intubation():
+    # H2 left the first ICU one hour after the landmark, H3 before it
+    _, f2 = build([sat_day("H1"), sat_day("H2"), sat_day("H3")], [sbt_day("H1"), sbt_day("H2"), sbt_day("H3")], hosps=("H1", "H2", "H3"),
+                  H2={"first_icu_end": INTUBATION + timedelta(hours=49)}, H3={"first_icu_end": INTUBATION + timedelta(hours=40)})
+    assert f2["ICU_LOS_after_landmark"].to_list() == pytest.approx([1.0, 1 / 24, -8 / 24])
+
+
+def test_race_ethnicity_and_language_have_one_name_in_clif_2_and_3():
+    _, f2 = build([sat_day("H1"), sat_day("H2")], [sbt_day("H1"), sbt_day("H2")], hosps=("H1", "H2"),
+                  H2={"race_category": "black_or_african_american", "ethnicity_category": None, "language_category": "spanish"})
+    assert f2["race"].to_list() == ["black or african american"] * 2
+    assert f2["ethnicity"].to_list() == ["non-hispanic", None]
+    assert f2["language"].to_list() == ["english", "other"]

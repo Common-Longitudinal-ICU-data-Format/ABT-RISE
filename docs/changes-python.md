@@ -14,7 +14,7 @@ For the data scientist who wrote the original code and who reviews, maintains an
 | 4 | The rest of **part B**: the rules document of 2026-12-23 and the PI decisions of 2026-12-31 | 22 of its 28 | about 3,400 words | Merged: pull request 7, commit `4959b92` |
 | 5 | The rest of **part A**: drug rules, VFD-28 and local time | 21 of its 22 | about 2,500 words | Merged: pull request 6, commit `2e8538f` |
 
-- **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-01-rules-8`, and every file must be made again ([section 3](#3-what-to-rerun)).
+- **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-01-rules-9`, and every file must be made again ([section 3](#3-what-to-rerun)).
 - **Part A** (22 entries, about 2,700 words) is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** (28 entries, about 4,300 words) up to P2 is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
 - **Names of today.** Every function, file, setting, column and test named here exists under that name at commit `1641fab`, also in parts A and B. Where part C renamed or removed one, the entry gives the name of today or says that it is gone. At that commit all 537 Python tests pass. C12 to C15 came after that commit, and with them the suite has 546 tests. They read made-up patients only and take under a minute.
@@ -130,6 +130,8 @@ R, V and S are the numbers of the work list for the rules document. P1 to P3 are
 | C13 | A sensitivity with a vasopressor limit of 0.1 for the SBT screen | sensitivity (added) | D-84 |
 | C14 | Started trials are counted by how they went on. None is called "failed" | output (added) | D-85 |
 | C15 | File 1 says which started SBTs the end of the ventilation cut short, for the known-effect test in R | column (added) | D-85, D-87 |
+| C16 | A last step makes the folder to share and hides small counts. All steps write to `output_phi/results/` | output | D-93 |
+| C17 | File 2 has the ICU stay after the landmark, and race, ethnicity and language for the description of the patients | columns (added) | D-94, D-95 |
 
 D-86 fixes the bounds of a later check of the median weight. It is not coded, so it has no entry (section 9, point 3). D-87 is a proposed addition to the outcome analysis in R, for the statistician's review: C15 is its Python part. D-88, the episode models from the landmark, and D-89, mortality as a secondary outcome and the reporting guidelines, change no Python code. D-88 reads the `*_landmark` columns that File 2 has since A13. [changes-r.md](changes-r.md), section 2.10, has all three. D-90 and D-91 change the R output only: sections 2.11 and 2.12 there.
 
@@ -137,7 +139,7 @@ Part C also has three small changes without a decision, for Windows and for a si
 
 ## 2. Map of the pipeline
 
-Every step is a marimo file with little logic. The rules are in `code/helper/`, the numbers and lists in `config/abtrise_params.yaml`. "Private" is `output_phi/` (patient rows, never shared). "Shared" is `output_to_share/` (counts only).
+Every step is a marimo file with little logic. The rules are in `code/helper/`, the numbers and lists in `config/abtrise_params.yaml`. "Private" is `output_phi/` (patient rows, never shared). "Shared" is `output_phi/results/` (counts only), from which step 07 makes `output_to_share/` (C16).
 
 | Step | Reads | Writes, private | Writes, shared | Rules in |
 |---|---|---|---|---|
@@ -152,7 +154,7 @@ Private files are parquet. Steps 03 and 04 also put a copy of their day file und
 
 **Every file that the steps write to the shared folder.** The entry in brackets added the file. A file without one was there at `0882f68`.
 
-| Step | Files in `output_to_share/` |
+| Step | Files in `output_phi/results/` |
 |---|---|
 | 01 | `consort_cohort_<site>` and `consort_vent_days_<site>` (each `.json` and `.png`), `data_element_audit_<site>.csv`, `dose_conversion_counts_<site>.csv` (two more columns, C10), `medication_units_<site>.csv`, `flowsheet_charting_matrix_<site>.csv`, `sat_sbt_assessment_category_name_counts.csv`, `diagnosis_code_formats_<site>.csv`, `export_metadata_<site>.json` |
 | 02 | `dose_entry_gaps_<site>.csv` (A21) |
@@ -165,7 +167,7 @@ New since `0882f68`: the step `02b_sofa.py`, and the modules `comorbidity.py`, `
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-8`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-9`: never pool results of two versions.
 
 - Every step, and R, stops when one of its input files has another version (`versions.py`). So after a change of version, a run that starts later than step 01 stops with an error.
 - Part A: step 01 reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
@@ -1003,7 +1005,7 @@ The PI made these decisions on 2027-01-01, before anyone had seen a result of An
 
 ### C6. Counts of what each rule does, and a reintubation table
 
-All are counts for the shared folder. No model reads them. Small counts are shown as they are: review them before sharing.
+All are counts for the shared folder. No model reads them. Since D-93 small counts are hidden before they leave the site (C16).
 
 | File | Step | What it holds |
 |---|---|---|
@@ -1115,13 +1117,25 @@ No Python change. Python still writes `SAT_delivered_or_extubated` and its propo
 ### C15. File 1 says which started trials the end of the ventilation cut short
 
 - **Before:** the column `SBT_ended_with_ventilation` was in the SBT day file only (C14). R could not tell a started SBT that the end of the ventilation cut short from any other started SBT.
-- **Now:** File 1 has the column `SBT_ended_with_ventilation`, as 0/1. It is 1 on a day with a started SBT that the end of the first ventilation cut short, and 0 on every other day. No rule changes, and no other column changes. The definitions version stays `2027-01-01-rules-8`, which has not been released.
+- **Now:** File 1 has the column `SBT_ended_with_ventilation`, as 0/1. It is 1 on a day with a started SBT that the end of the first ventilation cut short, and 0 on every other day. No rule changes, and no other column changes. The definitions version stays `2027-01-01-rules-9`, which has not been released.
 - **Why:** PI, 2027-01-01 (D-85, D-87). The known-effect test of the daily model in R, a proposed addition for the statistician's review, counts such a trial as no trial in one of its four views (`not_cut_short`). A step-down made because the extubation was already planned can look like a trial that works, and this view leaves those trials out.
 - **Where:** `analysis_files.py`: `file1` takes the column from the SBT day file and writes it as 0/1. `sbt.py`: `ventilation_ended_in_trial` makes it, unchanged since C14.
 - **Switch:** not needed.
 - **Columns:** File 1 has one more, `SBT_ended_with_ventilation` (section 4). File 2 has none.
 - **In R:** `plan.R`: `known_effect_days` reads it for the view `not_cut_short`. Section 3.K of script 345 fits the models ([changes-r.md](changes-r.md), section 2.10).
 - **Test:** `test_analysis_files.py`: `test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short`.
+
+### C16. The folder to share is made in one last step
+
+- **Before:** every step wrote to `output_to_share/`, small counts were shown as they are, and files of an earlier run stayed in the folder.
+- **Now:** every step writes to `RESULTS`, `output_phi/results/`. Step 07, `code/07_share.py`, makes `SHARE`, `output_to_share/`, with the rules of `code/helper/disclosure.py`: `protect()` for a table, `protect_diagram()` for a flow diagram, `merge_ranges()` for a table of ranges, and the list `SHARED` of what leaves the site. A new shared file needs a line there, or it stays at the site.
+- **Why:** PI, 2027-01-01 (D-93), after the rule of the CLIF project template.
+- **Test:** `tests/test_disclosure.py`.
+
+### C17. New columns of File 2
+
+- **Now:** `ICU_LOS_after_landmark`, in days, negative for a patient who left the first ICU before the landmark (D-94). `race`, `ethnicity` and `language` with one name per category in CLIF 2.1 and 3.0 (D-95). No model reads the last three.
+- **Test:** the last two tests of `tests/test_analysis_files.py`.
 
 ### Small changes of part C without a decision
 
@@ -1148,7 +1162,7 @@ For the PI, the study team and the statistician. The same four points are in [de
 1. **The source for the PEEP limit of 8 in the SBT screen.** The comment on the oxygenation screen in `config/abtrise_params.yaml` (`sbt.fio2_max`, `sbt.peep_max`) describes it as the study team's limit. An advisor reports that the ABC trial screened at a PEEP of 8 or less. The PI will confirm that sentence in the paper before the code cites it.
 2. **Outcome models with the flowsheet trial.** Not coded. Analyses 3 to 5 use the trial of the rules only. File 1 has the flowsheet trial of each day (`flowsheet_SAT`, `flowsheet_SBT`). File 2 has no proportion of it. The PI decides after the advice of the statistician ([changes-r.md](changes-r.md), section 1.0, item M1).
 3. **A check of the median weight (C10).** The same doses treated as not known, and a low and a high weight in place of the median. The bounds are fixed (D-86): 50 kg and 120 kg, or the 5th and 95th percentile of weight by sex at the site. It will be added only if the counts at the sites are not small: `n_rows_median_weight` and `n_hospitalizations_median_weight` in `dose_conversion_counts_<site>.csv` (D-80). The statistician's test of the two options of the meeting of 2026-12-30 is also still due.
-4. **Counts under 10 in the shared files.** Must they be hidden? The code shows them as they are. One table is the exception: `flowsheet_charting_matrix_<site>.csv` adds up the charted values that fewer than 10 hospitalizations have (`assessments.list_value_from_hospitalizations`, D-58). The count tables of C6, C11 and C14 and `before_eligibility_<site>.csv` can hold small counts (D-75; [changes-r.md](changes-r.md), question 27).
+4. **Counts under 10 in the shared files.** Decided: they are hidden (D-93, C16).
 
 For the sites:
 

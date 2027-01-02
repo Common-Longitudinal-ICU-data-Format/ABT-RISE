@@ -6,6 +6,7 @@ suppressPackageStartupMessages({
   library(dplyr); library(tibble); library(stringr)
 })
 source("code/helper/plan.R")
+source("code/helper/outcomes.R")
 source("code/helper/site_summaries.R")
 set.seed(20270101)
 
@@ -148,6 +149,18 @@ stopifnot(sum(filter(counts, definition == "Main", trial == "SAT")$n_eligible_da
 # A column that File 1 does not have stops.
 stopifnot(stops(delivery_counts_by_hospital(select(days, -SAT_eligible_dex_off), few)))
 
+# ---- Table 1 in ranges: medians of all sites ---------------------------------------------
+grids <- list(Age = range_grid("whole", c(18, 50, 70)), `Mean PEEP (cmH2O)` = range_grid("continuous", c(0, 5, 10)),
+              Share = range_grid("continuous", c(0, 0.001, 0.5), end = 1))
+people <- list(Overall = data.frame(age = c(18, 49, 50, 69, 70, 95, NA), peep = c(0, 4.99, 5, 9.9, 10, 30, 7), share = c(0, 0, 0.0005, 0.3, 0.5, 1, 1)))
+ranges <- table1_ranges(people, data.frame(variable = names(grids), kind = "continuous", column = c("age", "peep", "share")), grids)
+stopifnot(identical(names(ranges), c("variable", "group", "scale", "from", "to", "n")),
+          ranges$n[ranges$variable == "Age"] == c(2, 2, 2), identical(ranges$to[ranges$variable == "Age"], c(49, 69, NA)),      # whole: both ends included
+          ranges$n[ranges$variable == "Mean PEEP (cmH2O)"] == c(2, 3, 2), identical(ranges$to[ranges$variable == "Mean PEEP (cmH2O)"], c(5, 10, NA)),
+          ranges$n[ranges$variable == "Share"] == c(3, 1, 3), identical(ranges$to[ranges$variable == "Share"], c(0.001, 0.5, 1)))  # the last range holds its end
+# A number without a grid stops: its median could not be pooled.
+stopifnot(stops(table1_ranges(people, data.frame(variable = "Weight", kind = "continuous", column = "age"), grids)))
+
 # ---- the two tables of ABTRISE_01_setup_c.R agree ---------------------------------------
 # The script builds its text Table 1 from one set of calls and the table for pooling from the list TABLE1_ROWS.
 # Here both run on 200 made-up hospitalizations: the same variables in the same order, and the same numbers.
@@ -157,7 +170,7 @@ from_script <- function(name) {
   stopifnot(sum(assigned == name) == 1)
   eval(script[[which(assigned == name)]], globalenv())
 }
-for (name in c("med_iqr", "n_pct", "n_pct_cat", "build_row", "build_t1_rows", "TABLE1_ROWS", "t1_for_pooling")) from_script(name)
+for (name in c("med_iqr", "n_pct", "n_pct_cat", "build_row", "build_t1_rows", "TABLE1_ROWS", "TABLE1_PEOPLE", "t1_for_pooling")) from_script(name)
 
 n <- 200
 sometimes_missing <- function(values) replace(values, sample(n, 15), NA)
@@ -172,6 +185,7 @@ flags <- setdiff(TABLE1_ROWS$column[which(TABLE1_ROWS$level == "Yes")], names(df
 for (column in numbers) df_t1[[column]] <- sometimes_missing(round(runif(n, 0, 40), 2))
 for (column in flags) df_t1[[column]] <- sometimes_missing(rbinom(n, 1, 0.4))
 stopifnot(length(setdiff(TABLE1_ROWS$column, names(df_t1))) == 0)
+for (column in TABLE1_PEOPLE$column) df_t1[[column]] <- sometimes_missing(sample(c("a", "b"), n, TRUE))
 
 for (name in c("d_all", "d_sat", "d_sbt", "d_either", "t1_groups")) from_script(name)
 sizes <- vapply(t1_groups, nrow, 0L)
@@ -182,8 +196,9 @@ pooled <- table1_pooling(t1_groups, variables)
 
 stopifnot(identical(names(t1_groups), c("Overall", "SAT-Eligible", "SBT-Eligible", "Either-Eligible")),
           identical(trimws(text$variable), TABLE1_ROWS$text_row),
-          identical(unique(pooled$variable), unique(TABLE1_ROWS$variable)),
-          nrow(variables) == n_distinct(TABLE1_ROWS$variable), sizes > 20, sizes[-1] < n)
+          identical(unique(pooled$variable), c(unique(TABLE1_ROWS$variable), "Race", "Ethnicity", "Preferred language")),
+          nrow(variables) == n_distinct(TABLE1_ROWS$variable) + 3,
+          setequal(names(TABLE1_GRIDS), variables$variable[variables$kind == "continuous"]), sizes > 20, sizes[-1] < n)
 one_decimal <- function(x) round(x, 1)
 for (i in seq_len(nrow(TABLE1_ROWS))) for (g in seq_along(t1_groups)) {
   row <- pooled_row(pooled, TABLE1_ROWS$variable[i], names(t1_groups)[g], TABLE1_ROWS$level[i])

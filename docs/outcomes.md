@@ -2,7 +2,7 @@
 
 ## Rebuild and compare
 
-Rebuild from step 01. Script 01 of R stops when File 1 or File 2 was made with another definitions version than its own (`SPEC_VERSION`, now `2027-01-01-rules-8`). Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
+Rebuild from step 01. Script 01 of R stops when File 1 or File 2 was made with another definitions version than its own (`SPEC_VERSION`, now `2027-01-01-rules-9`). Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
 
 Compare the same index hospitalization, IMV start, confirmed IMV runs and discharge with Compass v10. Compare File 2 `VFD_28` to Compass `vfd28`, and `VFD_28_deaths_only` to Compass `vfd28_hospice_free`. Compass can link encounters and include multiple episodes. Its native day screens and IMV preprocessing differ. Use its ABT-RISE study mode for SAT/SBT comparison on the step 02 timeline. Compare eligibility times, indeterminate days, both awakening indicators and the 2- and 5-minute breathing indicators. The signature rules are DEV-10 to DEV-28 in the [decision log](DECISION_LOG.md); `code/helper/trial_contract.py` holds the ones both projects share and is identical in Compass. Only eligible days enter each delivery denominator.
 
@@ -86,7 +86,7 @@ The test fits the discrete-time model of the plan for one trial at a time: the s
 | `not_cut_short` | The same, and an SBT that the end of the ventilation cut short counts as no trial. It uses the File 1 column `SBT_ended_with_ventilation` (0/1) | SBT |
 | `day_before` | The trial of the day before, on days whose day before was eligible. The prior-day covariates move back one day too, so they are still measured before the trial. This view starts from every ventilator day, not only the days with known eligibility, so that the day before is always there | SBT, SAT |
 
-How to read it. If the signature finds real trials, the association should hold in all views. If it is there on the same day and gone for a trial that held, for one not cut short, or for the day before, the signature is finding the step-down before an extubation. It is still an association of one day's trial, not the effect of a trial.
+How to read it. If the signature finds real trials, the association should hold in all views. The views `held_30min` and `not_cut_short` lean toward no association by design. A day on which the patient was extubated within 30 minutes of the start of the trial counts there as a day without a trial, although the patient was extubated on it, and some of these are real trials that succeeded. So `eligible_days` and these two views are two limits: one counts every such trial, the other counts none. An association that holds in both is not explained by the step-down before an extubation. One that is there in `eligible_days` only does not prove the opposite: the two explanations cannot then be told apart, and `day_before` is the view to read, because its trial comes before the day of the extubation. It is still an association of one day's trial, not the effect of a trial.
 
 ### The episode models from the landmark (section 5.L of script 345, D-88)
 
@@ -98,7 +98,7 @@ Its limits:
 
 - It has fewer patients and events.
 - It says nothing about what trials in the first 48 hours do for patients who left the ventilator before the landmark.
-- Ventilator-free days and ICU stay are still counted from intubation.
+- Ventilator-free days are still counted from intubation. The ICU stay counts from the landmark (D-94).
 
 The simpler landmark sensitivity of section 4.7 was there before and is unchanged: a mean difference in ventilator-free days and a Fine–Gray model of final liberation, adjusted for age, sex and comorbidity only.
 
@@ -115,7 +115,7 @@ The death or hospice model of A5 and part 1 of A4, alive at 28 days, are reporte
 
 ### Files that can be added up across sites (D-91)
 
-Percentiles of the sites cannot be combined, so two files hold counts: `A4_VFD_outcomes/models/A4_vfd_counts.csv` has the hospitalizations per whole day of ventilator-free days, and `A5_mort_outcomes/models/A5_los_counts.csv` those per whole day of ICU stay, both by delivery group. ICU stays above 60 days are one row. [changes-r.md](changes-r.md), section 2.12, has the other three files.
+Percentiles of the sites cannot be combined, so two files hold counts: `A4_VFD_outcomes/models/A4_vfd_counts.csv` has the hospitalizations per range of ventilator-free days, and `A5_mort_outcomes/models/A5_los_counts.csv` those per range of ICU stay, both by delivery group. A range is one day or more: a site merges neighbouring days until each range has 11 patients, and stays above 30 days are one range (D-95). [changes-r.md](changes-r.md), section 2.12, has the other three files.
 
 ## Statistical interpretation
 

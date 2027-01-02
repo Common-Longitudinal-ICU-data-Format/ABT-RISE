@@ -17,7 +17,7 @@
 #     Each re-runs setup fresh to ensure a clean environment.
 #
 # WHAT THIS SCRIPT PRODUCES:
-#   output_to_share/diagnostics/  death window, time-zero covariates, ICU type coding,
+#   output_phi/results/diagnostics/  death window, time-zero covariates, ICU type coding,
 #                         delivered vs never delivered (Table 1b), awakening after an SAT,
 #                         cohort_summary diagnostics, missingness,
 #                         exclusion waterfall, impossible values,
@@ -85,7 +85,7 @@ cat("Site:", site_id, "\n")
 cat("Setup started:", format(Sys.time(), "%Y-%m-%d %H:%M:%S"), "\n\n")
 
 # --- 1.1 Output folder structure ---------------------------------------------
-# out_dir is provided by ABTRISE_config.R (default: ./output_to_share).
+# out_dir is provided by ABTRISE_config.R (output_phi/results). Step 07 makes output_to_share/ from it.
 
 subdirs <- c(
   "diagnostics",
@@ -143,7 +143,7 @@ for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2027-01-01-rules-8"
+SPEC_VERSION <- "2027-01-01-rules-9"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -1132,9 +1132,9 @@ cat("\n")
 # Sedation variables from df_hosp: episode-level means (proportion of vent
 #   days with each agent delivered)
 # Outputs:
-#   output_to_share/diagnostics/table1_cohort_characteristics.csv
-#   output_to_share/diagnostics/table1_cohort_characteristics.html -- formatted for review
-#   output_to_share/diagnostics/table1_pooling.csv -- the same variables and groups in numbers, for pooling (D-91)
+#   output_phi/results/diagnostics/table1_cohort_characteristics.csv
+#   output_phi/results/diagnostics/table1_cohort_characteristics.html -- formatted for review
+#   output_phi/results/diagnostics/table1_pooling.csv -- the same variables and groups in numbers, for pooling (D-91)
 
 cat("-- 2.10 Table 1: Analytic cohort characteristics\n")
 
@@ -1739,6 +1739,13 @@ TABLE1_ROWS <- tribble(
   "In-hospital death, n (%)",                                                   "In-hospital death",                                            "Yes",      "death_in_hosp"
 )
 
+# Who the patients are. These are in the table for pooling only, with the names that File 2 gives the categories (D-95).
+TABLE1_PEOPLE <- tribble(
+  ~variable,            ~kind,         ~column,
+  "Race",               "categorical", "race",
+  "Ethnicity",          "categorical", "ethnicity",
+  "Preferred language", "categorical", "language")
+
 # A flag becomes No and Yes, and sex Female and Male, so that every site has the same levels.
 t1_for_pooling <- function(d) {
   flags <- TABLE1_ROWS$column[which(TABLE1_ROWS$level == "Yes")]
@@ -1748,7 +1755,8 @@ t1_groups <- lapply(list(Overall = d_all, `SAT-Eligible` = d_sat, `SBT-Eligible`
                     t1_for_pooling)
 t1_variables <- TABLE1_ROWS %>%
   transmute(variable, kind = if_else(is.na(level), "continuous", "categorical"), column) %>%
-  distinct()
+  distinct() %>%
+  bind_rows(TABLE1_PEOPLE)
 
 # The two tables must not drift apart: the same variables in the same order, and the same groups of the same size.
 t1_text_rows <- trimws(t1_rows$Variable[startsWith(t1_rows$Variable, "  ")])
@@ -1756,6 +1764,7 @@ stopifnot(identical(t1_text_rows, TABLE1_ROWS$text_row),
           identical(names(t1_rows)[-1], paste0(names(t1_groups), " (N=", vapply(t1_groups, nrow, 0L), ")")))
 
 export_csv(table1_pooling(t1_groups, t1_variables), "diagnostics", "table1_pooling.csv")
+export_csv(table1_ranges(t1_groups, t1_variables), "diagnostics", "table1_ranges.csv")
 
 # --- SA: Table 1 split by age group (<65 vs >=65) ----------------------------
 cat("-- 2.10b Table 1 by age group (sensitivity analysis)\n")

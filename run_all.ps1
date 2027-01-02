@@ -105,7 +105,7 @@ Write-Log ""
 $script:Step = 0
 $script:Passed = 0
 $script:Failed = 0
-$script:Total = 7
+$script:Total = 8
 
 Invoke-Step "01 Cohort"           { uv run python code/01_cohort.py }
 Invoke-Step "02 Wide dataset"     { uv run python code/02_wide_dataset.py }
@@ -118,6 +118,7 @@ if ($RAvailable) {
     Invoke-Step "06 R analysis (ABTRISE_run_all.R)" {
         Rscript --vanilla code/ABTRISE_run_all.R
     }
+    Invoke-Step "07 Folder to share"  { uv run python code/07_share.py }
 } else {
     $script:Step++
     Write-Log "[$($script:Step)/$($script:Total)] R analysis"
@@ -128,6 +129,7 @@ if ($RAvailable) {
     Write-Log "    1. Start a new R session in RStudio."
     Write-Log "    2. Run:  setwd(`"$($ProjectRoot -replace '\\', '/')`")"
     Write-Log "    3. Run:  source(`"code/ABTRISE_run_all.R`")"
+    Write-Log "    4. Then, in this terminal:  uv run python code/07_share.py   (makes output_to_share/)"
     Write-Log ""
     Write-Log "  That single source() will run all four analysis scripts in order:"
     Write-Log "    - code/ABTRISE_01_setup_c.R          (auto-sourced by the next three)"

@@ -1,6 +1,6 @@
 # What changed in the R code since commit 0882f68, and where we need your advice
 
-For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-8`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
+For the study statistician, who wrote analysis plan v8 and the original R scripts. This document describes the R code at commit `1641fab`, with the definitions version `2027-01-01-rules-9`. Sections 3.K and 5.L of script 345 came after that commit (section 2.10).
 
 ## Start here
 
@@ -49,7 +49,7 @@ Contents: [1 Open questions](#1-open-questions) · [2 Changes in each analysis](
 
 ### 1.0 Items for the meeting of 2027-01-06
 
-Eleven items, M1 to M11. M11 is the draft of the coordinating center's script. M2 is a proposal, and nothing of it is coded. M1 has two proposed additions that are coded since 2027-01-01, and a proposal that is not coded. M3 to M10 ask about code that exists. The PI decides after your advice. In M1 you decide which analysis is the main one.
+Twelve items, M1 to M12. M11 is the draft of the coordinating center's script, and M12 is three values and choices to confirm. M2 is a proposal, and nothing of it is coded. M1 has two proposed additions that are coded since 2027-01-01, and a proposal that is not coded. M3 to M10 ask about code that exists. The PI decides after your advice. In M1 you decide which analysis is the main one.
 
 **M1. What the outcome models are for: two proposed additions (coded), and the flowsheet trial as the exposure (not coded).**
 
@@ -98,10 +98,10 @@ The rest of this item is the earlier proposal on the flowsheet trial. It stays o
 - **Now:** the main models impute missing covariates, and complete rows are the sensitivity (`A345_complete_case_coefs.csv`, `A6_complete_case_coefs.csv`). Script 01 prints for each analysis the share of rows with a gap in an exposure, a covariate or, in A4 to A6, the outcome. It warns above 15%. The numbers are in `missingness_analysis_level_summary.csv` (`pct_excluded`), and `missingness_analysis_level_pervar.csv` names the variables. The A3 line counts all ventilator days 1 to 28, not only the rows of the model. `exclusion_waterfall_a345.csv` gives the patients of each main model and of its complete-row model.
 - **Item:** please look at this share at each site before you read the complete-row sensitivity, and before you set the number of imputed copies (question 9).
 
-**M6. Small counts in the shared diagnostic files.**
+**M6. Small counts in the shared files: decided (2027-01-01).**
 
-- **Now:** no R output hides a small count. Some files have a row for one hospital and age group with few patients, and the files per hospital have no minimum. One Python table leaves out a charted text that fewer than 10 hospitalizations have (D-58).
-- **Question:** must counts under 10 be hidden before a site shares these files? If so, which files do you need in full? The PI sets the rule (question 27).
+- **Now:** the PI decided (D-93). Counts of 1 to 10 are hidden in a new last step, and a second count where a total would give one back. Your scripts do not change for this: they write full results, which stay at the site. Section 2.14 says what the files look like.
+- **Question:** do you need a file or a figure that now stays at the site? The list of shared files is `SHARED` in `code/helper/disclosure.py`.
 
 **M7. The four checks of the Analysis 3 outcome use the imputed copies of the main rule** (section 2.9). The imputation model holds the events of the main rule, not those of the check. Is that acceptable, or should each check impute again?
 
@@ -123,9 +123,23 @@ An independent review of the models found the points of M9 and M10.
 
 **M11. (2027-01-01) The draft of the coordinating center's script (D-92).**
 
-- **Now:** `code/coordinating/` holds a first draft that checks the folders of the sites, pools them and draws the figures (section 2.13). Its README lists 27 choices, each a named setting.
-- **Questions:** (a) do you want to use this draft, change it, or keep your own script? (b) Random effects with REML and the modified Hartung-Knapp interval: with 2 to 4 sites this interval is very wide. Is it the interval to report, and from how many sites on do you report a prediction interval? (c) A site that dropped a covariate is left out of the pooled estimate by default (`REQUIRE_SAME_COVARIATES`). Should it be pooled with a note instead? (d) The hospitals are the only level of the mixed model of agreement and delivery: hospitals are not nested in sites. Do you agree? (e) Which models are primary in the pooled tables (`PRIMARY_MODELS`)?
+- **Now:** `code/coordinating/` holds a first draft that checks the folders of the sites, pools them and draws the figures (section 2.13). Its README lists every choice, each a named setting.
+- **Questions:** (a) do you want to use this draft, change it, or keep your own script? (b) Random effects with REML and the modified Hartung-Knapp interval: with 2 to 4 sites this interval is very wide. Is it the interval to report, and from how many sites on do you report a prediction interval? (c) A site that dropped a covariate is left out of the pooled estimate by default (`REQUIRE_SAME_COVARIATES`). Should it be pooled with a note instead? (d) The hospitals are the only level of the mixed model of agreement and delivery: hospitals are not nested in sites. Do you agree? (e) Which models are primary in the pooled tables (`PRIMARY_MODELS`)? (f) The mixed model of the hospitals is fitted from 5 hospitals on (`MIN_HOSPITALS_FOR_MODEL`), and below that the counts are added up. An independent review found that its profile likelihood interval is too narrow with few hospitals, because it does not allow for estimating the variance between hospitals: in made-up data it covered the true share about 90 times in 100 with 5 hospitals and 93 with 10. A t distribution with (hospitals - 1) degrees of freedom covered 95 or more. Which interval, and from how many hospitals? The variance between hospitals, the median odds ratio and the intraclass correlation have no interval yet. (g) The count tables of ventilator-free days and ICU stay (D-91) give exact quartiles only when every count is there. If a site must hide counts under 10, the long stays are the first to go, and the pooled quartiles are then not known: the script says "not available" and names the site. If small counts must be hidden (M6), the sites should write the long stays as one row, such as "30 days or more". From which day on?
 - **Not built, for your view:** the pooled models of Analysis 6, leaving one site out in turn, and a Bayesian interval for few sites.
+- **(2027-01-01) What a literature search advises on these choices.** It is advice for you, not a decision, and nothing of it is coded:
+  1. **Two or three sites:** a Bayesian random-effects model with a weakly informative half-normal prior on the variance between sites as the main estimate, and the modified Hartung-Knapp interval beside it. From four or five sites on, the modified Hartung-Knapp interval (Röver 2015, PMID 26573817; Friede and colleagues, doi:10.1002/jrsm.1217; Seide 2019, doi:10.1186/s12874-018-0618-3).
+  2. **The mixed model of the hospitals:** the search suggests a parametric bootstrap or a Bayesian model for the intervals. We found no paper that tests this for a share with few hospitals, so it rests on our own simulation: see question (f) above.
+  3. **Sites with other covariates:** odds ratios and hazard ratios that are adjusted for different covariates do not estimate the same quantity, so they should not share one pooled estimate. Pool the sites with the common covariates as the main result, and all sites as a sensitivity (Daniel and colleagues, doi:10.1002/bimj.201900297). The draft default, `REQUIRE_SAME_COVARIATES <- TRUE`, does the first part.
+  4. **Small counts:** share the distribution of a skewed outcome as counts in bins with a minimum size, and say how much the hidden counts can move the pooled quartiles.
+  5. **Agreement:** one model for positive and negative percent agreement together (bivariate), with the variance of each hospital from resampling its patients, in place of one model per metric (Reitsma 2005, PMID 16168343).
+  6. **Imputation:** imputing within each site and pooling the site estimates afterwards is sound as the main analysis.
+  7. **Negative control outcome:** state one beforehand and report its association. The search found no established negative control for ICU studies of weaning.
+
+**M12. (2027-01-01) Three choices to confirm (section 2.14).**
+
+- **The reference patient of Analysis 6 (D-96).** The proposed values: 65 years, male, Charlson index 3, SOFA 7, FiO2 0.40, PEEP 5, sedated, no vasopressor, medical ICU. Which values do you want? Or do you prefer an average over one common population, which the literature search advises as the main rate?
+- **The ICU stay of the landmark models counts from the landmark (D-94).** Do you agree? It matters only if these models become the main episode analysis (M1).
+- **The ranges of Table 1 (D-95)**, `TABLE1_GRIDS` in `code/helper/site_summaries.R`. Are they fine enough? They cannot be changed after the sites have run.
 
 ### 1.1 Six changes that the literature advises (five not implemented)
 
@@ -297,7 +311,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
 
 25. **What the coordinating center reads.**
     - **(2027-01-01)** A draft of a coordinating center script is now in `code/coordinating/` (section 2.13, item M11). Its setting for the version is `EXPECTED_DEFINITIONS_VERSION`.
-    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-8` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
+    - Please set `EXPECTED_SPEC_VERSION` in the coordinating center script to `2027-01-01-rules-9` **(2027-01-01)**. Do not pool with results made under an earlier version: the SBT rules and the outcome of Analysis 3 differ.
     - **(2027-01-01)** The competing event in the Analysis 3 files is now called `competing`, not `died`: it also holds hospice, tracheostomy and leaving on the ventilator (`A3_fg_cumulative_incidence.csv`, `A3_fig_cif_curves.csv`). New files: `A3_outcome_checks_coefs.csv` and `A3_endings.csv`. New labels: `3S10_trial_peep5_SBT`, `3S11_night_peep5_SBT`, `3S12_hours_added_up`, `3S13_carry_6h` and `3S14_nee_01_SBT` in `A3_sensitivity_coefs.csv`, the same with 4 and 5 in front in the A4 and A5 files, and `2S15_trial_peep5_SBT`, `2S16_night_peep5_SBT`, `2S17_hours_added_up_SAT`, `2S18_hours_added_up_SBT`, `2S19_carry_6h_SAT`, `2S20_carry_6h_SBT` and `2S21_nee_01_SBT` in `A2_sensitivity_metrics.csv`. The label of S3 ends in `dex_off_SAT` now, not `dex_ok_SAT` (D-78). The A4 and A5 sensitivity files have no S8.
     - **(2027-01-01)** Two more new files, from the proposed additions of section 2.10: `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/` (section 3.K, D-87) and `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/` (section 5.L, D-88).
     - New columns in the coefficient files: `log_estimate`, `warnings`, `n`, `hospital_variance`, `hospital_icc`. The columns `effect` and `group` are gone. `std.error` is on the log scale in every file. A coefficient without a finite estimate has an empty row.
@@ -310,6 +324,7 @@ Questions 6, 29 and 30, and the part of question 24 on S8, are closed. They keep
     - **Literature: supports (b).** In a cohort of 309,556 patients, dropping records with missing data changed the patients' average characteristics and the incidence of the outcome. Imputation avoided this (Quesada 2024). That study is about missing values, not impossible ones.
 
 27. **Small groups in shared files.** Some files have a row for a hospital and age group with a single patient. The new files per hospital have no minimum either. The plan sets none. The log says that CLIF projects share no group under 10 (D-58), but only one Python table applies it. The PI must set the rule. Which files would you need in full? Item M6 of section 1.0 puts this to the meeting.
+    - **(2027-01-01) Decided (D-93):** counts of 1 to 10 are hidden.
     - **Literature: no agreed limit.** Hiding small counts is common, but alone it does not always protect them: hidden cells can be calculated from the totals (Matthews 2016). Leaving out or combining such rows, and not sharing the totals that reveal them, would avoid this.
 
 28. **A reference we cannot find.** The plan cites "Hajage, NEJM Evidence 2025" for the two-part model. PubMed lists no article by Hajage in that journal. Hajage 2025 is in AJRCCM and is about multistate models. Which paper did you mean? The scripts no longer cite it for the two-part model. `outcomes.R` cites Hajage 2025 for the daily states only.
@@ -394,7 +409,7 @@ Words used below:
 | A4, A5 | **(new)** When `glm.nb` fails in a model without the hospital term and quasi-Poisson replaces it, the log line and `warnings` say on how many copies it failed and what it reported | Before, the second fit replaced the messages of the first, so the reason was lost | `fit_model()` in `models.R` | Choice | M4 in section 1.0 |
 | A3 Fine-Gray, A4, A5 | **(2027-01-01)** The episode models are fitted again from the landmark: the patients still on the first ventilation at 48 hours, with the trials counted up to then (section 2.10) | D-88. The proportion over the whole ventilation is known only when the ventilation is over | Section 5.L of script 345, `at_landmark()` in `outcomes.R` | Proposal | M1 |
 | A4 part 1, A5 mortality | **(2027-01-01)** Mortality is reported as a secondary outcome. The models are unchanged | D-89. The trials do not support mortality as a reliable known effect | Labels and text only | PI decision | None |
-| All | The specification version is `2027-01-01-rules-8` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
+| All | The specification version is `2027-01-01-rules-9` **(2027-01-01)**. It is written on every model record, and script 01 stops when File 1 or File 2 was made with another version | The definitions changed | `SPEC_VERSION` and `read_analysis_file()` in script 01, `config/abtrise_params.yaml` | Choice | 25 |
 
 All analyses leave out hospitalizations without any ventilator day, now and before (question 21).
 
@@ -486,7 +501,7 @@ The three models now:
 
 | What changed | Why | Where | Kind | Question |
 |---|---|---|---|---|
-| The risk-adjusted rate is for a patient at the site medians. Before, for a patient with age, FiO2 and PEEP of 0 | Decisions r41 | `reference_patient()` in `plan.R`, `hospital_estimates()` in script 06 | Correction | 20 |
+| The risk-adjusted rate is for a patient at the site medians (since D-96 for one patient, the same at every site). Before, for a patient with age, FiO2 and PEEP of 0 | Decisions r41 | `reference_patient()` in `plan.R`, `hospital_estimates()` in script 06 | Correction | 20 |
 | **(new)** The rate is empty when the data say nothing about such a patient, that is, about that combination of covariates | Before this, the rate depended on the order of the covariates | `hospital_estimates()` | Correction of our own code | None |
 | A second version of each model has the ICU type | Decisions r42 | Script 06 | Correction | None |
 | Percent male is right. Before, it was always 0, because the code looked for `M` and the data say `Male` | OUT r80 | Script 06 | Correction | None |
@@ -505,7 +520,7 @@ The three models now:
 | **Reported** | Median odds ratio, variance share of the hospitals, hospital effects, and for each hospital the delivery rate of the reference patient |
 
 - **Median odds ratio:** `exp(sqrt(2 * variance) * qnorm(0.75))`.
-- **Reference patient:** the site median of each number and the more common value of each 0/1 variable or category. The medians are over eligible days, so a long stay counts more. The values are in `A6_reference_profile.csv`. The rate is 0 when the patient belongs to a group in which nobody had a trial.
+- **Reference patient:** since D-96 the same at every site (`REFERENCE_PATIENT` in `plan.R`). **You set its values** (item M12). Before, the site median of each number and the more common value of each 0/1 variable or category. The values are in `A6_reference_profile.csv`. The rate is 0 when the patient belongs to a group in which nobody had a trial.
 - **Reference ICU type:** each indicator takes its own more common value. When no other type covers more than half of the days, the result is "medical", even at a site with few medical patients.
 - **Limits of a hospital's rate:** they hold the uncertainty of the hospital effect only. They serve to compare hospitals and are too narrow for the rate itself.
 - **Agreement with the flowsheet** (`epiR::epi.ccc`): needs at least 3 hospitals with at least 5 eligible days.
@@ -640,7 +655,7 @@ What the models are for: the paper validates the EHR signature and moves away fr
 | `day_before` | The trial of the day before, on days whose day before was eligible. The prior-day covariates move back one day too, so they are still measured before the trial. This view starts from every ventilator day, not only the days with known eligibility, so that the day before is always there | SBT, SAT |
 
 - **Output:** `A3_known_effect_tests.csv` in `A3_tte_outcomes/models/`. Six rows, four for the SBT and two for the SAT: trial, view, question, odds ratio with its limits, rows, hospitals.
-- **How to read it:** if the signature finds real trials, the association should hold in all views. If it is there on the same day and gone for a trial that held, for one not cut short, or for the day before, the signature is finding the step-down before an extubation. It is still an association of one day's trial, not the effect of a trial.
+- **How to read it:** if the signature finds real trials, the association should hold in all views. `held_30min` and `not_cut_short` lean toward no association by design: a day with an extubation within 30 minutes of the start of the trial counts there as a day without a trial. So `eligible_days` and these two are two limits. An association that holds in both is not explained by the step-down before an extubation. One that is there in `eligible_days` only leaves the two explanations open, and `day_before` is then the view to read. It is still an association of one day's trial, not the effect of a trial.
 - **Test:** `tests/test_outcomes.R`, section "the known-effect test of the daily model". For the File 1 column: `tests/test_analysis_files.py::test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short`.
 
 **The episode models from the landmark (section 5.L of script 345, D-88)**
@@ -650,7 +665,7 @@ What the models are for: the paper validates the EHR signature and moves away fr
 - **Where:** `at_landmark()` and `LANDMARK_OPPORTUNITY` in `outcomes.R`. Section 5.L of script 345 fits the models, named `A3_finegray_landmark`, `A4_part1_landmark`, `A4_part2_landmark`, `A5_LOS_landmark` and `A5_mortality_landmark`.
 - **Output:** `A345_landmark_coefs.csv` in `A5_mort_outcomes/models/`.
 - **Already there before, unchanged:** the simpler landmark sensitivity of section 4.7, a mean difference in ventilator-free days and a Fine-Gray model of final liberation, adjusted for age, sex and Charlson index only (section 2.8).
-- **Limits:** fewer patients and events. It says nothing about what trials in the first 48 hours do for patients who left the ventilator before the landmark. Ventilator-free days and ICU stay are still counted from intubation.
+- **Limits:** fewer patients and events. It says nothing about what trials in the first 48 hours do for patients who left the ventilator before the landmark. Ventilator-free days are still counted from intubation. The ICU stay counts from the landmark since D-94 (section 2.14).
 - **Test:** `tests/test_outcomes.R`, section "the episode models from the landmark".
 
 **Mortality is a secondary outcome (D-89).** The mortality model of Analysis 5 (death or hospice) and part 1 of Analysis 4 (alive at 28 days) are reported as secondary. The trials do not support mortality as a reliable known effect. The main known effects are extubation and ventilator-free days. No code changes: labels and text only.
@@ -682,11 +697,11 @@ PI decision of 2027-01-01 (D-91). Five new files, so that the coordinating cente
 | `A2_criterion/models/A2_confusion_by_hospital.csv` | `hospital_cells()` in `code/helper/agreement.R`, script 02 | The 2 by 2 table of the signature against the flowsheet, for each hospital and each definition. Script 02 stops when the hospital rows do not add up to the site row |
 | `diagnostics/delivery_counts_by_hospital.csv` | `delivery_counts_by_hospital()` in `code/helper/site_summaries.R`, script 01 | Eligible days and trials per hospital, for the main definition and S1 to S14, each on its own eligible days |
 | `A4_VFD_outcomes/models/A4_vfd_counts.csv` | `counts_by_value()` in `code/helper/outcomes.R`, script 345 | Hospitalizations per whole day of ventilator-free days, by delivery group |
-| `A5_mort_outcomes/models/A5_los_counts.csv` | The same function | Hospitalizations per whole day of ICU stay, by delivery group. Stays above 60 days are one row |
+| `A5_mort_outcomes/models/A5_los_counts.csv` | The same function | Hospitalizations per whole day of ICU stay, by delivery group. Stays above 30 days are one range since D-95 |
 
 **Why counts.** Medians and quartiles of the sites cannot be combined. Counts, means and standard deviations can. From the counts per day the coordinating center gets the exact quartiles of all sites together.
 
-**Small counts.** These files hold counts per hospital and per day, so they hold more small counts than the others. Question 27, whether counts under 10 must be hidden, matters most here.
+**Small counts.** Hidden since D-93 (section 2.14).
 
 **Tests.** `tests/test_site_summaries.R`, which runs in CI.
 
@@ -694,7 +709,7 @@ PI decision of 2027-01-01 (D-91). Five new files, so that the coordinating cente
 
 PI decision of 2027-01-01 (D-92). **A draft for your review: you own every statistical choice in it, and you decide whether it is used, changed or replaced by your own script.** No site runs it, and it changes no site output.
 
-- **Where:** `code/coordinating/combine_sites.R` (the script, with every choice as a named setting at the top), `pooling.R`, `figures.R` and a [README](../code/coordinating/README.md) that lists the 27 choices with their sources.
+- **Where:** `code/coordinating/combine_sites.R` (the script, with every choice as a named setting at the top), `pooling.R`, `figures.R` and a [README](../code/coordinating/README.md) that lists every choice with its sources.
 - **What it reads:** one folder per site, as the site shared it. It never reads patient data, and it refuses a file with a column that identifies a patient or holds a date and time.
 - **What it checks:** the definitions version of each site, the checksum of each file against the site's manifest (D-90), the model family and covariates of each model (`model_specs_a345.csv`), and that the hospital rows of Analysis 2 add up to the site row (D-91). `disposition.csv` has every site, file and model with its status and reason. A model that a site could not fit is never counted as zero.
 - **What it pools:**
@@ -712,6 +727,21 @@ PI decision of 2027-01-01 (D-92). **A draft for your review: you own every stati
 - **Tested on:** made-up tables (`tests/test_coordinating.R`, which runs in CI on Linux) and copies of one synthetic site folder. It has never read results of a site.
 
 **Question for you: M11** in section 1.0.
+
+### 2.14 Before other sites run: small counts, ranges, one reference patient (2027-01-01)
+
+PI decisions of 2027-01-01 (D-93 to D-96). They had to come before the other sites run, because nothing can be added to a folder afterwards without a new run. The definitions version is `2027-01-01-rules-9`.
+
+| Change | Where | What you see |
+|---|---|---|
+| The R scripts write to `output_phi/results/`, which stays at the site. Step 07 makes `output_to_share/` from it | `out_dir` in `ABTRISE_config.R`; `code/07_share.py`, `code/helper/disclosure.py` | In the shared files an empty cell is hidden, and `NA` was never known. PNG files and the text versions of Table 1 stay at the site. `n.event` is gone from the cumulative incidence files |
+| `ABTRISE_run_all.R` writes `run_status.json`. The manifest comes from step 07 | End of `ABTRISE_run_all.R` | A run with a failed script gives no folder to share. The manifest has the new columns `run_status` and `uncommitted_changes` |
+| Counts in ranges | `range_grid()`, `count_in_ranges()` and `counts_by_group()` in `outcomes.R`, in place of `counts_by_value()` | `A4_vfd_counts.csv` and `A5_los_counts.csv` have the columns `group`, `from`, `to`, `n`. `to` is empty for an open range. Sites have different ranges, because small neighbours are merged |
+| Table 1 in ranges, and who the patients are | `table1_ranges()` and `TABLE1_GRIDS` in `site_summaries.R`; `TABLE1_PEOPLE` in script 01 | New file `diagnostics/table1_ranges.csv`. New rows Race, Ethnicity and Preferred language in `table1_pooling.csv`. No model uses them |
+| The ICU stay of the landmark models counts from the landmark | `at_landmark()` in `outcomes.R`, `ICU_LOS_after_landmark` in File 2 | `A5_LOS_landmark` in `A345_landmark_coefs.csv` has another outcome than before |
+| One reference patient | `REFERENCE_PATIENT` and `reference_patient()` in `plan.R` | `A6_reference_profile.csv` holds the same values at every site, and the adjusted rates can be compared |
+
+**Tests.** `tests/test_disclosure.py`, and new parts of `tests/test_outcomes.R`, `tests/test_site_summaries.R`, `tests/test_models.R` and `tests/test_analysis_files.py`.
 
 ## 3. How the shared functions work
 

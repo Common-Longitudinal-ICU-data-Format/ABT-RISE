@@ -21,15 +21,15 @@ def _():
     from helper import cohort as cohort_rules
     from helper import consort, reports, sofa, trials, versions
     from helper import sat as rules
-    from helper.params import ROOT, load_params, load_site_config
+    from helper.params import RESULTS, ROOT, load_params, load_site_config
 
     P, cfg = load_params(), load_site_config()
-    SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
-    (SHARE / "sat_standard").mkdir(parents=True, exist_ok=True)
+    SITE, PHI = cfg["site_name"], ROOT / "output_phi"
+    (RESULTS / "sat_standard").mkdir(parents=True, exist_ok=True)
     return (
         P,
         PHI,
-        SHARE,
+        RESULTS,
         SITE,
         cohort_rules,
         consort,
@@ -118,7 +118,7 @@ def _(P, PHI, pl, sat, sofa, trials, versions, wide):
 
 
 @app.cell
-def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, sat_days):
+def _(P, RESULTS, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, sat_days):
     # Shared files: counts only
     _flags = ["SAT_primary_delivery", "SAT_modified_delivery"]
     _doc = consort.diagram(
@@ -129,26 +129,26 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
                f"Conditions: invasive ventilation, continuous sedative or opioid, no paralytic, between "
                f"{P('night_window.start_hour'):02d}:00 and {P('night_window.end_hour'):02d}:00."],
     )
-    print(f"CONSORT: {consort.save(_doc, SHARE)}")
+    print(f"CONSORT: {consort.save(_doc, RESULTS)}")
 
     _vent = sat_days.filter("is_vent_day")
     _table, _raw = reports.table1(_vent, cohort, {
         "Overall": pl.lit(True), "SAT Eligible": pl.col("is_eligible"),
         "SAT Ineligible": ~pl.col("is_eligible") & ~pl.col("is_indeterminate"), "SAT Eligibility unknown": pl.col("is_indeterminate")})
-    _table.write_csv(SHARE / "sat_standard" / "table1.csv")
-    with open(SHARE / "sat_standard" / "table1.json", "w", encoding="utf-8") as _f:
+    _table.write_csv(RESULTS / "sat_standard" / "table1.csv")
+    with open(RESULTS / "sat_standard" / "table1.json", "w", encoding="utf-8") as _f:
         json.dump({"site": SITE, "groups": _raw}, _f, indent=2)
 
     _rates = reports.hospital_rates(sat_days, cohort, _flags + ["sat_ground_truth"], SITE)
-    _rates.write_csv(SHARE / "sat_standard" / f"sat_stats_{SITE}.csv")
+    _rates.write_csv(RESULTS / "sat_standard" / f"sat_stats_{SITE}.csv")
     # Days that are eligible with the hours added up and not with the hours in a row, and the reverse (D-82)
     _switches = reports.eligibility_switches(sat_days, "SAT", SITE)
-    _switches.write_csv(SHARE / "sat_standard" / f"sat_eligibility_hours_{SITE}.csv")
+    _switches.write_csv(RESULTS / "sat_standard" / f"sat_eligibility_hours_{SITE}.csv")
     with pl.Config(tbl_rows=60, tbl_cols=12, fmt_str_lengths=50):
         print(_table)
         print(_rates)
 
-    _agreement = SHARE / "sat_standard" / "delivery_concordance_summary.csv"
+    _agreement = RESULTS / "sat_standard" / "delivery_concordance_summary.csv"
     _charted = pl.any_horizontal(pl.col("sat_delivery_pass_fail_raw", "sat_delivery_performed_raw").is_not_null())
     if _vent.select(_charted.any()).item():
         reports.agreement(sat_days, _flags, "sat_ground_truth").write_csv(_agreement)
