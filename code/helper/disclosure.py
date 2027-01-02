@@ -7,7 +7,7 @@ The rules here, in the order in which they are applied to a table:
 2. A count is hidden too when what is left of its total is 1 to 10.
 3. When one hidden count could be worked out from a total, the next smallest count is hidden as well. This is repeated
    until no total has exactly one hidden part. It protects against a subtraction within one table. It does not protect
-   against a comparison of several tables, so the site still looks at the folder before it sends it.
+   against a comparison of several tables. The PI accepts that, and the coordinating center censors before it publishes (D-98).
 4. Percents, means and medians of a hidden count are hidden with it.
 5. Tables of ranges (ventilator-free days, ICU stay, Table 1) hide nothing: neighbouring ranges are merged until each has
    11 patients, so their totals stay complete.

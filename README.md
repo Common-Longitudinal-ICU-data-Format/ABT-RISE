@@ -387,7 +387,7 @@ Then make the folder to share, in the terminal: `uv run python code/07_share.py`
 ### 5. Check and share the results
 
 > [!WARNING]
-> **The last step hides counts of 1 to 10 in each table, and a second count where a total would give one back.** CLIF asks for at least 10 patients behind every shared number. The step does not compare the tables with each other, and it does not know the rules of your site. Look through the folder before it leaves your site.
+> **The last step hides counts of 1 to 10 in each table, and a second count where a total would give one back.** CLIF asks for at least 10 patients behind every shared number. Two tables together can still give a small count back. The study accepts this: the folder goes to the coordinating center only, which censors small counts before anything is published (D-98). The step does not know the rules of your site. Look through the folder before it leaves, and remove what your site does not allow.
 
 1. Confirm that all eight steps passed. Without that there is no `output_to_share/`.
 2. In `output_phi/results/`, look at `consort_cohort_<site>.png` and at Table 1 in `diagnostics/`. Do the numbers fit your ICUs?

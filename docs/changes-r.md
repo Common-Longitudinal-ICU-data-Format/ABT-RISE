@@ -741,6 +741,8 @@ PI decisions of 2027-01-01 (D-93 to D-96). They had to come before the other sit
 | The ICU stay of the landmark models counts from the landmark | `at_landmark()` in `outcomes.R`, `ICU_LOS_after_landmark` in File 2 | `A5_LOS_landmark` in `A345_landmark_coefs.csv` has another outcome than before |
 | One reference patient | `REFERENCE_PATIENT` and `reference_patient()` in `plan.R` | `A6_reference_profile.csv` holds the same values at every site, and the adjusted rates can be compared |
 
+**What step 07 does not do.** Two shared files together can still give a small count back. The PI accepts this (D-98): the folders go to the coordinating center only, and small counts are censored there before anything is published.
+
 **Tests.** `tests/test_disclosure.py`, and new parts of `tests/test_outcomes.R`, `tests/test_site_summaries.R`, `tests/test_models.R` and `tests/test_analysis_files.py`.
 
 ### 2.15 The second round: the hospitals of all sites (2027-01-01)

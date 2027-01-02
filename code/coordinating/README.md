@@ -6,7 +6,7 @@ Each site runs the pipeline on its own data and shares one folder of aggregate f
 
 **The script never receives patient data.** It reads counts, means and model estimates. It refuses a file with a column that looks like an identifier of a patient, a date or a time: a name that ends in `_id` (other than `hospital_id` and `site_id`), that holds `dttm`, `mrn`, `csn`, `zip` or `birth`, or that ends in `_date` or `_time`. It refuses a file of raw data by its extension (`parquet`, `rds`, `dta`, `sas7bdat` and the like). Each refused file is listed in `disposition.csv` and is never read.
 
-**It does not check a site's small counts.** Each site hides its counts of 1 to 10 before it shares its folder ([README](../../README.md), "Check and share the results"). The outputs of this script hold counts per hospital, so review them in the same way before they leave the coordinating center.
+**It does not check a site's small counts.** Each site hides its counts of 1 to 10 before it shares its folder ([README](../../README.md), "Check and share the results"). Two files together can still give a small count back, so a site's folder is never published (D-98). The outputs of this script hold counts per hospital: censor counts of 1 to 10, and numbers that give one back, before a table or a figure leaves the coordinating center.
 
 Two rules hold everywhere in the code:
 
