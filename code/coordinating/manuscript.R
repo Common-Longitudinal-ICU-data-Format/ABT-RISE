@@ -178,7 +178,8 @@ delivery_figure <- function(read, adjusted) {
 }
 
 # Positive and negative percent agreement in each hospital that charts the trial. A dot and its interval give its counts
-# back, so a hospital with a small one has no dot.
+# back, so a hospital with a small one has no dot. The lines of summed counts give the sum of all hospitals back: they
+# are drawn only when every hospital in them has its dot.
 agreement_figure <- function(read) {
   metrics <- c("Positive percent agreement", "Negative percent agreement")
   of_main <- function(name) {
@@ -186,12 +187,14 @@ agreement_figure <- function(read) {
     rows$trial <- factor(paste0(rows$trial, ", ", tolower(rows$metric)), paste0(rep(c("SAT", "SBT"), each = 2), ", ", tolower(metrics)))
     rows
   }
-  hospitals <- of_main("agreement_by_hospital.csv") |> filter(in_range, censor_of(events, total) == "")
+  everyone <- of_main("agreement_by_hospital.csv")
+  drawn <- everyone$in_range & censor_of(everyone$events, everyone$total) == ""
+  hospitals <- everyone[drawn, ]
   if (!nrow(hospitals)) stop("No hospital can be drawn: none charts a trial, or each has a small count")
-  pooled <- of_main("agreement_pooled.csv") |> filter(trial %in% hospitals$trial)
+  pooled <- of_main("agreement_pooled.csv") |> filter(trial %in% hospitals$trial, !(is_summed(method) & trial %in% everyone$trial[!drawn]))
   n_rows <- length(unique(sub(",.*$", "", hospitals$trial)))
   paper_figure(delivery_plot(hospitals, pooled, y_title = "Agreement, %", n_rows = n_rows), 0.4 + 2.8 * n_rows, "Agreement Between the Electronic Signature and the Flowsheet by Hospital",
-               paste("Ventilator days 1 to 28. Each dot is a hospital that charts the trial, in the order of its share; the vertical lines are 95% CIs. The hospitals of a site with a cell of 1 to 10 days are 1 dot together, which is not drawn when it still has such a cell. The solid line is the average hospital and the dashed lines are its 95% CI.",
+               paste("Ventilator days 1 to 28. Each dot is a hospital that charts the trial, in the order of its share; the vertical lines are 95% CIs. The hospitals of a site with a cell of 1 to 10 days are 1 dot together, which is not drawn when it still has such a cell. The solid line is the average hospital and the dashed lines are its 95% CI; lines from summed days are left out when a hospital has no dot.",
                      TRIAL_NAMES))
 }
 

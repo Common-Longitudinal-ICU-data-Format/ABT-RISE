@@ -124,7 +124,7 @@ stopifnot(all(charted_years_table(years[1, ], both)$rows[4:5] == "NA"))
 
 # eTable 8 has all eligible days and all trials found. With 1 to 10 of them outside Table 2, no count of Table 2 is printed.
 only_sat <- both[both$trial == "SAT", ]
-for (outside in list(transform(years, n_eligible_days = 685, n_delivered = 250), transform(years, n_delivered = 255))) {
+for (outside in list(transform(years, n_eligible_days = 685, n_delivered = 250), transform(years, n_delivered = 255), transform(years, n_eligible_days_used = c(685, 0)))) {
   few <- agreement_table(both, all_measures, outside)
   stopifnot(cell(few, "Signature and flowsheet", "SAT") == "NR", cell(few, "Eligible days compared, No. (% of all)", "SAT") == "NR",
             cell(few, "Positive percent agreement (sensitivity)", "SAT") == "87.4 (82.5-91.0)[^summed]",
@@ -136,6 +136,8 @@ for (outside in list(transform(years, n_eligible_days = 685, n_delivered = 250),
 half <- function(TN) transform(agreement("SAT", 200, 50, 30, TN), sensitivity_label = "2S22_half_charted_SAT")
 half_row <- function(TN) unname(unlist(agreement_definitions_table(rbind(only_sat, half(TN), agreement("SBT", 200, 50, 30, 400)))$rows[4, ]))
 charted_sbt <- agreement_definitions_table(both)$rows
+more_charted <- agreement_table(rbind(only_sat, charted_days("SAT", 200, 55, 30, 100)), all_measures, years)      # other hospitals than in the main analysis
+stopifnot(cell(more_charted, "Negative percent agreement, % (95% CI)", "SAT") == "NR")
 stopifnot(grepl("50%", half_row(200)[1]), startsWith(half_row(200)[2], "87.4"), all(half_row(395)[-1] == "NR"),
           all(charted_sbt[nrow(charted_sbt), -1] == "NR"))
 

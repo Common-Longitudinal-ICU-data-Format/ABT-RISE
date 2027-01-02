@@ -302,20 +302,27 @@ without_days <- function(pooled, trial) if (any(agreement_row(pooled, trial, "Ka
 
 # The percents and any one of the counts give the others back, so the counts of the 2x2 table are printed together or not at
 # all. They are not with a small cell, and not when 1 to 10 eligible days, with or without a trial found, are outside the
-# table: eTable 8 has all eligible days and all trials found, and would give that number back.
+# table: eTable 8 has all eligible days and all trials found, eTable 5 those of the years used, and would give that number back.
 counts_hidden <- function(pooled, years, trial) {
   days <- days_of(pooled, trial)
-  all <- years[years$trial == trial, ]
-  found <- all$n_delivered - sum(days[c("TP", "FP")])
-  not_found <- all$n_eligible_days - all$n_delivered - sum(days[c("FN", "TN")])
-  any(is_small(c(days, found, not_found, found + not_found)))
+  outside <- function(eligible, found) {
+    with_trial <- found - sum(days[c("TP", "FP")])
+    without_trial <- eligible - found - sum(days[c("FN", "TN")])
+    c(with_trial, without_trial, with_trial + without_trial)
+  }
+  of_trial <- years[years$trial == trial, ]
+  any(is_small(c(days, outside(of_trial$n_eligible_days, of_trial$n_delivered), outside(of_trial$n_eligible_days_used, of_trial$n_delivered_used))))
 }
 
 # The days on which a delivery field was charted, with any answer.
 CHARTED_DAYS <- c(SAT = "2S5_charted_days_SAT", SBT = "2S6_charted_days_SBT")
 # A definition that leaves out days of the main analysis: with 1 to 10 days fewer in a cell, the results of both would give
-# that number back, and nothing of the definition is printed.
-fewer_days_hidden <- function(pooled, trial, definition) any(is_small(days_of(pooled, trial) - days_of(pooled, trial, definition)))
+# that number back, and nothing of the definition is printed. Neither with more days in a cell: a hospital with a hidden
+# cell in the main analysis is then in the definition, and its days are not a part of those compared.
+fewer_days_hidden <- function(pooled, trial, definition) {
+  fewer <- days_of(pooled, trial) - days_of(pooled, trial, definition)
+  any(fewer < 0 | is_small(fewer))
+}
 
 # The median of the hospitals with the quartiles, from 5 hospitals on.
 hospitals_cell <- function(row) {
@@ -386,7 +393,7 @@ agreement_table <- function(pooled, measures, years) {
 # The hospital-years that chart the trial beside those that do not: whether the days compared are like the others.
 # `pooled` tells which days Table 2 does not print.
 charted_years_table <- function(years, pooled) {
-  labels <- c("Hospitals, No.[^any_year]", "Hospital-years, No.", "Hospital-years with entries but none for delivery, No.", "Hospitalizations, No.", "Eligible days, No.[^window]",
+  labels <- c("Hospitals, No.[^any_year]", "Hospital-years, No.", "Hospital-years with entries but no delivery entry on an eligible day, No.", "Hospitalizations, No.", "Eligible days, No.[^window]",
               "Eligible days with a trial found by the signature, No. (%)")
   one_trial <- function(trial) {
     row <- years[years$trial == trial, ]
