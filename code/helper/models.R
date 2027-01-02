@@ -615,7 +615,7 @@ in_parallel <- function(copies, one) {
 #            gives the fixed effect of any rows, which a prediction for them needs in the column `certain`. It is NA when the
 #            data say nothing about such a row
 fit_model <- function(name, kind, outcome, exposures, covariates, data, response = outcome, also = NULL,
-                      hospital = TRUE, per_fit = NULL) {
+                      hospital = TRUE, per_fit = NULL, eligibility = NULL) {
   started <- Sys.time()
   copies <- if (is.data.frame(data)) list(data) else data
   complete <- function(copies, terms) {
@@ -633,20 +633,49 @@ fit_model <- function(name, kind, outcome, exposures, covariates, data, response
   }
 
   # An exposure that never varies (no SBT at this site) has no effect to estimate. The other one still has.
+  # When an exposure has a paired eligibility indicator, require both eligible treated and eligible untreated days;
+  # otherwise the rank check would drop eligibility and compare treated days against ineligible days.
+  missing_contrast <- function(d, exps) {
+    if (!length(eligibility)) return(character(0))
+    Filter(function(exp_name) {
+      elig_col <- eligibility[[exp_name]]
+      if (is.na(elig_col) || !elig_col %in% names(d)) return(FALSE)
+      elig <- d[[elig_col]] == 1
+      trt  <- d[[exp_name]]
+      !any(elig & trt == 0, na.rm = TRUE) || !any(elig & trt == 1, na.rm = TRUE)
+    }, intersect(names(eligibility), exps))
+  }
   constant <- exposures[vapply(copies[[1]][exposures], function(v) length(unique(v)) < 2, logical(1))]
   varying  <- setdiff(exposures, constant)
   if (length(constant)) messages <- c(messages, paste(constant, "has one value only and is left out"))
+  no_contrast <- missing_contrast(copies[[1]], varying)
+  if (length(no_contrast)) {
+    varying <- setdiff(varying, no_contrast)
+    messages <- c(messages, paste(no_contrast, "has no eligible untreated days and is not estimable"))
+  }
   problem  <- outcome_problem(kind, copies[[1]][[outcome]])
   if (problem == "" && length(exposures) && !length(varying)) problem <- "no exposure varies"
 
-  checks <- tryCatch(check_copies(covariates, varying, copies), error = function(e) {
-    if (problem == "") problem <<- conditionMessage(e)
-    tibble::tibble(covariate = covariates, action = "dropped", reason = conditionMessage(e), vif = NA_real_, flag = "")
-  })
+  run_checks <- function(exps) {
+    tryCatch(check_copies(covariates, exps, copies), error = function(e) {
+      if (problem == "") problem <<- conditionMessage(e)
+      tibble::tibble(covariate = covariates, action = "dropped", reason = conditionMessage(e), vif = NA_real_, flag = "")
+    })
+  }
+  checks <- run_checks(varying)
   used <- checks$covariate[checks$action == "used"]
 
   # The rows of the model are now known. The hospital term and the units depend on them.
   copies <- same_categories(complete(copies, c(needed, used)), used)
+  dropped_contrast <- missing_contrast(copies[[1]], varying)
+  if (length(dropped_contrast)) {
+    varying <- setdiff(varying, dropped_contrast)
+    messages <- c(messages, paste(dropped_contrast, "has no eligible untreated days and is not estimable"))
+    if (problem == "" && length(exposures) && !length(varying)) problem <- "no exposure varies"
+    checks <- run_checks(varying)
+    used <- checks$covariate[checks$action == "used"]
+    copies <- same_categories(complete(copies, c(needed, used)), used)
+  }
   if (problem == "") problem <- outcome_problem(kind, copies[[1]][[outcome]])
   cluster <- if (hospital) hospital_term(kind, copies[[1]])
   scale_units <- (kind == "logistic" && !is.null(cluster)) || kind %in% c("nb", "ztnb")

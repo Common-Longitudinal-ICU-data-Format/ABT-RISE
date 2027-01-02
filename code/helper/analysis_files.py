@@ -96,16 +96,17 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
     """
     trial = ("sat", "sbt")
     from_sbt = [d.day_flag for d in DEFINITIONS if d.trial == "SBT"] + [c for c in OTHER_ELIGIBLE + OTHER_UNKNOWN if c.startswith("SBT")]
+    pid = ["patient_id"] if "patient_id" in cohort.columns else []
     days = (
         sat.filter("is_vent_day")
         .join(sbt.select(DAY, pl.col("is_eligible").alias("_sbt_eligible"), pl.col("is_indeterminate").alias("_sbt_unknown"),
                          *from_sbt, "SBT_ended_with_ventilation", pl.col("^sbt_.*$")), on=DAY, how="left")
-        .join(cohort.select(ID, *HOSPITAL, pl.col("intubation_time").dt.date().alias("vent_start_date"),
+        .join(cohort.select(ID, *pid, *HOSPITAL, pl.col("intubation_time").dt.date().alias("vent_start_date"),
                             pl.col("index_episode_num").alias("imv_episode_num")), on=ID, how="left")
     )
     raw = [f"{t}_{f}_raw" for t in trial for f in FIELDS]
     out = days.select(
-        *HOSPITAL, ID, "vent_start_date", "vent_day", "icu_day", "icu_day_date", "imv_episode_num",
+        *HOSPITAL, ID, *pid, "vent_start_date", "vent_day", "icu_day", "icu_day_date", "imv_episode_num",
         pl.col("is_eligible").cast(pl.Int8).alias("SAT_eligible"),
         pl.col("_sbt_eligible").cast(pl.Int8).alias("SBT_eligible"),
         pl.col("is_indeterminate").cast(pl.Int8).alias("SAT_elig_unknown"),

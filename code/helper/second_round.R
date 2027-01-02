@@ -57,12 +57,15 @@ expected_by_hospital <- function(copies, observed, coefficients, trial, covariat
       stop("The coefficient file and the model have different terms: ", paste(union(setdiff(beta$term, colnames(x)), setdiff(colnames(x), beta$term)), collapse = ", "))
     data.frame(hospital_id = as.character(days$hospital_id), probability = plogis(drop(x[, beta$term, drop = FALSE] %*% beta$log_estimate)))
   }))
-  counts <- eligible_days(observed, A6_TRIALS[[trial]]) %>%
+  obs_elig <- eligible_days(observed, A6_TRIALS[[trial]]) %>%
     filter(!is.na(hospital_id)) %>%
+    mutate(.cluster_id = if ("patient_id" %in% names(.)) coalesce(as.character(patient_id), as.character(hospitalization_id))
+                         else as.character(hospitalization_id))
+  counts <- obs_elig %>%
     group_by(hospital_id = as.character(hospital_id)) %>%
     summarise(n_eligible_days = n(), n_delivered = sum(delivered),
-              n_patients = n_distinct(hospitalization_id),
-              deff_cluster = { m <- as.numeric(table(hospitalization_id)); sum(m^2) / sum(m) },
+              n_patients = n_distinct(.cluster_id),
+              deff_cluster = { m <- as.numeric(table(.cluster_id)); sum(m^2) / sum(m) },
               .groups = "drop")
   if (!nrow(counts)) {
     return(data.frame(trial = character(0), hospital_id = character(0),

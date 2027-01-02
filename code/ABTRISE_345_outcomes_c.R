@@ -81,11 +81,13 @@ EPISODE_EXPOSURES <- c("SAT_prop_final_primary", "SBT_prop_final_2min")
 
 fit_discrete_time <- function(name, days, exposures = DAY_EXPOSURES, ...)
   fit_model(name, "logistic", "extub_live", exposures,
-            c(unname(ELIGIBLE_DAYS[exposures]), covariates_day), days, also = "ns(vent_day, df = 3)", ...)
+            c(unname(ELIGIBLE_DAYS[exposures]), covariates_day), days, also = "ns(vent_day, df = 3)",
+            eligibility = ELIGIBLE_DAYS[exposures], ...)
 
 fit_cox <- function(name, days, exposures = DAY_EXPOSURES)
   fit_model(name, "cox", "extub_live", exposures,
-            c(unname(ELIGIBLE_DAYS[exposures]), covariates_day), days, response = "Surv(tstart, tstop, extub_live)")
+            c(unname(ELIGIBLE_DAYS[exposures]), covariates_day), days, response = "Surv(tstart, tstop, extub_live)",
+            eligibility = ELIGIBLE_DAYS[exposures])
 
 # No hospital term at any site (plan): crr() cannot fit one.
 fit_fine_gray <- function(name, patients, covariates = covariates_episode)

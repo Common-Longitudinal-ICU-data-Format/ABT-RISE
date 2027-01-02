@@ -132,7 +132,8 @@ hospital_estimates <- function(reference) function(fit, data, certain_effect) {
   }
   expected <- predict(fit, type = "response")
   residual <- (data$delivered - expected) / sqrt(expected * (1 - expected) + 1e-8)
-  clust <- anova_icc(residual, data$hospitalization_id)
+  cluster_id <- if ("patient_id" %in% names(data)) coalesce(as.character(data$patient_id), as.character(data$hospitalization_id)) else data$hospitalization_id
+  clust <- anova_icc(residual, cluster_id)
   list(reference = if (reference$certain %in% 0) at_reference else sign(reference$certain) * Inf, hospitals = hospitals,
        var_patient = clust$var_patient, var_total = clust$var_total)
 }
@@ -162,15 +163,19 @@ hospital_rates <- function(label, model, days) {
   }
   m <- length(model$per_fit)
   between <- function(v) if (m > 1) (1 + 1 / m) * var(v) else 0
-  copies %>%
+  fitted <- copies %>%
     group_by(hospital_id) %>%
-    summarise(trial = label, blup_se = sqrt(mean(variance) + between(blup)), blup = mean(blup), reference = mean_reference(reference),
+    summarise(blup_se = sqrt(mean(variance) + between(blup)), blup = mean(blup), reference = mean_reference(reference),
               .groups = "drop") %>%
     mutate(risk_adj_rate = plogis(reference + blup), risk_adj_rate_lo = plogis(reference + blup - 1.96 * blup_se),
            risk_adj_rate_hi = plogis(reference + blup + 1.96 * blup_se), ref_rate = plogis(reference)) %>%
-    select(trial, hospital_id, blup, blup_se, risk_adj_rate, risk_adj_rate_lo, risk_adj_rate_hi, ref_rate) %>%
-    left_join(raw, by = "hospital_id") %>%
-    arrange(risk_adj_rate)
+    select(hospital_id, blup, blup_se, risk_adj_rate, risk_adj_rate_lo, risk_adj_rate_hi, ref_rate)
+  raw %>%
+    left_join(fitted, by = "hospital_id") %>%
+    mutate(trial = label, .before = 1) %>%
+    select(trial, hospital_id, blup, blup_se, risk_adj_rate, risk_adj_rate_lo, risk_adj_rate_hi, ref_rate,
+           n_eligible, n_delivered, raw_rate) %>%
+    arrange(risk_adj_rate, hospital_id)
 }
 
 # Patient clustering left in the residuals (one-way random-effects ANOVA ICC). The model has no patient term, as in A3 to A5.

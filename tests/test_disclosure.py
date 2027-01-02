@@ -181,7 +181,7 @@ def test_round2_n_patients_complementary_suppression_across_hospitals():
     )
     protected = disclosure.protect(table, disclosure.rule_for("A6_expected_by_hospital.csv"))
     assert column(protected, "n_patients") == ["100", "", ""]
-    assert column(protected, "deff_cluster") == ["2.0", "", ""]
+    assert column(protected, "deff_cluster") == ["2.5", "", ""]
     assert column(protected, "expected_rate") == ["0.40", "", ""]
 
 
@@ -262,7 +262,55 @@ def test_round2_hides_n_patients_and_deff_when_few_repeated_day_patients():
     protected = disclosure.protect(table, disclosure.rule_for("A6_expected_by_hospital.csv"))
     # A has n_eligible_days - n_patients = 1 -> hide A's n_patients (and B as complementary partner) and blank deff_cluster.
     assert column(protected, "n_patients") == ["", "", "100"]
-    assert column(protected, "deff_cluster") == ["", "", "2.00"]
+    assert column(protected, "deff_cluster") == ["", "", "2.5"]
+
+
+def test_round2_coarsens_and_bounds_deff_cluster_against_small_cluster_recovery():
+    table = rows(
+        "trial,hospital_id,n_eligible_days,n_delivered,n_patients,deff_cluster,expected_rate",
+        "SAT,SolCase,100,40,50,2.02,0.40",    # exact 2.02 would imply one 1-day and one 3-day patient -> coarsened to bin midpoint 2.5
+        "SAT,Uniform,100,40,50,2.00,0.40",    # maps to the exact same coarsened bin 2.5 as SolCase
+        "SAT,TooSmall,80,30,40,2.10,0.38",    # n_eligible_days < 100 and n_patients < 44 -> blanked
+        "SAT,Outlier,100,40,50,5.00,0.40",    # above d_safe_max (3.14) -> blanked
+        "SAT,SingleDay,100,40,100,1.00,0.40", # n_eligible_days == n_patients -> exact 1.0
+    )
+    protected = disclosure.protect(table, disclosure.rule_for("A6_expected_by_hospital.csv"))
+    assert column(protected, "deff_cluster") == ["2.5", "2.5", "", "", "1.0"]
+
+
+def test_complete_release_hides_small_nested_gate_diff_across_cells_coefs_and_specs(results, tmp_path):
+    write(results, "A3_tte_outcomes/models/X_A3_discordant_cell_counts.csv",
+          "trial,gate,discordant_group,n_days,n_events,n_hospitalizations\n"
+          "SAT,primary,neither,100,25,60\n"
+          "SAT,primary,sig_only,100,30,60\n"
+          "SAT,primary,fs_only,100,30,60\n"
+          "SAT,primary,both,100,35,60\n"
+          "SAT,10pct,neither,105,26,65\n"
+          "SAT,10pct,sig_only,100,30,60\n"
+          "SAT,10pct,fs_only,100,30,60\n"
+          "SAT,10pct,both,100,35,60\n")
+    write(results, "A3_tte_outcomes/models/X_A3_discordant_validity_coefs.csv",
+          "trial,gate,term,estimate,n,model_role,model\n"
+          "SAT,primary,SAT_sig_only,1.5,400,four_group,A3_discordant_SAT_primary_4grp\n"
+          "SAT,10pct,SAT_sig_only,1.5,405,four_group,A3_discordant_SAT_10pct_4grp\n")
+    write(results, "diagnostics/X_model_specs_a345.csv",
+          "model,n_rows,n_rows_certain,n_hospitalizations,n_events\n"
+          "A3_discordant_SAT_primary_4grp,400,0,200,120\n"
+          "A3_discordant_SAT_10pct_4grp,405,0,205,121\n")
+    share = tmp_path / "share_nested"
+    disclosure.build_share(results, share, "X")
+    with open(share / "A3_tte_outcomes/models/X_A3_discordant_cell_counts.csv", encoding="utf-8", newline="") as f:
+        cells = list(csv.DictReader(f))
+    with open(share / "A3_tte_outcomes/models/X_A3_discordant_validity_coefs.csv", encoding="utf-8", newline="") as f:
+        coefs = list(csv.DictReader(f))
+    with open(share / "diagnostics/X_model_specs_a345.csv", encoding="utf-8", newline="") as f:
+        specs = list(csv.DictReader(f))
+    assert column(cells[4:], "n_events") == ["", "", "", ""]
+    assert column(cells[4:], "n_days") == ["", "", "", ""]
+    assert column(coefs, "n") == ["400", ""]
+    assert specs[0]["n_events"] == "120" and specs[1]["n_events"] == ""
+    assert specs[0]["n_rows"] == "400" and specs[1]["n_rows"] == ""
+    assert specs[0]["n_hospitalizations"] == "200" and specs[1]["n_hospitalizations"] == ""
 
 
 # ---- the whole folder ---------------------------------------------------------------------------

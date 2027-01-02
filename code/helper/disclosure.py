@@ -47,6 +47,8 @@ class Rule:
     sums: tuple = ()                # columns of one row that add up, the total last
     over: tuple | None = None       # (keys, columns): the rows with the same keys add up to a total shown elsewhere
     nested: tuple | None = None     # (slice_keys, item_key, gate_col, (inner, outer), columns): outer is a superset of inner
+    paired: tuple = ()              # (match_col, inner_re, outer_repl, key_cols, columns): matched inner/outer total rows
+    coarsen_deff: bool = False      # coarsen deff_cluster and suppress where cluster-size counts could be recovered
     shares: tuple = ()              # (percent, total): the percent gives a count back
     ranges: tuple | None = None     # keys of a table of ranges: from, to, n
     drop: tuple = ()                # columns that stay at the site
@@ -144,6 +146,77 @@ def mirror_nested(table: list[dict], values: dict, hidden: set, nested: tuple) -
     return hidden
 
 
+def paired_rows(table: list[dict], spec: tuple) -> list[tuple[int, int, tuple]]:
+    """Find (inner_idx, outer_idx, columns) row pairs matched by regex rewrite on match_col plus key_cols."""
+    match_col, inner_re, outer_repl, key_cols, columns = spec
+    pat = re.compile(inner_re)
+    index = {(row.get(match_col), tuple(row.get(k) for k in key_cols)): i for i, row in enumerate(table)}
+    pairs = []
+    for i_in, row in enumerate(table):
+        text = row.get(match_col) or ""
+        if pat.fullmatch(text):
+            outer_val = pat.sub(outer_repl, text)
+            i_out = index.get((outer_val, tuple(row.get(k) for k in key_cols)))
+            if i_out is not None and i_out != i_in:
+                pairs.append((i_in, i_out, columns))
+    return pairs
+
+
+def protect_paired(table: list[dict], values: dict, hidden: set, paired: tuple) -> set:
+    """Hide outer totals when outer minus inner exposes a protected count of 1 to 10."""
+    hidden = set(hidden)
+    for spec in paired:
+        for i_in, i_out, columns in paired_rows(table, spec):
+            for col in columns:
+                v_in, v_out = values.get((i_in, col)), values.get((i_out, col))
+                if v_in is not None and v_out is not None and small(v_out - v_in):
+                    hidden.add((i_out, col))
+    return hidden
+
+
+def mirror_paired(table: list[dict], values: dict, hidden: set, paired: tuple) -> set:
+    """Keep an outer total with zero difference from restoring a hidden inner total."""
+    hidden = set(hidden)
+    for spec in paired:
+        for i_in, i_out, columns in paired_rows(table, spec):
+            for col in columns:
+                if (i_in, col) in hidden and values.get((i_in, col)) == values.get((i_out, col)):
+                    hidden.add((i_out, col))
+    return hidden
+
+
+def coarsen_deff_cluster(table: list[dict], values: dict) -> None:
+    """Coarsen deff_cluster into 1.0-wide d_min-anchored bins, or blank it where cluster-size counts could leak."""
+    k = LARGEST_HIDDEN + 1
+    for i, row in enumerate(table):
+        text = row.get("deff_cluster") or ""
+        if not text:
+            continue
+        n_days = values.get((i, "n_eligible_days"))
+        n_pat = values.get((i, "n_patients"))
+        try:
+            d = float(text)
+        except ValueError:
+            row["deff_cluster"] = ""
+            continue
+        if n_days is None or n_pat is None or n_pat <= 0 or n_days < n_pat:
+            row["deff_cluster"] = ""
+            continue
+        if n_days == n_pat:
+            row["deff_cluster"] = "1.0"
+            continue
+        q0, r0 = divmod(n_days, n_pat)
+        d_min = ((n_pat - r0) * q0 ** 2 + r0 * (q0 + 1) ** 2) / n_days
+        q_top = (n_days - n_pat) // k
+        d_safe_max = (k * (1 + q_top) ** 2 + (n_pat - k)) / n_days
+        if n_days < 100 or n_pat < 4 * k or d < d_min - 1e-9 or d > d_safe_max:
+            row["deff_cluster"] = ""
+            continue
+        bin_idx = max(0, int(d - d_min))
+        mid = d_min + bin_idx + 0.5
+        row["deff_cluster"] = f"{mid:.1f}" if mid <= d_safe_max else ""
+
+
 def protect(table: list[dict], rule: Rule) -> list[dict]:
     """The rows as they may leave the site. Every value is text, as in the file."""
     table = [{name: text for name, text in row.items() if name not in rule.drop} for row in table]
@@ -162,6 +235,8 @@ def protect(table: list[dict], rule: Rule) -> list[dict]:
                 hidden.add((i, part))
     if rule.nested:
         hidden = protect_nested(table, values, hidden, rule.nested)
+    if rule.paired:
+        hidden = protect_paired(table, values, hidden, rule.paired)
 
     sums = [[(i, name) for name in columns] for columns in rule.sums if set(columns) <= set(names) for i in range(len(table))]
     if rule.over:
@@ -175,10 +250,13 @@ def protect(table: list[dict], rule: Rule) -> list[dict]:
                 values[elsewhere] = sum(values.get((i, name)) or 0 for i in members)
                 sums.append([(i, name) for i in members] + [elsewhere])
     hidden = {cell for cell in protect_sums(values, hidden, sums) if cell[0] != "total"}
+    mirrored = hidden
     if rule.nested:
-        mirrored = mirror_nested(table, values, hidden, rule.nested)
-        if mirrored != hidden:
-            hidden = {cell for cell in protect_sums(values, mirrored, sums) if cell[0] != "total"}
+        mirrored = mirror_nested(table, values, mirrored, rule.nested)
+    if rule.paired:
+        mirrored = mirror_paired(table, values, mirrored, rule.paired)
+    if mirrored != hidden:
+        hidden = {cell for cell in protect_sums(values, mirrored, sums) if cell[0] != "total"}
 
     for i, name in hidden:
         table[i][name] = ""
@@ -186,6 +264,8 @@ def protect(table: list[dict], rule: Rule) -> list[dict]:
         for name in names:
             if MADE_FROM_A_COUNT.search(name):
                 table[i][name] = ""
+    if rule.coarsen_deff:
+        coarsen_deff_cluster(table, values)
     for share, total in rule.shares:
         for i, row in enumerate(table):
             whole = values.get((i, total))
@@ -276,7 +356,8 @@ SHARED = {
     "A2_criterion/figures/A2_*boot_dist.csv": Rule(),
     "A2_criterion/figures/A2_D4_kappa_by_ventday*_data.csv": Rule(shares=(("pct_fs_pos", "n_pairs"), ("pct_alg_pos", "n_pairs"))),
     # Analyses 3 to 6: coefficients, variances and curves
-    "A3_tte_outcomes/models/A3_discordant_validity_coefs.csv": Rule(),
+    "A3_tte_outcomes/models/A3_discordant_validity_coefs.csv": Rule(
+        paired=(("gate", r"^primary$", "10pct", ("trial", "model_role", "term"), ("n",)),)),
     "A3_tte_outcomes/models/A3_discordant_cell_counts.csv": Rule(
         parts=(("n_events", "n_days"), ("n_events", "n_hospitalizations"), ("n_hospitalizations", "n_days")),
         over=(("trial", "gate"), ("n_days", "n_events", "n_hospitalizations")),
@@ -303,13 +384,17 @@ SHARED = {
         shares=tuple((name, "n_eligible_days") for name in ("sex_pct_male", "sedation_prior_pct", "NEE_prior_pct"))),
     "A6_expected_by_hospital.csv": Rule(
         parts=DELIVERED + (("n_patients", "n_eligible_days"),),
-        over=(("trial",), ("n_eligible_days", "n_delivered", "n_patients"))),     # second round (D-97)
+        over=(("trial",), ("n_eligible_days", "n_delivered", "n_patients")),
+        coarsen_deff=True),     # second round (D-97)
     "A6_benchmark_outcomes/models/A6_*re_variance_mor.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_*ccc_results.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_icc_patient_diagnostic.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_reference_profile.csv": Rule(),
     # Diagnostics
-    "diagnostics/model_specs_a*.csv": Rule(parts=(("n_events", "n_rows"), ("n_events", "n_hospitalizations"))),
+    "diagnostics/model_specs_a*.csv": Rule(
+        parts=(("n_events", "n_rows"), ("n_events", "n_hospitalizations"), ("n_hospitalizations", "n_rows")),
+        paired=(("model", r"^(A3_discordant_.+)_primary_(.+)$", r"\1_10pct_\2", (),
+                 ("n_rows", "n_rows_certain", "n_hospitalizations", "n_events")),)),
     "diagnostics/model_vcov_a*.csv": Rule(),
     "diagnostics/covariate_checks_a*.csv": Rule(),
     "diagnostics/sensitivity_definitions_all.csv": Rule(),

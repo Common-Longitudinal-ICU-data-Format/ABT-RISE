@@ -105,8 +105,10 @@ def build(sat_rows, sbt_rows, hosps=("H1",), first=None, p=P, **extra):
 # -- File 1 --------------------------------------------------------------------
 def test_only_ventilator_days_and_zero_when_not_eligible():
     f1, _ = build([sat_day(day=1, eligible=False), sat_day(day=2, primary=1, modified=1), sat_day(day=3, vent=False)],
-                  [sbt_day(day=1, eligible=False), sbt_day(day=2, done=0), sbt_day(day=3, eligible=False)])
+                  [sbt_day(day=1, eligible=False), sbt_day(day=2, done=0), sbt_day(day=3, eligible=False)],
+                  H1={"patient_id": "P1"})
     assert f1["vent_day"].to_list() == [1, 2]
+    assert f1["patient_id"].to_list() == ["P1", "P1"]
     assert f1["SAT_delivered_primary"].to_list() == [0, 1] and f1["SBT_delivered_2min"].to_list() == [0, 0]
     assert f1["SAT_eligible"].to_list() == [0, 1] and f1["SBT_eligible"].to_list() == [0, 1]
 

@@ -45,20 +45,21 @@ episode_events <- function(hosp, check = "") {
 # One row per ventilator day. File 1 marks the ventilator day (05:00 to 05:00) of the extubation and of the death:
 # extubation_day and died_today. File 1 also has `extubated`, which is 0 when the patient died later that day.
 # The rule of episode_events() decides here too, so A3 has one event definition: an extubation that does not count
-# is no event, and it ends the rows like a death (ended_today). Patients still on the ventilator at elapsed day 28
-# (A3_ending == "on ventilator at day 28") are censored at day 28, so post-day-28 events never fire on day 28.
+# is no event, and it ends the rows like a death (ended_today). Events beyond the exact 28-day elapsed cutoff
+# (index_imv_hours > 672, time_to_extubation > 28, days_to_death > 28, or A3_ending == "on ventilator at day 28")
+# are censored independently of discharge closure, so late extubations on unclosed stays never fire on day 28.
 day_events <- function(days, hosp) {
-  has_ending <- "A3_ending" %in% names(hosp)
-  joined <- days %>%
-    select(-any_of(c("extubation_cancelled", "A3_ending"))) %>%
-    left_join(select(hosp, hospitalization_id, any_of(c("extubation_cancelled", "A3_ending"))), by = "hospitalization_id")
-  after_28 <- if (has_ending) coalesce(joined$A3_ending == "on ventilator at day 28", FALSE) else FALSE
-  joined %>%
-    mutate(
-      extub_live  = as.integer(!after_28 & extubation_day == 1 & !extubation_cancelled),
-      ended_today = as.integer(!after_28 & (died_today == 1 | (extubation_day == 1 & extubation_cancelled)))
-    ) %>%
-    select(-any_of("A3_ending"))
+  idx <- match(days$hospitalization_id, hosp$hospitalization_id)
+  col_at <- function(name) if (name %in% names(hosp)) hosp[[name]][idx] else rep(NA, nrow(days))
+  cancelled <- coalesce(as.logical(col_at("extubation_cancelled")), FALSE)
+  ending_28 <- coalesce(col_at("A3_ending") == "on ventilator at day 28", FALSE)
+  imv_28    <- coalesce(col_at("index_imv_hours") > 28 * 24, FALSE)
+  extub_28  <- ending_28 | imv_28 | coalesce(col_at("time_to_extubation") > 28, FALSE)
+  death_28  <- ending_28 | imv_28 | coalesce(col_at("days_to_death") > 28, FALSE)
+  mutate(days,
+         extubation_cancelled = cancelled,
+         extub_live  = as.integer(!extub_28 & extubation_day == 1 & !cancelled),
+         ended_today = as.integer((!death_28 & died_today == 1) | (!extub_28 & extubation_day == 1 & cancelled)))
 }
 
 # Days on which the eligibility for both trials is known (rule 11, DEV-25, DEV-27). On the others a setting was never charted,

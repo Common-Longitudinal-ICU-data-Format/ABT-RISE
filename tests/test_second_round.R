@@ -76,6 +76,13 @@ repeated$hospitalization_id <- rep(seq_len(nrow(first) %/% 3 + 1), times = rep(3
 rep_out <- expected_by_hospital(list(repeated), repeated, coefficients, "SAT", covariates)
 m_rep <- as.numeric(table(repeated$hospitalization_id))
 stopifnot(rep_out$n_patients == length(m_rep), near(rep_out$deff_cluster, sum(m_rep^2) / sum(m_rep)), rep_out$deff_cluster > 2)
+# When patient_id is present, repeat hospitalizations of the same patient merge into one patient cluster.
+repeat_adm <- transform(first, hospitalization_id = seq_len(nrow(first)),
+                        patient_id = paste0("P", ((seq_len(nrow(first)) - 1L) %/% 2L) + 1L))
+adm_out <- expected_by_hospital(list(repeat_adm), repeat_adm, coefficients, "SAT", covariates)
+m_adm <- as.numeric(table(repeat_adm$patient_id))
+stopifnot(adm_out$n_patients == length(m_adm), adm_out$n_patients < nrow(repeat_adm),
+          near(adm_out$deff_cluster, sum(m_adm^2) / sum(m_adm)))
 by_hand <- mean(plogis(pooled[["(Intercept)"]] + pooled[["age"]] * first$age + pooled[["sexMale"]] * (first$sex == "Male") + pooled[["CCI"]] * first$CCI +
                          pooled[["SOFA_prior"]] * first$SOFA_prior + pooled[["FiO2_prior"]] * first$FiO2_prior + pooled[["PEEP_prior"]] * first$PEEP_prior +
                          pooled[["sedation_prior"]] * first$sedation_prior + pooled[["NEE_prior"]] * first$NEE_prior))

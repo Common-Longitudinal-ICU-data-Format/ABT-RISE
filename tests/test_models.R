@@ -532,13 +532,34 @@ elig_df$SBT_delivered_2min <- ifelse(elig_df$SBT_eligible == 1, rbinom(2000, 1, 
 # True log-OR of delivery on eligible days is 0 (null), while eligibility itself strongly increases extubation.
 elig_df$extub_live <- rbinom(2000, 1, plogis(-3 + 2.2 * elig_df$SAT_eligible + 2.2 * elig_df$SBT_eligible))
 adj_elig <- quiet(fit_model("elig_adj", "logistic", "extub_live", c("SAT_delivered_primary", "SBT_delivered_2min"),
-                            c("SAT_eligible", "SBT_eligible", "age"), elig_df, also = "ns(vent_day, df = 3)"))
+                            c("SAT_eligible", "SBT_eligible", "age"), elig_df, also = "ns(vent_day, df = 3)",
+                            eligibility = c(SAT_delivered_primary = "SAT_eligible", SBT_delivered_2min = "SBT_eligible")))
 unadj_elig <- quiet(fit_model("elig_unadj", "logistic", "extub_live", c("SAT_delivered_primary", "SBT_delivered_2min"),
                               "age", elig_df, also = "ns(vent_day, df = 3)"))
 stopifnot(adj_elig$status == "fitted",
           identical(adj_elig$exposures, c("SAT_delivered_primary", "SBT_delivered_2min")),
           abs(adj_elig$tidy$log_estimate[adj_elig$tidy$term == "SBT_delivered_2min"]) < 0.35,
           unadj_elig$tidy$log_estimate[unadj_elig$tidy$term == "SBT_delivered_2min"] > 0.8)
+
+# When every SBT-eligible day has an SBT (zero eligible untreated days) while ineligible days exist,
+# SBT_delivered_2min must be marked unestimable (NA) rather than dropping SBT_eligible and comparing against ineligible days,
+# across both discrete-time logistic and cause-specific Cox fits.
+all_treated <- transform(elig_df, SBT_delivered_2min = SBT_eligible, tstart = vent_day - 1, tstop = vent_day)
+elig_map <- c(SAT_delivered_primary = "SAT_eligible", SBT_delivered_2min = "SBT_eligible")
+dt_all_trt <- quiet(fit_model("dt_all_trt", "logistic", "extub_live", names(elig_map),
+                              c("SAT_eligible", "SBT_eligible", "age"), all_treated,
+                              also = "ns(vent_day, df = 3)", eligibility = elig_map))
+cox_all_trt <- quiet(fit_model("cox_all_trt", "cox", "extub_live", names(elig_map),
+                               c("SAT_eligible", "SBT_eligible", "age"), all_treated,
+                               response = "Surv(tstart, tstop, extub_live)", eligibility = elig_map))
+stopifnot(dt_all_trt$status == "fitted",
+          is.na(dt_all_trt$tidy$estimate[dt_all_trt$tidy$term == "SBT_delivered_2min"]),
+          is.finite(dt_all_trt$tidy$estimate[dt_all_trt$tidy$term == "SAT_delivered_primary"]),
+          "SBT_eligible" %in% dt_all_trt$covariates,
+          cox_all_trt$status == "fitted",
+          is.na(cox_all_trt$tidy$estimate[cox_all_trt$tidy$term == "SBT_delivered_2min"]),
+          is.finite(cox_all_trt$tidy$estimate[cox_all_trt$tidy$term == "SAT_delivered_primary"]),
+          "SBT_eligible" %in% cox_all_trt$covariates)
 
 # Blanking an impossible sedation_prior value to NA gets imputed by impute_covariates() (no partial NAs left for Round 2).
 sed_days <- day_rows

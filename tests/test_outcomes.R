@@ -170,14 +170,30 @@ days <- data.frame(hospitalization_id = c(1, 1, 2, 2, 3, 4, 4), vent_day = c(4, 
 days <- day_events(days, coded)
 stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 1L, 0L, 0L)), identical(days$ended_today, c(0L, 0L, 1L, 0L, 0L, 0L, 1L)),
           identical(days$died_today, c(0, 0, 0, 0, 0, 0, 1)), nrow(known_days(days)) == 5)
-# A patient still on the ventilator at elapsed day 28 (A3_ending == "on ventilator at day 28") has no daily event on day 28.
-after_28_hosp <- tibble::tibble(hospitalization_id = c(1L, 2L), extubation_cancelled = c(FALSE, FALSE),
-                                A3_ending = c("on ventilator at day 28", "extubated"))
-after_28_days <- data.frame(hospitalization_id = c(1L, 1L, 2L), vent_day = c(28L, 28L, 5L),
-                            extubation_day = c(1L, 0L, 1L), died_today = c(0L, 1L, 0L))
+# Events beyond the exact 28-day elapsed cutoff are censored independently of discharge closure (including unclosed stays with NA A3_ending).
+after_28_hosp <- tibble::tibble(
+  hospitalization_id = c(1L, 2L, 3L, 4L),
+  extubation_cancelled = c(FALSE, FALSE, FALSE, TRUE),
+  A3_ending = c("on ventilator at day 28", "extubated", NA_character_, "extubation, then death"),
+  index_imv_hours = c(700, 120, 28 * 24 + 8, 27.5 * 24),
+  time_to_extubation = c(29.17, 5.0, 28.33, 27.5),
+  days_to_death = c(NA_real_, NA_real_, NA_real_, 28.5))
+after_28_days <- data.frame(hospitalization_id = c(1L, 1L, 2L, 3L, 4L), vent_day = c(28L, 28L, 5L, 28L, 27L),
+                            extubation_day = c(1L, 0L, 1L, 1L, 1L), died_today = c(0L, 1L, 0L, 0L, 0L))
 after_28_coded <- day_events(after_28_days, after_28_hosp)
-stopifnot(identical(after_28_coded$extub_live, c(0L, 0L, 1L)), identical(after_28_coded$ended_today, c(0L, 0L, 0L)),
+# Hosp 1 (closed >28d): no events. Hosp 2 (closed day 5): extub_live=1. Hosp 3 (unclosed, extubated 28d 8h, A3_ending=NA): extub_live=0.
+# Hosp 4 (extubated 27.5d, died 28.5d within 48h): cancelled extubation occurred <=28d -> extub_live=0, ended_today=1.
+stopifnot(identical(after_28_coded$extub_live, c(0L, 0L, 1L, 0L, 0L)),
+          identical(after_28_coded$ended_today, c(0L, 0L, 0L, 0L, 1L)),
           !"A3_ending" %in% names(after_28_coded))
+# Sensitivity checks (episode_events + day_events) also enforce the exact elapsed 28-day cutoff on unclosed stays.
+unclosed_check_hosp <- tibble::tibble(
+  hospitalization_id = 3L, A3_ending = NA_character_, index_imv_hours = 28 * 24 + 8,
+  time_to_extubation = 28.33, days_to_death = NA_real_,
+  A3_event_every_extubation = NA_character_, A3_time_every_extubation = NA_real_, A3_extubation_cancelled_every_extubation = FALSE)
+unclosed_check_day <- day_events(data.frame(hospitalization_id = 3L, vent_day = 28L, extubation_day = 1L, died_today = 0L),
+                                 episode_events(unclosed_check_hosp, "every_extubation"))
+stopifnot(unclosed_check_day$extub_live == 0L, unclosed_check_day$ended_today == 0L)
 # ---- the known-effect test of the daily model (D-87) ------------------------------------------
 # One patient, five ventilator days. SBT-eligible on days 1, 2, 4 and 5; no SBT on day 1; >=30 min on day 2;
 # <30 min not cut short on day 4; cut short by extubation on day 5. SAT-eligible on days 1 and 2, with a trial on day 1.
@@ -299,8 +315,7 @@ a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
           grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE),
           grepl("episode_events(df_hosp, name)", a4, fixed = TRUE), grepl("A3_outcome_checks_coefs.csv", a4, fixed = TRUE),   # D-74
-          grepl("unname(ELIGIBLE_DAYS[exposures])", a4, fixed = TRUE),
-          grepl("as.numeric(as.Date(icu_day_date) - as.Date(vent_start_date)) <= 28", a4, fixed = TRUE),
+          grepl("eligibility = ELIGIBLE_DAYS[exposures]", a4, fixed = TRUE),
           grepl("SBT_BREAKDOWN_EXPOSURES", a4, fixed = TRUE),
           grepl('"excluded_sbt"', a4, fixed = TRUE),
           grepl("ICU_LOS > 0", a4, fixed = TRUE),
@@ -467,6 +482,27 @@ stopifnot(is.finite(indep_icc$icc), indep_icc$icc < 0.05,
           is.finite(clust_icc$icc), clust_icc$icc > 0.40, clust_icc$icc < 0.60,
           abs(unbal_icc$icc - vp_exact / (vp_exact + msw)) < 1e-10,
           is.na(one_day_icc$icc))
+# hospital_rates() preserves hospitals with observed eligible days even when they have no fitted BLUP, leaving adjusted values NA.
+obs_3h <- data.frame(hospital_id = rep(c("H1", "H2", "H3"), each = 10), delivered = c(rep(1L, 6), rep(0L, 4), rep(1L, 4), rep(0L, 6), rep(1L, 8), rep(0L, 2)))
+mock_model <- list(per_fit = list(list(reference = 0, hospitals = tibble::tibble(hospital_id = c("H1", "H2"), blup = c(0.3, -0.3), variance = c(0.04, 0.04)))))
+rates_3h <- a6_env$hospital_rates("SAT", mock_model, obs_3h)
+stopifnot(nrow(rates_3h) == 3L, setequal(rates_3h$hospital_id, c("H1", "H2", "H3")),
+          rates_3h$n_eligible[rates_3h$hospital_id == "H3"] == 10L,
+          rates_3h$n_delivered[rates_3h$hospital_id == "H3"] == 8L,
+          is.na(rates_3h$blup[rates_3h$hospital_id == "H3"]),
+          is.na(rates_3h$risk_adj_rate[rates_3h$hospital_id == "H3"]),
+          all(is.finite(rates_3h$risk_adj_rate[rates_3h$hospital_id %in% c("H1", "H2")])))
+# hospital_estimates() clusters residuals by patient_id when present (combining repeat admissions of the same patient).
+set.seed(20270102)
+rep_pat_df <- data.frame(
+  patient_id = rep(paste0("P", 1:50), each = 2),
+  hospitalization_id = seq_len(100),
+  age = rnorm(100, 60, 10))
+rep_pat_df$delivered <- rep(rbinom(50, 1, 0.5), each = 2)
+rep_fit <- glm(delivered ~ age, binomial(), rep_pat_df)
+est_pat <- a6_env$hospital_estimates(data.frame(age = 60))(rep_fit, rep_pat_df, function(r) 0)
+est_hosp <- a6_env$hospital_estimates(data.frame(age = 60))(rep_fit, select(rep_pat_df, -patient_id), function(r) 0)
+stopifnot(is.finite(est_pat$var_patient), est_pat$var_patient / est_pat$var_total > 0.8, is.na(est_hosp$var_patient))
 # Script 06 passes observed_days to hospital_rates(), and ABTRISE_second_round.R guards empty expected frames.
 a6_code <- paste(readLines(scripts[4], warn = FALSE), collapse = "\n")
 r2_code <- paste(readLines("code/ABTRISE_second_round.R", warn = FALSE), collapse = "\n")
