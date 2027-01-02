@@ -13,7 +13,8 @@ from typing import NamedTuple
 
 import polars as pl
 
-from helper.cohort import CLOSED, death_before_discharge, linked_death
+from helper.cohort import CLOSED as CLOSED  # noqa: PLC0414
+from helper.cohort import death_before_discharge, is_closed, linked_death
 from helper.localtime import instant
 from helper.params import Params
 from helper.reports import level_name
@@ -162,13 +163,10 @@ def first_hours(wide: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> pl.DataF
     )
 
 
-# CLOSED is defined in helper.cohort and re-exported here for callers such as helper.first_extubation.
-
-
 def without_an_outcome(cohort: pl.DataFrame) -> dict[str, int]:
     """Hospitalizations whose discharge category does not close the stay, so they get no 28-day outcome, by category."""
     category = pl.col("discharge_category")
-    open_stays = cohort.filter(~category.str.to_lowercase().is_in(CLOSED).fill_null(False))
+    open_stays = cohort.filter(~is_closed())
     return dict(open_stays.select(category.fill_null("missing")).to_series().value_counts(sort=True).iter_rows())
 
 
@@ -196,7 +194,7 @@ def outcomes(episodes: pl.DataFrame, cohort: pl.DataFrame, p: Params) -> tuple[p
     counts_as_death = expired | (category == p("death.hospice_category")) if p("death.hospice_counts_as_death") else expired
     cutoff = start + pl.duration(days=p("analysis_files.vfd_days"))
     minimum = pl.duration(hours=p("analysis_files.minimum_free_hours"))
-    valid = (category.is_in(CLOSED) & (start >= pl.col("admission_dttm")) & (start < left)).fill_null(False)
+    valid = (is_closed() & (start >= pl.col("admission_dttm")) & (start < left)).fill_null(False)
     clock = cohort.select(
         ID, start, left, pl.col("imv_outcome_time"), pl.min_horizontal(cutoff, left).alias("_stop"),
         pl.col("death_dttm").cast(cohort.schema["intubation_time"]), "discharge_category", expired.alias("_expired"),

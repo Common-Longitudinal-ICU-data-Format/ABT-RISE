@@ -70,7 +70,7 @@ PR #11 landed paper table generation, hardened small-cell disclosure, the `>=50%
 - **Deferred to Follow-Up Work:**
   - Two statistician Jan 6 calls (A4 Part 2 `betabinomial` vs supplementary `nbinom2`; Round 1 A6 patient random intercept vs Round 2 `deff_cluster`) and coordinating-center `PRIMARY_MODELS` promotion once statistician confirms.
   - Syncing locked ABT-RISE clinical rules into `clif-compass` v10 alongside G3 review.
-  - Re-running Mac Studio Rush and MIMIC smoke tests (requires explicit PI run approval after this PR lands).
+  - Re-running real-data site smoke tests on approved site snapshots after this PR lands.
 
 ---
 
@@ -254,4 +254,4 @@ flowchart TB
 - All seven units (`U1`–`U7`) implemented cleanly on `pre-freeze-methodology-fixes` with no dead/experimental code or PHI/real-data outputs in tracked files.
 - All checks in the Verification Contract pass locally with zero failures.
 - `ce-simplify-code`, `ce-code-review`, and `sol-loop` (GPT-6.2 Sol) pass with no open blockers or `should` findings.
-- Pull request opened against `main` (left unmerged for PI review) with CI passing, linked to the thread, and Ashley's Jan 6 review email drafted in local scratch and presented in chat.
+- Pull request opened against `main` (left unmerged for PI review) with CI passing, plus summary notes prepared for statistician review.

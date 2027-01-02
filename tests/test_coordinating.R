@@ -1290,6 +1290,14 @@ disc_pooled <- pool_ratios(row_status(contrasts, contrasts$aside, disc_specs),
 stopifnot(nrow(disc_pooled) == 1L, disc_pooled$n_sites == 2L, disc_pooled$pooled,
           disc_pooled$estimate > exp(0.40), disc_pooled$estimate < exp(0.50))
 
+# Coordinating exposure_rows() excludes SAT_eligible*/SBT_eligible* covariates while keeping all trial exposure terms.
+elig_terms <- data.frame(
+  term = c("SAT_delivered_primary", "SBT_delivered_2min", "SAT_eligible", "SBT_eligible",
+           "SBT_eligible_night_peep5", "SAT_sig_only", "SBT_held_30min", "age"),
+  stringsAsFactors = FALSE)
+stopifnot(identical(exposure_rows(elig_terms)$term,
+                    c("SAT_delivered_primary", "SBT_delivered_2min", "SAT_sig_only", "SBT_held_30min")))
+
 unlink(c(checks, guards, reading, runs, figures, input, output, only_models, output_models, other_version, output_version, trouble, output_trouble,
          given_twice, study, output_study), recursive = TRUE)
 if (!has_bayesmeta) cat("The package bayesmeta is not installed: the Bayesian sensitivity was not checked\n")

@@ -665,8 +665,9 @@ measure_of <- function(family) {
   measure
 }
 
-# The SAT and SBT rows of a coefficient table: the exposures. The other rows are covariates.
-exposure_rows <- function(coefficients) coefficients[grepl("^S[AB]T_", coefficients$term), ]
+# The SAT and SBT rows of a coefficient table: the exposures, excluding eligibility adjustment covariates.
+exposure_rows <- function(coefficients)
+  coefficients[grepl("^S[AB]T_", coefficients$term) & !grepl("^S[AB]T_elig", coefficients$term), , drop = FALSE]
 
 # A site's limits span at least this many standard errors on each side when the standard error is on the log
 # scale: 1.96, or more after Rubin's rules with few copies. A clearly smaller factor means that the standard
@@ -1017,6 +1018,7 @@ discordant_contrasts <- function(coefs, vcov, vcov_aside = NULL) {
   four_grp <- coefs[coefs$model_role %in% "four_group", , drop = FALSE]
   if (!nrow(four_grp)) return(coefs[0, , drop = FALSE])
   groups <- unique(four_grp[c("site", "trial", "gate", "model")])
+  vcov_sub <- if (!is.null(vcov) && nrow(vcov)) vcov[vcov$model %in% unique(groups$model), , drop = FALSE] else NULL
   v_entry <- function(sub_v, t1, t2) {
     if (is.null(sub_v) || !nrow(sub_v)) return(NA_real_)
     hit <- sub_v$covariance[(sub_v$term_1 == t1 & sub_v$term_2 == t2) | (sub_v$term_1 == t2 & sub_v$term_2 == t1)]
@@ -1048,7 +1050,7 @@ discordant_contrasts <- function(coefs, vcov, vcov_aside = NULL) {
       template$warnings <- "not estimable: sig_only or fs_only estimate missing"
       return(template)
     }
-    sub_v <- if (!is.null(vcov) && nrow(vcov)) vcov[vcov$site == g$site & vcov$model == g$model, , drop = FALSE] else NULL
+    sub_v <- if (!is.null(vcov_sub) && nrow(vcov_sub)) vcov_sub[vcov_sub$site == g$site & vcov_sub$model == g$model, , drop = FALSE] else NULL
     v_ss <- v_entry(sub_v, sig_term, sig_term)
     v_ff <- v_entry(sub_v, fs_term, fs_term)
     v_sf <- v_entry(sub_v, sig_term, fs_term)

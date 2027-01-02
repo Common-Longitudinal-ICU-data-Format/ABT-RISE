@@ -589,7 +589,7 @@ check_label <- function(model) vapply(model, function(name) {
 }, "", USE.NAMES = FALSE)
 
 MEASURE_NOTES <- c(
-  daily = "A day with a trial compared with every other ventilator day.",
+  daily = "A day with a trial compared with an eligible ventilator day without one.",
   episode = "Trials on all eligible days compared with trials on none.",
   single = "From 1 site only, not pooled.")
 ratio_abbreviations <- "HR, hazard ratio; ICU, intensive care unit; NA, not applicable; NE, not estimated; NR, not reported; OR, odds ratio; RR, rate ratio; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial; sHR, subdistribution hazard ratio."

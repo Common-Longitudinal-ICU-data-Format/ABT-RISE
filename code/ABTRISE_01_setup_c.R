@@ -381,24 +381,24 @@ clean_impossible_values <- function(pp, hosp) {
   }
   summary_tbl <- bind_rows(summarize_file(pp, "File1"), summarize_file(hosp, "File2"))
 
-  # Blank impossible covariates to NA in place so extubation days and vent_day continuity stay intact.
-  for (v in intersect(names(covariate_impossible_ranges), names(pp))) {
-    rng <- covariate_impossible_ranges[[v]]
-    bad <- !is.na(pp[[v]]) & (pp[[v]] < rng[1] | pp[[v]] > rng[2])
-    if (any(bad)) pp[[v]][bad] <- NA
+  blank_covariates <- function(df) {
+    for (v in intersect(names(covariate_impossible_ranges), names(df))) {
+      rng <- covariate_impossible_ranges[[v]]
+      bad <- !is.na(df[[v]]) & (df[[v]] < rng[1] | df[[v]] > rng[2])
+      if (any(bad)) df[[v]][bad] <- NA
+    }
+    df
   }
-  for (v in intersect(names(covariate_impossible_ranges), names(hosp))) {
-    rng <- covariate_impossible_ranges[[v]]
-    bad <- !is.na(hosp[[v]]) & (hosp[[v]] < rng[1] | hosp[[v]] > rng[2])
-    if (any(bad)) hosp[[v]][bad] <- NA
-  }
+  pp   <- blank_covariates(pp)
+  hosp <- blank_covariates(hosp)
 
-  # Exclude cohort/outcome coding errors from File 2 and immediately re-sync File 1.
+  keep_hosp <- rep(TRUE, nrow(hosp))
   for (v in intersect(names(cohort_impossible_ranges), names(hosp))) {
-    rng  <- cohort_impossible_ranges[[v]]
-    hosp <- hosp %>% filter(is.na(.data[[v]]) | (.data[[v]] >= rng[1] & .data[[v]] <= rng[2]))
+    rng <- cohort_impossible_ranges[[v]]
+    keep_hosp <- keep_hosp & (is.na(hosp[[v]]) | (hosp[[v]] >= rng[1] & hosp[[v]] <= rng[2]))
   }
-  pp <- pp %>% filter(hospitalization_id %in% hosp$hospitalization_id)
+  hosp <- hosp[keep_hosp, , drop = FALSE]
+  pp   <- pp %>% filter(hospitalization_id %in% hosp$hospitalization_id)
 
   list(pp = pp, hosp = hosp, summary = summary_tbl)
 }

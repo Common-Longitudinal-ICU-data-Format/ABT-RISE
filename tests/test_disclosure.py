@@ -185,6 +185,86 @@ def test_round2_n_patients_complementary_suppression_across_hospitals():
     assert column(protected, "expected_rate") == ["0.40", "", ""]
 
 
+def test_discordant_counts_hide_small_non_event_hospitalizations_and_repeat_days():
+    table = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,25,11,12",
+        "SAT,primary,sig_only,60,15,30",
+        "SAT,primary,fs_only,30,12,29",
+        "SAT,primary,both,100,30,60",
+    )
+    protected = disclosure.protect(table, disclosure.rule_for("A3_tte_outcomes/models/A3_discordant_cell_counts.csv"))
+    # neither has n_hospitalizations - n_events = 1 (small) -> hide n_events + partner (fs_only=12)
+    assert column(protected, "n_events") == ["", "15", "", "30"]
+    # fs_only has n_days - n_hospitalizations = 1 (small) -> hide n_hospitalizations + partner (neither=12)
+    assert column(protected, "n_hospitalizations") == ["", "30", "", "60"]
+
+
+def test_discordant_counts_protect_nested_primary_and_10pct_gates():
+    # Case 1: 10pct adds only 1 event total across the extra hospital-years -> all 10pct n_events hidden, primary intact.
+    small_total = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,100,29,60",
+        "SAT,primary,sig_only,100,40,65",
+        "SAT,primary,fs_only,100,50,75",
+        "SAT,primary,both,100,60,80",
+        "SAT,10pct,neither,120,30,75",
+        "SAT,10pct,sig_only,100,40,65",
+        "SAT,10pct,fs_only,100,50,75",
+        "SAT,10pct,both,100,60,80",
+    )
+    rule = disclosure.rule_for("A3_tte_outcomes/models/A3_discordant_cell_counts.csv")
+    p1 = disclosure.protect(small_total, rule)
+    assert column(p1[:4], "n_events") == ["29", "40", "50", "60"]
+    assert column(p1[4:], "n_events") == ["", "", "", ""]
+
+    # Case 2: 10pct adds 26 events total, with diff = [1, 25, 0, 0] -> hide both differing 10pct cells, primary intact.
+    partial_diff = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,100,29,60",
+        "SAT,primary,sig_only,100,40,65",
+        "SAT,primary,fs_only,100,50,75",
+        "SAT,primary,both,100,60,80",
+        "SAT,10pct,neither,120,30,75",
+        "SAT,10pct,sig_only,140,65,95",
+        "SAT,10pct,fs_only,100,50,75",
+        "SAT,10pct,both,100,60,80",
+    )
+    p2 = disclosure.protect(partial_diff, rule)
+    assert column(p2[:4], "n_events") == ["29", "40", "50", "60"]
+    assert column(p2[4:], "n_events") == ["", "", "50", "60"]
+
+    # Case 3: primary hides n_events (12 - 11 = 1), 10pct has identical n_events=11 with larger n_hospitalizations=35 ->
+    # 10pct must not restore the hidden primary count.
+    mirror = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,30,11,12",
+        "SAT,primary,sig_only,100,40,65",
+        "SAT,primary,fs_only,100,50,75",
+        "SAT,primary,both,100,60,80",
+        "SAT,10pct,neither,60,11,35",
+        "SAT,10pct,sig_only,130,60,90",
+        "SAT,10pct,fs_only,130,70,100",
+        "SAT,10pct,both,130,80,110",
+    )
+    p3 = disclosure.protect(mirror, rule)
+    assert p3[0]["n_events"] == ""
+    assert p3[4]["n_events"] == ""
+
+
+def test_round2_hides_n_patients_and_deff_when_few_repeated_day_patients():
+    table = rows(
+        "trial,hospital_id,n_eligible_days,n_delivered,n_patients,deff_cluster,expected_rate",
+        "SAT,A,12,12,11,1.17,0.40",
+        "SAT,B,80,30,40,2.00,0.38",
+        "SAT,C,200,80,100,2.00,0.42",
+    )
+    protected = disclosure.protect(table, disclosure.rule_for("A6_expected_by_hospital.csv"))
+    # A has n_eligible_days - n_patients = 1 -> hide A's n_patients (and B as complementary partner) and blank deff_cluster.
+    assert column(protected, "n_patients") == ["", "", "100"]
+    assert column(protected, "deff_cluster") == ["", "", "2.00"]
+
+
 # ---- the whole folder ---------------------------------------------------------------------------
 def write(folder, name: str, text: str) -> None:
     (folder / name).parent.mkdir(parents=True, exist_ok=True)

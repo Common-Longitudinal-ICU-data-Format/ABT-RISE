@@ -129,8 +129,9 @@ coefficients_of <- function(fitted, ...) {
 # The SAT and SBT rows of a model, labelled for a figure. They carry the name of the model, its rows and its
 # hospitals, so that the coordinating center can combine the files of the sites without another file.
 exposure_rows <- function(model, ...) {
+  exps <- model$exposures
   coefficients_of(model) %>%
-    filter(str_detect(term, "^S[AB]T_")) %>%
+    filter(term %in% exps) %>%
     mutate(trial = str_sub(term, 1, 3),
            est_label = if_else(is.na(estimate), "not fitted",
                                sprintf("%.2f (%.2f–%.2f)", estimate, conf.low, conf.high)), ...)
@@ -327,28 +328,27 @@ run_discordant_validity <- function(model_days, all_days, covariates_day) {
   all_coefs <- list()
   all_counts <- list()
   for (trial in c("SAT", "SBT")) {
-    elig_col <- paste0(trial, "_eligible")
     for (gate in names(gates)) {
       years_used <- filter(hospital_years(all_days, trial, min_pct = gates[[gate]]), used)
       if (!nrow(years_used)) next
-      gate_pp <- in_qualifying_years(all_days, years_used)
-      if (!any(is_charted(filter(gate_pp, .data[[elig_col]] == 1), trial, DELIVERY_FIELDS))) next
       disc_copies <- each_copy(model_days, function(d) discordant_days(in_qualifying_years(d, years_used), trial))
       if (!nrow(disc_copies[[1]])) next
       covs     <- c(covariates_day, "other_trial", "other_eligible")
       exp_4grp <- discordant_exposures(trial)
+      fit_disc <- function(suffix, exps) {
+        fit_model(paste("A3_discordant", trial, gate, suffix, sep = "_"), "logistic", "extub_live",
+                  exps, covs, disc_copies, also = "ns(vent_day, df = 3)")
+      }
+      role_coefs <- function(fitted, exps, role) {
+        coefficients_of(fitted) %>% filter(term %in% exps) %>% mutate(model_role = role)
+      }
+      fit_4grp <- fit_disc("4grp", exp_4grp)
       exp_sig  <- paste0(trial, "_sig_any")
       exp_fs   <- paste0(trial, "_fs_any")
-      fit_4grp <- fit_model(paste("A3_discordant", trial, gate, "4grp", sep = "_"), "logistic", "extub_live",
-                            exp_4grp, covs, disc_copies, also = "ns(vent_day, df = 3)")
-      fit_sig  <- fit_model(paste("A3_discordant", trial, gate, "sig_alone", sep = "_"), "logistic", "extub_live",
-                            exp_sig, covs, disc_copies, also = "ns(vent_day, df = 3)")
-      fit_fs   <- fit_model(paste("A3_discordant", trial, gate, "fs_alone", sep = "_"), "logistic", "extub_live",
-                            exp_fs, covs, disc_copies, also = "ns(vent_day, df = 3)")
       all_coefs[[length(all_coefs) + 1]] <- bind_rows(
-        coefficients_of(fit_4grp) %>% filter(term %in% exp_4grp) %>% mutate(model_role = "four_group"),
-        coefficients_of(fit_sig)  %>% filter(term == exp_sig)    %>% mutate(model_role = "signature_alone"),
-        coefficients_of(fit_fs)   %>% filter(term == exp_fs)     %>% mutate(model_role = "flowsheet_alone")
+        role_coefs(fit_4grp, exp_4grp, "four_group"),
+        role_coefs(fit_disc("sig_alone", exp_sig), exp_sig, "signature_alone"),
+        role_coefs(fit_disc("fs_alone", exp_fs), exp_fs, "flowsheet_alone")
       ) %>% mutate(trial = trial, gate = gate, .before = 1)
       count_src <- if (fit_4grp$n > 0) fit_4grp$data else disc_copies[[1]]
       all_counts[[length(all_counts) + 1]] <- count_src %>%

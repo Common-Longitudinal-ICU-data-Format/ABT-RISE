@@ -65,13 +65,13 @@ add_hazards <- function(hosp) {
   mutate(hosp, hazard_extubated = hazard("extubated"), hazard_competing = hazard("competing"))
 }
 
-DAY_TARGETS <- c("SOFA_prior", "FiO2_prior", "PEEP_prior")
-DAY_PREDICTORS <- c("vent_day", "sedation_prior", "NEE_prior", "SAT_eligible", "SBT_eligible", "SAT_delivered_primary",
+DAY_TARGETS <- c("SOFA_prior", "FiO2_prior", "PEEP_prior", "sedation_prior")
+DAY_PREDICTORS <- c("vent_day", "NEE_prior", "SAT_eligible", "SBT_eligible", "SAT_delivered_primary",
                     "SBT_delivered_2min", "extub_live", "ended_today", "age", "SOFA_bl", "FiO2_bl", "PEEP_bl",
                     "other_days_SOFA", "other_days_FiO2", "other_days_PEEP", "hospital_id")
 
 # The day after the intubation: its prior-day values are the values at time zero.
-MEASURED_TWICE <- c(SOFA_prior = "SOFA_bl", FiO2_prior = "FiO2_bl", PEEP_prior = "PEEP_bl")
+MEASURED_TWICE <- c(SOFA_prior = "SOFA_bl", FiO2_prior = "FiO2_bl", PEEP_prior = "PEEP_bl", sedation_prior = "sedation_bl")
 copy_time_zero <- function(days) {
   first <- as.Date(days$icu_day_date) - 1 == as.Date(days$vent_start_date)
   for (name in names(MEASURED_TWICE)) {

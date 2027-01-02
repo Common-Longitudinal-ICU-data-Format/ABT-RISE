@@ -93,16 +93,16 @@ cat("\n")
 # ---------------------------------------------------------------------------
 
 # One-way random-effects ANOVA intraclass correlation for unbalanced patient day clusters.
-# Replaces raw var(patient means) / var(residuals), which overstates ICC by ~1/m even under zero clustering.
 anova_icc <- function(residual, group) {
   ok <- is.finite(residual) & !is.na(group)
   y <- residual[ok]
-  g <- as.character(group[ok])
   N <- length(y)
-  k <- length(unique(g))
+  if (N < 2L) return(list(var_patient = NA_real_, var_total = NA_real_, icc = NA_real_))
+  agg <- rowsum(cbind(y, 1), group[ok], reorder = FALSE)
+  k <- nrow(agg)
   if (k < 2L || N <= k) return(list(var_patient = NA_real_, var_total = NA_real_, icc = NA_real_))
-  counts <- as.numeric(table(g))
-  means  <- as.numeric(tapply(y, g, mean))
+  counts <- agg[, 2]
+  means  <- agg[, 1] / counts
   grand  <- mean(y)
   ssb    <- sum(counts * (means - grand)^2)
   sst    <- sum((y - grand)^2)

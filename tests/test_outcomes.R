@@ -315,8 +315,17 @@ stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4
 a345_exprs <- parse(scripts[3])
 a345_env <- new.env(parent = globalenv())
 for (e in a345_exprs) if (is.call(e) && identical(e[[1]], quote(`<-`)) &&
-                          deparse1(e[[2]]) %in% c("each_copy", "coefficients_of", "in_qualifying_years", "run_discordant_validity")) eval(e, a345_env)
-stopifnot(exists("run_discordant_validity", envir = a345_env, inherits = FALSE))
+                          deparse1(e[[2]]) %in% c("each_copy", "coefficients_of", "exposure_rows", "in_qualifying_years", "run_discordant_validity")) eval(e, a345_env)
+stopifnot(exists("run_discordant_validity", envir = a345_env, inherits = FALSE),
+          exists("exposure_rows", envir = a345_env, inherits = FALSE))
+# exposure_rows() must return only the model's declared exposures, never SAT_eligible/SBT_eligible covariates.
+fake_fit <- list(
+  name = "A3_primary_discrete_time", kind = "logistic", exposures = c("SAT_delivered_primary", "SBT_delivered_2min"),
+  tidy = tibble::tibble(term = c("SAT_delivered_primary", "SBT_delivered_2min", "SAT_eligible", "SBT_eligible", "age"),
+                        estimate = c(1.5, 2.0, 3.0, 4.0, 1.0), conf.low = rep(0.9, 5), conf.high = rep(5.0, 5)),
+  n = 100L, n_hospitals = 2L, hospital_variance = 0.1
+)
+stopifnot(identical(a345_env$exposure_rows(fake_fit)$term, c("SAT_delivered_primary", "SBT_delivered_2min")))
 set.seed(20270102)
 n_disc <- 400
 disc_pp <- data.frame(

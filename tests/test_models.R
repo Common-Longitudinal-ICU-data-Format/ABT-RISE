@@ -536,7 +536,20 @@ adj_elig <- quiet(fit_model("elig_adj", "logistic", "extub_live", c("SAT_deliver
 unadj_elig <- quiet(fit_model("elig_unadj", "logistic", "extub_live", c("SAT_delivered_primary", "SBT_delivered_2min"),
                               "age", elig_df, also = "ns(vent_day, df = 3)"))
 stopifnot(adj_elig$status == "fitted",
+          identical(adj_elig$exposures, c("SAT_delivered_primary", "SBT_delivered_2min")),
           abs(adj_elig$tidy$log_estimate[adj_elig$tidy$term == "SBT_delivered_2min"]) < 0.35,
           unadj_elig$tidy$log_estimate[unadj_elig$tidy$term == "SBT_delivered_2min"] > 0.8)
+
+# Blanking an impossible sedation_prior value to NA gets imputed by impute_covariates() (no partial NAs left for Round 2).
+sed_days <- day_rows
+sed_days$sedation_prior <- sample(0:1, nrow(sed_days), TRUE)
+sed_days$sedation_prior[c(1, 2, n + 3)] <- NA
+sed_hosp <- hosp
+sed_hosp$sedation_bl <- sample(0:1, nrow(sed_hosp), TRUE)
+sed_imp <- quiet(impute_covariates(sed_hosp, sed_days))
+stopifnot("sedation_prior" %in% DAY_TARGETS,
+          !anyNA(sed_imp$days[[1]]$sedation_prior),
+          all(sed_imp$days[[1]]$sedation_prior %in% c(0, 1)),
+          identical(sed_imp$days[[1]]$sedation_prior[1:2], sed_imp$patients[[1]]$sedation_bl[1:2]))
 
 cat("Synthetic models passed\n")

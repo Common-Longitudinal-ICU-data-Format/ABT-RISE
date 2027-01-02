@@ -694,7 +694,7 @@ fit_model <- function(name, kind, outcome, exposures, covariates, data, response
     messages <- paste0(names(counts), " (", counts, "x)")
   }
   d <- copies[[1]]
-  result <- list(name = name, kind = kind, tidy = mutate(tidy, warnings = paste(messages, collapse = "; ")),
+  result <- list(name = name, kind = kind, exposures = exposures, tidy = mutate(tidy, warnings = paste(messages, collapse = "; ")),
                  covariates = used, not_estimable = names(unknown), data = d, n = nrow(d),
                  n_hospitals = n_distinct(d$hospital_id, na.rm = TRUE),
                  hospital_variance = if (length(fits)) mean(vapply(fits, `[[`, 0, "hospital_variance")) else NA_real_,
@@ -730,7 +730,8 @@ report_model <- function(model, started) {
   cat("\n--", model$name, "|", model$status, "| rows:", model$n, "| seconds:", round(as.numeric(difftime(Sys.time(), started, units = "secs"))),
       "| covariates:", paste(model$covariates, collapse = ", "), "\n")
   if (length(model$warnings)) cat("   Warnings:", paste(model$warnings, collapse = "; "), "\n")
-  exposures <- filter(model$tidy, str_detect(term, "^S[AB]T_"))
+  exps <- model$exposures
+  exposures <- filter(model$tidy, term %in% exps)
   if (nrow(exposures)) print(as.data.frame(select(exposures, term, estimate, conf.low, conf.high, p.value)), row.names = FALSE)
 }
 

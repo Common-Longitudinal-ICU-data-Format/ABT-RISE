@@ -488,13 +488,17 @@ def local_death_time(patient: pl.DataFrame, timezone: str) -> pl.DataFrame:
     return patient.with_columns(instant(pl.col("death_dttm").cast(pl.Datetime("us")), timezone))
 
 
-# CLIF discharge_category closed dispositions (shared with analysis_files.py and first_extubation.py; Compass V10-11).
 CLOSED = {
     "home", "skilled nursing facility (snf)", "expired", "acute inpatient rehab facility",
     "hospice", "long term care hospital (ltach)", "acute care hospital", "group home",
     "chemical dependency", "against medical advice (ama)", "assisted living", "other",
     "psychiatric hospital", "shelter", "jail",
 }
+
+
+def is_closed() -> pl.Expr:
+    """True when discharge_category records a closed CLIF 2.1 stay."""
+    return pl.col("discharge_category").cast(pl.String).str.to_lowercase().is_in(CLOSED).fill_null(False)
 
 
 def discharged_to(category: str) -> pl.Expr:
@@ -539,7 +543,7 @@ def death_columns(cohort: pl.DataFrame, p: Params) -> pl.DataFrame:
     died_or_hospice: died in hospital or discharged to hospice, at any time of the stay (rule 10).
     Unclosed or missing discharge dispositions leave in-hospital vital status unknown (null), matching 28-day outcomes.
     """
-    closed = pl.col("discharge_category").cast(pl.String).str.to_lowercase().is_in(CLOSED).fill_null(False)
+    closed = is_closed()
     expired, hospice = discharged_to(p("death.expired_category")), discharged_to(p("death.hospice_category"))
     died = pl.col("death_dttm")
     in_hosp = in_hospital_death(p, "intubation_time")

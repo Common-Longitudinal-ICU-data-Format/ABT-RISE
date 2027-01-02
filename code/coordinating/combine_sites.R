@@ -511,7 +511,7 @@ pool_discordant_validity <- function(run) {
   coefs <- with_aside(run, FILES[["discordant"]])
   if (is.null(coefs) || !nrow(coefs)) skip("no site sent ", FILES[["discordant"]])
   vcov <- with_aside(run, FILES[["vcov_a345"]])
-  vcov_aside <- setNames(aside(run, FILES[["vcov_a345"]]), run$sites$site)
+  vcov_aside <- aside(run, FILES[["vcov_a345"]])
   contrasts <- discordant_contrasts(coefs, vcov, vcov_aside)
   combined <- exposure_rows(bind_rows(coefs, contrasts))
   rows <- row_status(combined, combined$aside, run$specifications)
