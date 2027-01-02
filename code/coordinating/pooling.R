@@ -1072,14 +1072,18 @@ no_medians <- function(pooled) {
   for (column in c("median", "median_low", "median_high", "q25", "q25_low", "q25_high", "q75", "q75_low", "q75_high")) pooled[[column]] <- NA_real_
   pooled$median_cell_kind <- NA_character_
   pooled$median_cell <- NA_character_
+  pooled$median_n <- pooled$median_n_sites <- NA_real_
+  pooled$median_note <- NA_character_
   pooled
 }
 
-# Puts the medians and quartiles from the ranges beside the rows of their variable and group.
+# Puts the medians and quartiles from the ranges beside the rows of their variable and group. median_n, median_n_sites
+# and median_note say whom they describe: a site with fewer than 11 patients in a group sends no count for it.
 with_medians <- function(pooled, ranges, digits) {
   if (is.null(ranges)) return(no_medians(pooled))
   medians <- pool_ranges(ranges, digits)
-  medians <- medians[setdiff(names(medians), c("scale", "n_sites", "n", "note"))]
+  medians$scale <- NULL
+  names(medians) <- sub("^(n|n_sites|note)$", "median_\\1", names(medians))
   as.data.frame(left_join(pooled, medians, by = c("variable", "group")))
 }
 

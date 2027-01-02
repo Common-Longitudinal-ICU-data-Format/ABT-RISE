@@ -443,6 +443,12 @@ stopifnot(pool_ranges(nobody_outside)$median == 1, pool_ranges(nobody_outside)$m
 # So few patients that the ones outside could hold the quartile: the limits say so.
 few_patients <- transform(rare_drug, n = 30)
 stopifnot(pool_ranges(few_patients)$median_high <= 0.001, pool_ranges(few_patients)$q75_high == 1)
+# A site with fewer than 11 patients in a group sends no count. The pooled Table 1 then says whom the median describes.
+too_few <- data.frame(site = "B", variable = "Age", group = "Overall", scale = "continuous", from = 0, to = NA, n = NA)
+without_b <- pool_table1(table1, ranges = rbind(transform(by_tens, site = "A"), too_few))
+without_b <- without_b[without_b$variable == "Age" & without_b$group == "Overall", ]
+stopifnot(identical(unlist(without_b[c("median", "median_n", "median_n_sites")], use.names = FALSE), c(10, 20, 1)),
+          isTRUE(grepl("fewer than 11 patients: B", without_b$median_note)))
 # The pooled Table 1 takes the medians beside the means. A variable without ranges has none.
 medians_beside <- pool_table1(table1, ranges = transform(by_tens, site = "A"))
 stopifnot(medians_beside$median[medians_beside$variable == "Age"] == 10, medians_beside$median_cell[medians_beside$variable == "Age"] == "10.0 (5.0-15.0)",

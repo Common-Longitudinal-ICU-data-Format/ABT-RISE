@@ -1134,7 +1134,7 @@ No Python change. Python still writes `SAT_delivered_or_extubated` and its propo
 
 ### C17. New columns of File 2
 
-- **Now:** `ICU_LOS_after_landmark`, in days, negative for a patient who left the first ICU before the landmark (D-94). `race`, `ethnicity` and `language` with one name per category in CLIF 2.1 and 3.0 (D-95). No model reads the last three.
+- **Now:** `ICU_LOS_after_landmark`, in days, negative for a patient who left the first ICU before the landmark (D-94). `race`, `ethnicity` and `language` with one name per category in CLIF 2.1 and 3.0 (D-95). No model reads the last three. `age` is in completed years, as CLIF defines it: a patient charted as 65.9 is 65.
 - **Test:** the last two tests of `tests/test_analysis_files.py`.
 
 ### Small changes of part C without a decision

@@ -331,7 +331,7 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
         .with_columns(pl.col(*proportions, *windows).fill_null(0), pl.col("n_vent_days").fill_null(0).cast(pl.Int64))
         .select(
             ID, *HOSPITAL,
-            pl.col("age_at_admission").alias("age"), pl.col("sex_category").alias("sex"), pl.col("cci_score").alias("CCI"),
+            pl.col("age_at_admission").floor().alias("age"), pl.col("sex_category").alias("sex"), pl.col("cci_score").alias("CCI"),
             # For the description of the patients only (D-95). One name for each category, in CLIF 2.1 and 3.0
             level_name("race_category").alias("race"), level_name("ethnicity_category").alias("ethnicity"),
             pl.when(level_name("language_category").is_in(["unknown", "unknown or nan"])).then(None)

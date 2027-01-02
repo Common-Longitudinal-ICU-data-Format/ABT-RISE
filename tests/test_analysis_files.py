@@ -178,6 +178,12 @@ def test_rolling_proportion_uses_only_earlier_days():
 
 
 # -- File 2 --------------------------------------------------------------------
+def test_age_is_in_completed_years():
+    """CLIF asks for a whole number. A site that charts 65.9 has a patient of 65, and R counts ages in whole years (D-95)."""
+    _, f2 = build([sat_day()], [sbt_day()], H1={"age_at_admission": 65.9})
+    assert f2["age"].to_list() == [65]
+
+
 def test_every_hospitalization_and_zero_when_never_eligible():
     sat = [sat_day("H1", 1, primary=1, modified=1), sat_day("H1", 2, primary=0, modified=1), sat_day("H2", 1, vent=False)]
     sbt = [sbt_day("H1", 1, eligible=False), sbt_day("H1", 2, eligible=False), sbt_day("H2", 1, eligible=False)]

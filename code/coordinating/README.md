@@ -57,7 +57,7 @@ It needs `metafor`. With `bayesmeta` it also checks the Bayesian sensitivity; wi
 | `definitions_pooled.csv` | The same as the first for every definition of the trials (Main and S1 to S14) and every outcome |
 | `known_effect_pooled.csv` | The same for the views of the known-effect test (D-87) |
 | `landmark_pooled.csv` | The same for the episode models from the landmark (D-88) |
-| `table1_pooled.csv` | Pooled Table 1: the numbers, a text cell as JAMA prints it, "No. (%)" or "Mean (SD)", and the median with its quartiles |
+| `table1_pooled.csv` | Pooled Table 1: the numbers, a text cell as JAMA prints it, "No. (%)" or "Mean (SD)", and the median with its quartiles. `median_n`, `median_n_sites` and `median_note` say whom the median describes: a site with fewer than 11 patients in a group is not in it |
 | `agreement_pooled.csv` | Agreement of the signature with the flowsheet, one row per definition and metric |
 | `delivery_pooled.csv` | The share of eligible days with a trial, one row per trial and definition |
 | `delivery_by_hospital.csv` | The same share for every hospital, with its interval |
