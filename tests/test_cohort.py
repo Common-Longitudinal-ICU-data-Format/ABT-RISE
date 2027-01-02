@@ -289,6 +289,18 @@ def test_weight_for_the_dose_conversion(weights, source, dose):
         assert row["_convert_status"] != "success"
 
 
+
+@pytest.mark.parametrize("sex", [None, "Unknown"])
+def test_without_a_charted_sex_the_stand_in_weight_is_the_median_of_the_whole_site(sex):
+    """D-80. Found by review: patients without a sex were a group of their own, here with a median of 40 kg."""
+    from helper.cohort_tables import stand_in_weights
+    stays = frame([{"hospitalization_id": h, "patient_id": h, "sex_category": s, "admission_dttm": t(1)}
+                   for h, s in [("A", sex), ("B", "Female"), ("C", "Male"), ("D", sex)]], "admission_dttm")
+    weights = frame([{"hospitalization_id": h, "recorded_dttm": t(2), "vital_category": "weight_kg", "vital_value": kg}
+                     for h, kg in [("A", 40.0), ("B", 80.0), ("C", 100.0)]], "recorded_dttm")
+    assert stand_in_weights(weights, stays, list("ABCD"), P)["vital_value"].to_list() == [80.0]
+
+
 def test_a_patient_without_any_weight_gets_the_median_weight_of_the_cohort():
     """D-80: of the same sex, from the first weight of each hospitalization. The dose is converted and the row says so."""
     from clifpy.utils.unit_converter import convert_dose_units_by_med_category

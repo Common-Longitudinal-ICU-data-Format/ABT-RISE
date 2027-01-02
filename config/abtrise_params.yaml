@@ -15,10 +15,10 @@
 
 meta:
   # Outcome definition version stamped on export_metadata.json (3.3).
-  # used at: code/01_cohort.py:L346,L352; code/03_sat.py:L127; code/04_sbt_both.py:L112; code/helper/cohort_tables.py:L172
+  # used at: code/01_cohort.py:L346,L352; code/03_sat.py:L127; code/04_sbt_both.py:L112; code/helper/cohort_tables.py:L174
   definitions_version: "2027-01-01-rules-9"
   # CLIF version the site tables follow; passed to clifpy.
-  # used at: code/01_cohort.py:L43; code/helper/cohort_tables.py:L170
+  # used at: code/01_cohort.py:L43; code/helper/cohort_tables.py:L172
   clif_version: "2.1"
 
 # -----------------------------------------------------------------------------
@@ -196,7 +196,7 @@ medications:
   # Target units, needed where the dose itself is used (NEE, SOFA). Sedatives, opioids
   # and paralytics are not listed: the plan only asks whether the dose is above 0, so
   # they stay in clifpy base units, which can differ between rows. Do not compare doses.
-  # used at: code/01_cohort.py:L220; code/helper/cohort_tables.py:L82; code/helper/params.py:L112,L119
+  # used at: code/01_cohort.py:L220; code/helper/cohort_tables.py:L84; code/helper/params.py:L112,L119
   preferred_units:
     norepinephrine: mcg/kg/min
     epinephrine: mcg/kg/min
@@ -236,7 +236,7 @@ medications:
   # Why: the first of the two options of the meeting of 2026-12-30. The screen only asks whether
   # the dose is above sbt.nee_max, and a typical weight answers that for most doses. The shared
   # table dose_conversion_counts says how many doses and hospitalizations it touched.
-  # used at: code/helper/cohort_tables.py:L45
+  # used at: code/helper/cohort_tables.py:L47
   impute_missing_weight: true
   # mar_action_category value for a stopped infusion: the dose is set to 0. When another
   # row with a dose shares the time (bag or rate change), that dose is kept.
@@ -251,7 +251,7 @@ vitals:
   # used at: code/01_cohort.py:L143; code/02_wide_dataset.py:L46,L47
   wide_categories: [spo2, map]
   # Vitals used once per hospitalization (latest value) and for dose weights.
-  # used at: code/01_cohort.py:L143,L207; code/helper/cohort.py:L553; code/helper/cohort_tables.py:L48
+  # used at: code/01_cohort.py:L143,L207; code/helper/cohort.py:L553; code/helper/cohort_tables.py:L50
   weight_category: weight_kg
   # used at: code/01_cohort.py:L143; code/helper/cohort.py:L554
   height_category: height_cm
@@ -266,7 +266,7 @@ labs:
 # -----------------------------------------------------------------------------
 assessments:
   # The eight SAT/SBT flowsheet fields.
-  # used at: code/01_cohort.py:L255; code/helper/cohort_tables.py:L98,L126,L149; code/helper/wide.py:L43
+  # used at: code/01_cohort.py:L255; code/helper/cohort_tables.py:L100,L128,L151; code/helper/wide.py:L43
   flowsheet_categories:
     - sat_screen_pass_fail
     - sat_screen_performed
@@ -281,9 +281,9 @@ assessments:
   score_categories: [rass, gcs_total]
   # Charted text starting with one of these words maps to 1 / 0
   # ("no - hemodynamics" is 0). Anything else stays unmapped; raw text is kept.
-  # used at: code/helper/cohort_tables.py:L105
+  # used at: code/helper/cohort_tables.py:L107
   affirmative_words: ["yes", "true", pass, passed]
-  # used at: code/helper/cohort_tables.py:L106
+  # used at: code/helper/cohort_tables.py:L108
   negative_words: ["no", "false", fail, failed]
   # A delivery pass/fail field whose text starts with one of these words says that no trial was done.
   # Any other text there means it was done, also "fail" (rules document of 2026-12-23, V8).
@@ -291,11 +291,11 @@ assessments:
   not_delivered_words: ["no", "not"]
   # flowsheet_charting_matrix lists a charted text only when this many hospitalizations have it. The
   # smallest group that CLIF projects share.
-  # used at: code/helper/cohort_tables.py:L119
+  # used at: code/helper/cohort_tables.py:L121
   list_value_from_hospitalizations: 10
   # site_name (lower case) -> fields whose number-only values are unusable.
   # PENDING site confirmation (umn).
-  # used at: code/helper/cohort_tables.py:L99
+  # used at: code/helper/cohort_tables.py:L101
   exclude_numeric_values:
     umn: [sbt_delivery_performed]
 

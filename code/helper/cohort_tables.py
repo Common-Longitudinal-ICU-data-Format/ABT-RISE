@@ -38,7 +38,9 @@ def stand_in_weights(weights: pl.DataFrame, stays: pl.DataFrame, cohort_ids: lis
     first = (weights.filter(pl.col("vital_value") > 0).sort("recorded_dttm")
              .group_by(ID).agg(pl.col("vital_value").first().alias("kg")))
     weighed = stays.join(first, on=ID)["patient_id"].implode()
-    median = pl.coalesce(pl.col("kg").median().over("sex_category"), pl.col("kg").median())
+    sex = pl.col("sex_category").str.to_lowercase()
+    same_sex = pl.when(sex.is_in(["female", "male"])).then(pl.col("kg").median().over("sex_category"))
+    median = pl.coalesce(same_sex, pl.col("kg").median())
     return (
         stays.filter(pl.col(ID).is_in(cohort_ids)).join(first, on=ID, how="left")
         .with_columns(median.alias("vital_value"))
