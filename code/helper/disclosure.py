@@ -35,7 +35,7 @@ LARGEST_HIDDEN = 10
 COUNT = re.compile(r"^(n|count|rows|hospitalizations|total_vent_days|eligible_event_count|TP|TN|FP|FN)$|^n[_.]|_count$")
 NOT_PATIENTS = {"n_hospitals", "n_hospitals_used", "n_copies", "n_copies_fitted", "n_years", "n_years_used", "n_years_screen_only", "n_agents",
                 "n_boot_valid"}
-MADE_FROM_A_COUNT = re.compile(r"^(pct|rate|raw_rate|mean|median|sd|smd|q1|q3|q25|q75|p95|p99|share|kappa)($|_)|_(mean|pct|pct_male|rate|ratio)$|^SBT_2min_to")
+MADE_FROM_A_COUNT = re.compile(r"^(pct|rate|raw_rate|mean|median|sd|smd|q1|q3|q25|q75|p95|p99|share|kappa|deff_cluster)($|_)|_(mean|pct|pct_male|rate|ratio)$|^SBT_2min_to")
 IDENTIFIER = re.compile(r"(?<!hospital)_id$|_dttm|^mrn$|birth", re.IGNORECASE)
 NOT_AN_IDENTIFIER = {"site_id"}
 
@@ -207,6 +207,10 @@ SHARED = {
     "A2_criterion/figures/A2_*boot_dist.csv": Rule(),
     "A2_criterion/figures/A2_D4_kappa_by_ventday*_data.csv": Rule(shares=(("pct_fs_pos", "n_pairs"), ("pct_alg_pos", "n_pairs"))),
     # Analyses 3 to 6: coefficients, variances and curves
+    "A3_tte_outcomes/models/A3_discordant_validity_coefs.csv": Rule(),
+    "A3_tte_outcomes/models/A3_discordant_cell_counts.csv": Rule(
+        parts=(("n_events", "n_days"),),
+        over=(("trial", "gate"), ("n_days", "n_events", "n_hospitalizations"))),
     "A[3456]_*/models/*_coefs.csv": Rule(),
     "A3_tte_outcomes/models/A3_known_effect_tests.csv": Rule(),
     "A3_tte_outcomes/models/A3_dt_primary_re_variance.csv": Rule(),
@@ -227,7 +231,7 @@ SHARED = {
     "A6_benchmark_outcomes/models/*A6_hospital_aggregate_summary.csv": Rule(
         parts=DELIVERED, over=(("trial", "age_group"), ("n_eligible_days", "n_delivered", "n_hospitalizations")),
         shares=tuple((name, "n_eligible_days") for name in ("sex_pct_male", "sedation_prior_pct", "NEE_prior_pct"))),
-    "A6_expected_by_hospital.csv": Rule(parts=DELIVERED, over=(("trial",), ("n_eligible_days", "n_delivered"))),     # second round (D-97)
+    "A6_expected_by_hospital.csv": Rule(parts=DELIVERED, over=(("trial",), ("n_eligible_days", "n_delivered", "n_patients"))),     # second round (D-97)
     "A6_benchmark_outcomes/models/A6_*re_variance_mor.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_*ccc_results.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_icc_patient_diagnostic.csv": Rule(),

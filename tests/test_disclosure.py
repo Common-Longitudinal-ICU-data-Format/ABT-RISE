@@ -145,11 +145,44 @@ def test_hidden_steps_stay_unknown_when_sites_are_added_up(tmp_path):
     ("diagnostics/SAT_awakening_summary.csv", rows("sat_definition,hospital_id,n_interruptions,n_awake_4h,n_extubated_first,n_not_awake", "p,A,300,200,6,94"),
      {"n_extubated_first", "n_not_awake"}),
     ("diagnostics/missingness_analysis_level_summary.csv", rows("analysis,n_total,n_complete,n_excluded", "A3,900,895,5"), {"n_complete", "n_excluded"}),
-    ("A6_expected_by_hospital.csv", rows("trial,hospital_id,n_eligible_days,n_delivered,expected_rate", "SAT,A,300,4,0.31"), {"n_delivered", "expected_rate"}),
+    ("A6_expected_by_hospital.csv", rows("trial,hospital_id,n_eligible_days,n_delivered,n_patients,deff_cluster,expected_rate", "SAT,A,300,4,150,2.0,0.31"),
+     {"n_delivered", "deff_cluster", "expected_rate"}),
+    ("A6_expected_by_hospital.csv", rows("trial,hospital_id,n_eligible_days,n_delivered,n_patients,deff_cluster,expected_rate", "SAT,A,30,15,5,6.0,0.31"),
+     {"n_patients", "deff_cluster", "expected_rate"}),
 ])
 def test_a_hidden_count_of_this_file_cannot_be_worked_out(name, table, hidden):
     (row,) = disclosure.protect(table, disclosure.rule_for(name))
     assert {column for column, text in row.items() if text == ""} == hidden
+
+
+def test_discordant_cell_counts_hides_small_cells_and_complements():
+    rule = disclosure.rule_for("A3_tte_outcomes/models/A3_discordant_cell_counts.csv")
+    assert rule is not None
+    assert disclosure.rule_for("A3_tte_outcomes/models/A3_discordant_validity_coefs.csv") is not None
+    table = rows(
+        "trial,gate,discordant_group,n_days,n_events,n_hospitalizations",
+        "SAT,primary,neither,200,40,120",
+        "SAT,primary,sig_only,8,2,6",
+        "SAT,primary,fs_only,50,15,35",
+        "SAT,primary,both,100,95,80",
+    )
+    protected = disclosure.protect(table, rule)
+    assert column(protected, "n_days") == ["200", "", "", "100"]              # sig_only small (8) + fs_only partner (50)
+    assert column(protected, "n_events") == ["40", "", "15", ""]             # sig_only small (2) + both (100 - 95 = 5)
+    assert column(protected, "n_hospitalizations") == ["120", "", "", "80"]  # sig_only small (6) + fs_only partner (35)
+
+
+def test_round2_n_patients_complementary_suppression_across_hospitals():
+    table = rows(
+        "trial,hospital_id,n_eligible_days,n_delivered,n_patients,deff_cluster,expected_rate",
+        "SAT,A,200,80,100,2.0,0.40",
+        "SAT,B,25,12,8,3.1,0.45",
+        "SAT,C,80,30,40,2.0,0.38",
+    )
+    protected = disclosure.protect(table, disclosure.rule_for("A6_expected_by_hospital.csv"))
+    assert column(protected, "n_patients") == ["100", "", ""]
+    assert column(protected, "deff_cluster") == ["2.0", "", ""]
+    assert column(protected, "expected_rate") == ["0.40", "", ""]
 
 
 # ---- the whole folder ---------------------------------------------------------------------------

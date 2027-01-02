@@ -1009,6 +1009,69 @@ pool_ratios <- function(rows, keys, settings, pool_one = pool_estimates) {
   list(pooled = bind_rows(pooled), by_site = bind_rows(by_site))
 }
 
+# Within-site contrast of signature-only vs flowsheet-only from each site's 4-group discordant model and exported
+# covariance matrix (model_vcov_a345.csv): diff = b_sig_only - b_fs_only, var = V_ss + V_ff - 2 * V_sf.
+# Returns rows in the same schema as `coefs` (model_role = "contrast_sig_vs_fs", term = "<TRIAL>_sig_only_vs_fs_only")
+# so row_status() and pool_ratios() handle specification matching, aside propagation, and pooling uniformly.
+discordant_contrasts <- function(coefs, vcov, vcov_aside = NULL) {
+  four_grp <- coefs[coefs$model_role %in% "four_group", , drop = FALSE]
+  if (!nrow(four_grp)) return(coefs[0, , drop = FALSE])
+  groups <- unique(four_grp[c("site", "trial", "gate", "model")])
+  v_entry <- function(sub_v, t1, t2) {
+    if (is.null(sub_v) || !nrow(sub_v)) return(NA_real_)
+    hit <- sub_v$covariance[(sub_v$term_1 == t1 & sub_v$term_2 == t2) | (sub_v$term_1 == t2 & sub_v$term_2 == t1)]
+    if (length(hit) >= 1 && is.finite(hit[1])) as.numeric(hit[1]) else NA_real_
+  }
+  out <- lapply(seq_len(nrow(groups)), function(i) {
+    g <- groups[i, ]
+    rows <- four_grp[four_grp$site == g$site & four_grp$trial == g$trial &
+                     four_grp$gate == g$gate & four_grp$model == g$model, , drop = FALSE]
+    sig_term <- paste0(g$trial, "_sig_only")
+    fs_term  <- paste0(g$trial, "_fs_only")
+    r_sig <- rows[rows$term == sig_term, , drop = FALSE]
+    r_fs  <- rows[rows$term == fs_term, , drop = FALSE]
+    coef_aside <- if ("aside" %in% names(rows)) rows$aside[1] else NA_character_
+    v_aside <- if (!is.null(vcov_aside) && g$site %in% names(vcov_aside)) unname(vcov_aside[[g$site]]) else NA_character_
+    row_aside <- if (!is.na(coef_aside)) coef_aside else v_aside
+
+    template <- rows[1, , drop = FALSE]
+    template$model_role <- "contrast_sig_vs_fs"
+    template$term <- paste0(g$trial, "_sig_only_vs_fs_only")
+    template$aside <- row_aside
+    template$estimate <- template$log_estimate <- template$std.error <- template$conf.low <- template$conf.high <- template$p.value <- NA_real_
+    if ("statistic" %in% names(template)) template$statistic <- NA_real_
+    template$warnings <- NA_character_
+
+    if (nrow(r_sig) != 1L || nrow(r_fs) != 1L ||
+        !is.finite(r_sig$log_estimate) || !is.finite(r_fs$log_estimate) ||
+        !is.finite(r_sig$std.error) || !is.finite(r_fs$std.error)) {
+      template$warnings <- "not estimable: sig_only or fs_only estimate missing"
+      return(template)
+    }
+    sub_v <- if (!is.null(vcov) && nrow(vcov)) vcov[vcov$site == g$site & vcov$model == g$model, , drop = FALSE] else NULL
+    v_ss <- v_entry(sub_v, sig_term, sig_term)
+    v_ff <- v_entry(sub_v, fs_term, fs_term)
+    v_sf <- v_entry(sub_v, sig_term, fs_term)
+    var_diff <- v_ss + v_ff - 2 * v_sf
+    if (!is.finite(var_diff) || var_diff <= 0) {
+      template$warnings <- "not estimable: covariance matrix missing or invalid"
+      return(template)
+    }
+    diff <- r_sig$log_estimate - r_fs$log_estimate
+    se <- sqrt(var_diff)
+    z <- qnorm(0.975)
+    template$log_estimate <- diff
+    template$std.error <- se
+    template$estimate <- exp(diff)
+    template$conf.low <- exp(diff - z * se)
+    template$conf.high <- exp(diff + z * se)
+    template$p.value <- 2 * pnorm(-abs(diff / se))
+    if ("statistic" %in% names(template)) template$statistic <- diff / se
+    template
+  })
+  bind_rows(out)
+}
+
 # ---- 7. Table 1 -----------------------------------------------------------------------------
 
 # The mean of all patients, from the mean and the number of patients of each site. A site with patients and

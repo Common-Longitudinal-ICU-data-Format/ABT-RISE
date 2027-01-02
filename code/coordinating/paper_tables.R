@@ -648,8 +648,14 @@ outcomes_table <- function(pooled) {
 
 # The known-effect test and the models from the landmark: one row for each estimate, because the SAT and the SBT
 # of a daily test have other days and so other numbers.
-TEST_LABELS <- c(eligible_days = "Eligible days only", held_30min = "Eligible days, SBT held 30 min", not_cut_short = "Eligible days, SBT not cut short by the end of ventilation",
-                 day_before = "Trial of the day before")
+TEST_LABELS <- c(eligible_days = "Eligible days only", held_30min = "Eligible days, SBT held 30 min",
+                 not_cut_short = "Eligible days, SBT not cut short by the end of ventilation",
+                 sbt_breakdown = "Eligible days, 4-level SBT breakdown",
+                 day_before = "Trial of the consecutive day before (exploratory)")
+SBT_BREAKDOWN_LABELS <- c(
+  SBT_held_30min          = "Eligible days, SBT breakdown: held >=30 min vs no SBT",
+  SBT_short_not_cut_short = "Eligible days, SBT breakdown: <30 min not cut short vs no SBT",
+  SBT_cut_short           = "Eligible days, SBT breakdown: cut short by ventilation end vs no SBT")
 known_effect_table <- function(known_effect, landmark) {
   lines <- function(heading, rows, label) {
     section(heading, data.frame(Test = label, "Hospitalizations, No." = hospitalizations_cell(rows), "Events, No." = events_cell(rows),
@@ -658,8 +664,12 @@ known_effect_table <- function(known_effect, landmark) {
   }
   daily <- function(trial) {
     rows <- known_effect[known_effect$trial == trial, ]
-    rows <- rows[order(match(rows$view, names(TEST_LABELS))), ]
-    lines(paste0(trial, ", extubation per ventilator day"), rows, unname(TEST_LABELS[rows$view]))
+    term_order <- ifelse(rows$view == "sbt_breakdown", match(rows$term, names(SBT_BREAKDOWN_LABELS)), 0L)
+    rows <- rows[order(match(rows$view, names(TEST_LABELS)), term_order), ]
+    label <- ifelse(rows$view == "sbt_breakdown" & rows$term %in% names(SBT_BREAKDOWN_LABELS),
+                    unname(SBT_BREAKDOWN_LABELS[rows$term]),
+                    unname(TEST_LABELS[rows$view]))
+    lines(paste0(trial, ", extubation per ventilator day"), rows, label)
   }
   later <- function(trial) {
     rows <- landmark[substr(landmark$term, 1, 3) == trial, ]

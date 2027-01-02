@@ -34,7 +34,7 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 | `sensitivity_definitions_all.csv` | Every outcome model under each definition of the trials | eFigures, one for each outcome |
 | `model_specs_a345.csv`, `model_specs_a6.csv` | What each model was: family, outcome, covariates, rows, events | Decides which sites are pooled |
 | `covariate_checks_a345.csv`, `covariate_checks_a6.csv` | Why a covariate was dropped | Decides which sites are pooled |
-| `model_vcov_a345.csv`, `model_vcov_a6.csv` | The covariance matrix of each model | Second round |
+| `model_vcov_a345.csv`, `model_vcov_a6.csv` | The covariance matrix of each model | Second round; discordant contrast pooling |
 | `delivery_rates_by_hospital.csv` | The rates of the main definitions, with the eligible days that are not known | Check |
 | `delivery_rates_fig.csv`, `SA_age_split_delivery_rates_fig.csv` | Delivery by ventilator day, for everybody and by age group | Check |
 | `SA_delivery_rates_by_age_group.csv` | Delivery in each hospital, by age group | Check |
@@ -69,6 +69,7 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 | `A4_part1_alive28d_coefs.csv`, `A4_part2_vfd_survivors_coefs.csv` | Alive at 28 days, and ventilator-free days in survivors | The same |
 | `A5_icu_los_coefs.csv`, `A5_mortality_coefs.csv` | ICU stay, and death in hospital or discharge to hospice | The same |
 | `A3_known_effect_tests.csv`, `A345_landmark_coefs.csv` | The known-effect test, and the models from 48 hours | eTable 9 |
+| `A3_discordant_validity_coefs.csv`, `A3_discordant_cell_counts.csv` | Four-group signature-vs-flowsheet daily construct validity models, paired single-source models, and cell/event counts | Discordant construct validity (`discordant_validity_pooled.csv`) |
 | `A3_outcome_checks_coefs.csv`, `A4_deaths_only_coefs.csv`, `A5_mortality_deaths_only_coefs.csv`, `A5_mortality_anydeath_coefs.csv`, `A345_complete_case_coefs.csv`, `A345_episode_means_sensitivity_coefs.csv` | The checks of the outcome models | eTable 10 |
 | `A4_vfd_counts.csv`, `A5_los_counts.csv` | Patients in ranges of days, by the trials found | eTable 13 |
 | `A3_sensitivity_coefs.csv`, `A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv` | The definitions one analysis at a time; `sensitivity_definitions_all.csv` has them together | Check |
@@ -102,4 +103,4 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 | `data_checks/analysis_files_columns.csv` | 05 | The columns of File 1 and File 2, and how often each is empty | Check |
 | `export_metadata.json`, `shared_files_manifest.csv` | 01, 07 | The code and settings of the run, and the checksum of each file | Every check of a site's folder |
 
-`final_no_phi_second_round/` holds `A6_expected_by_hospital.csv` with its own manifest: for each hospital the eligible days, the trials and the expected rate. It gives the adjusted Figure 2 and the last lines of eTable 8.
+`final_no_phi_second_round/` holds `A6_expected_by_hospital.csv` with its own manifest: for each hospital the eligible days, trials, unique patients (`n_patients`), Kish clustering factor (`deff_cluster`), expected rate, and any site-wide unrecorded covariates filled with reference defaults. It gives the adjusted Figure 2 and the last lines of eTable 8.
