@@ -124,6 +124,6 @@ The analysis plan is version 8 of 2026-12-08. "Added" means added after it, with
 | Patients with and without a trial found, described without a test | Added, from the first draft of the paper | 2027-01-01 | D-99 |
 | The factors that go with delivery, pooled from the models of Analysis 6 | Added, from the first draft of the paper | 2027-01-01 | D-99 |
 | F1 score of the agreement | Added, from the first draft of the paper | 2027-01-01 | D-99 |
-| Agreement: >=50% overall charting + >=10% eligible-hospitalization delivery floor primary, 10% broader sensitivity (2S22, 2S23), point-only CIs when counts hidden, and further measures | Added | 2027-01-01 | D-100 |
+| Agreement: >=50% overall charting + >=10% eligible-hospitalization delivery floor primary, 10% broader sensitivity (2S22, 2S23), suppressed summed-day measures and CI-free eFigure 1 dots when counts hidden, and further measures | Added | 2027-01-01 | D-100 |
 | The hospitals of all sites compared in a second round | Added, after the CLIF proning study | 2027-01-01 | D-97 |
 | One reference patient for Analysis 6 at every site | Changed: the plan has the site medians as an interim rule | 2027-01-01 | D-96 |

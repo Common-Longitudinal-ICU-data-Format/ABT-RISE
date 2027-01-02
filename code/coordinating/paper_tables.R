@@ -271,8 +271,7 @@ every_line <- function(pooled) {
 # ---- 5. agreement with the flowsheet --------------------------------------------------------
 
 SUMMED_NOTE <- c(
-  summed = "Summed over all days, because the hospitals were too few or did not differ. The 95% CI takes the days as independent and is too narrow.",
-  summed_no_ci = "Summed over all days, because the hospitals were too few or did not differ. The binomial 95% CI and linked summed-day measures are omitted while counts of 1 to 10 days are hidden so counts cannot be reconstructed.")
+  summed = "Summed over all days, because the hospitals were too few or did not differ. The 95% CI takes the days as independent and is too narrow.")
 is_summed <- function(method) grepl("^summed counts", method)
 
 # The row of agreement_pooled.csv for a trial, a metric and a definition.
@@ -280,25 +279,12 @@ agreement_row <- function(pooled, trial, metric, definition = "primary") {
   pooled[pooled$trial == trial & pooled$sensitivity_label == definition & pooled$metric == metric, ]
 }
 
-# Only PPA (from TP and FN) and NPA (from TN and FP) leave the relative column totals unconstrained when counts are
-# hidden; publishing a third summed ratio (OPA, PPV, NPV, prevalence, F1, or kappa) links the columns and can solve
-# the 2x2 table against eTable 8 (S3). Neither cell entering the ratio may be 1 to 10.
-SUMMED_SAFE_CELLS <- list(
-  "Positive percent agreement" = c("TP", "FN"),
-  "Negative percent agreement" = c("TN", "FP"))
-
 # One percent agreement with its interval, marked when it comes from summed counts.
-# When counts are hidden (hidden = TRUE), mixed-model rows keep their CI, while summed-counts rows drop Wilson CIs
-# and suppress linked ratios (OPA, PPV, NPV) or any ratio whose own cells hold 1 to 10 days.
-agreement_cell <- function(row, hidden = FALSE, days = NULL) {
+# When counts are hidden (hidden = TRUE), mixed-model rows keep their CI, while summed-counts rows are suppressed
+# as NR so even rounded summed percentages cannot back-solve small or excluded counts against eTable 8 (S3).
+agreement_cell <- function(row, hidden = FALSE) {
   summed <- is_summed(row$method)
-  if (hidden && summed) {
-    parts <- SUMMED_SAFE_CELLS[[row$metric]]
-    if (is.null(parts)) return(NOT_REPORTED)
-    if (is.null(days)) days <- unlist(row[c("TP", "FP", "FN", "TN")])
-    if (any(is_small(days[parts]))) return(NOT_REPORTED)
-    return(mark(share_cell(row$share_pooled, NA_real_, NA_real_), "summed_no_ci", TRUE))
-  }
+  if (hidden && summed) return(NOT_REPORTED)
   mark(share_cell(row$share_pooled, row$conf.low, row$conf.high), "summed", summed)
 }
 kappa_cell <- function(row) decimals(row$from_summed_cells, 2)
@@ -351,7 +337,12 @@ definition_counts_hidden <- function(pooled, years, trial, definition = "primary
                           outside(of_trial$n_eligible_days_used, of_trial$n_delivered_used)))))
   }
   if (def %in% MAIN_DENOMINATOR_DEFS) return(definition_counts_hidden(pooled, years, trial, "primary"))
-  if (def %in% c("10pct_charted", "half_charted")) return(any(is_small(outside(of_trial$n_eligible_days, of_trial$n_delivered))))
+  if (def %in% c("10pct_charted", "half_charted")) {
+    main_days <- days_of(pooled, trial, "primary")
+    same_as_main <- !is.null(main_days) && identical(unname(days), unname(main_days))
+    return((same_as_main && definition_counts_hidden(pooled, years, trial, "primary")) ||
+           any(is_small(outside(of_trial$n_eligible_days, of_trial$n_delivered))))
+  }
   FALSE
 }
 counts_hidden <- function(pooled, years, trial) definition_counts_hidden(pooled, years, trial, "primary")
@@ -390,8 +381,8 @@ agreement_of_trial <- function(pooled, measures, years, trial) {
   charted_hide <- definition_counts_hidden(pooled, years, trial, CHARTED_DAYS[[trial]])
   on_charted_days <- if (is.null(charted)) rep(NOT_ESTIMATED, 4) else if (fewer_days_hidden(pooled, trial, CHARTED_DAYS[[trial]])) rep(NOT_REPORTED, 4) else
     c(if (charted_hide) NOT_REPORTED else count_percent(sum(charted), sum(days)),
-      agreement_cell(get(shares[2], CHARTED_DAYS[[trial]]), hidden = charted_hide, days = charted),
-      agreement_cell(get(shares[4], CHARTED_DAYS[[trial]]), hidden = charted_hide, days = charted),
+      agreement_cell(get(shares[2], CHARTED_DAYS[[trial]]), hidden = charted_hide),
+      agreement_cell(get(shares[4], CHARTED_DAYS[[trial]]), hidden = charted_hide),
       if (charted_hide) NOT_REPORTED else measure("Kappa", CHARTED_DAYS[[trial]]))
 
   list(data = c(mark(paste0(used$n_hospitals_used, "/", used$n_hospitals), "together", get("Kappa")$n_hospitals_together > 0), paste0(used$n_years_used, "/", used$n_years),
@@ -399,7 +390,7 @@ agreement_of_trial <- function(pooled, measures, years, trial) {
                 mark(compared, "left_out", get("Kappa")$n_hospitals_left_out > 0)),
        cells = ifelse(is_small(days), SMALL, if (hide) NOT_REPORTED else count_percent(days, sum(days), rep("", 4))),
        found = if (hide) rep(NOT_REPORTED, 3) else vapply(c("Days with a trial, signature", "Days with a trial, flowsheet", "Difference, signature minus flowsheet"), measure, ""),
-       agreement = vapply(shares, function(metric) agreement_cell(get(metric), hidden = hide, days = days), ""),
+       agreement = vapply(shares, function(metric) agreement_cell(get(metric), hidden = hide), ""),
        hospitals = vapply(shares, function(metric) hospitals_cell(get(metric)), ""),
        overall = if (hide) rep(NOT_REPORTED, 2) else c(measure("F1 score"), measure("Kappa")),
        charted = on_charted_days)
@@ -525,7 +516,7 @@ agreement_definitions_table <- function(pooled, years = NULL) {
     hide_def <- vapply(labels, function(label) definition_counts_hidden(pooled, years, trial, label), TRUE)
     cells <- function(metric, as_cell) ifelse(hidden, NOT_REPORTED, mapply(function(label, hide) {
       row <- agreement_row(pooled, trial, metric, label)
-      if (identical(as_cell, agreement_cell)) agreement_cell(row, hidden = hide, days = days_of(pooled, trial, label))
+      if (identical(as_cell, agreement_cell)) agreement_cell(row, hidden = hide)
       else if (hide) NOT_REPORTED else as_cell(row)
     }, labels, hide_def, USE.NAMES = FALSE))
     section(trial, data.frame(Definition = name,

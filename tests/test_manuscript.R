@@ -121,55 +121,58 @@ stopifnot(identical(unname(unlist(used_years[1, -1])), c("12", "8", "0", "20")),
 stopifnot(all(charted_years_table(years[1, ], both)$rows[4:5] == "NA"))
 
 # eTable 8 has all eligible days and all trials found. With 1 to 10 of them outside Table 2, no count of Table 2 is printed,
-# linked summed-day ratios (OPA, PPV, NPV, prevalence, F1, kappa, eTable 6) are suppressed, and safe summed PPA/NPA keep
-# point estimates only without Wilson CIs so integer counts cannot be reconstructed (S2/S3).
+# and all summed-day ratios (including summed PPA/NPA, OPA, PPV, NPV, prevalence, F1, kappa, eTable 6) are suppressed as NR
+# while mixed-model estimates keep their CIs so integer counts cannot be reconstructed (S2/S3).
 only_sat <- both[both$trial == "SAT", ]
 for (outside in list(transform(years, n_eligible_days = 685, n_delivered = 250), transform(years, n_delivered = 255), transform(years, n_eligible_days_used = c(685, 0)))) {
   few <- agreement_table(both, all_measures, outside)
   stopifnot(cell(few, "Signature and flowsheet", "SAT") == "NR", cell(few, "Eligible days compared, No. (% of all)", "SAT") == "NR",
             cell(few, "By the signature", "SAT") == "NR", cell(few, "By the flowsheet", "SAT") == "NR",
             cell(few, "F1 score", "SAT") == "NR", cell(few, "Cohen κ", "SAT") == "NR",
-            cell(few, "Positive percent agreement (sensitivity)", "SAT") == "87.4[^summed_no_ci]",
+            cell(few, "Positive percent agreement (sensitivity)", "SAT") == "NR",                                 # summed counts suppressed when counts hidden (S3)
             cell(few, "Negative percent agreement (specificity)", "SAT") == "87.4 (82.5-91.0)",                  # mixed model keeps its CI
-            "summed_no_ci" %in% names(few$notes),
+            !"summed" %in% names(few$notes),
             all(charted_years_table(outside, both)$rows[5:6, 2:3] == "NR"),
             all(cell(all_measures_table(all_measures, both, outside), "PABAK", 2:3) == "NR"),
             grepl("(30 of 60 hospital-years). The", agreement_text(both, all_measures, outside), fixed = TRUE),
-            grepl("positive percent agreement of the signature was 87.4%,", agreement_text(both, all_measures, outside), fixed = TRUE),
+            grepl("negative percent agreement was 87.4% (95% CI, 82.5-91.0)", agreement_text(both, all_measures, outside), fixed = TRUE),
+            !grepl("positive percent agreement", agreement_text(both, all_measures, outside), fixed = TRUE),
             !grepl("0.8%", agreement_text(both, all_measures, outside), fixed = TRUE),
             !grepl("0.77", agreement_text(both, all_measures, outside), fixed = TRUE))
 }
 
-# S2 + S3: all-summed metrics when 5 eligible days fall outside Table 2 AND every compared day was charted (primary == charted_days).
-# Table 2, eTable 7, eTable 6, and Results must all suppress linked summed ratios (OPA, PPV, NPV, kappa) and Wilson CIs on both
-# primary and charted_days, while allowing point-only PPA and NPA (whose own cells are >10) that leave N ambiguous.
+# S2 + S3: all-summed metrics when 5 eligible days fall outside Table 2 AND every compared day was charted (primary == charted_days),
+# AND when the 10% sensitivity selects the exact same cohort as primary while 5 days are missing from primary hospital-years (eTable 5).
+# Table 2, eTable 7, eTable 6, and Results must suppress ALL summed ratios (including PPA and NPA) and kappa as NR.
 all_summed <- rbind(
   transform(agreement("SAT", 200, 50, 30, 400), method = "summed counts, Wilson interval"),
   transform(charted_days("SAT", 200, 50, 30, 400), method = "summed counts, Wilson interval"),
+  transform(agreement("SAT", 200, 50, 30, 400), sensitivity_label = "2S22_10pct_charted_SAT", method = "summed counts, Wilson interval"),
   transform(agreement("SBT", 200, 50, 4, 400), method = "summed counts, Wilson interval"))
 outside_5 <- transform(years, n_eligible_days = 685, n_delivered = 250)
+outside_used_5 <- transform(years, n_eligible_days = 1000, n_delivered = 300, n_eligible_days_used = c(685, 0), n_delivered_used = c(250, 0))
 t2_sum <- agreement_table(all_summed, all_measures, outside_5)
 et7_sum <- agreement_definitions_table(all_summed, outside_5)$rows
+et7_used5 <- agreement_definitions_table(all_summed, outside_used_5)$rows
 sat_primary_et7 <- et7_sum[2, ]
 sat_charted_et7 <- et7_sum[grepl("delivery entry", et7_sum$Definition), ]
+sat_10pct_used5 <- et7_used5[grepl("10%", et7_used5$Definition), ]
 sbt_primary_et7 <- et7_sum[trimws(et7_sum$Definition) == "Main definition", ][2, ]
-stopifnot(cell(t2_sum, "Positive percent agreement (sensitivity)", "SAT") == "87.4[^summed_no_ci]",
-          cell(t2_sum, "Negative percent agreement (specificity)", "SAT") == "87.4[^summed_no_ci]",
+stopifnot(cell(t2_sum, "Positive percent agreement (sensitivity)", "SAT") == "NR",
+          cell(t2_sum, "Negative percent agreement (specificity)", "SAT") == "NR",
           cell(t2_sum, "Overall percent agreement (accuracy)", "SAT") == "NR",
           cell(t2_sum, "Positive predictive value (precision)", "SAT") == "NR",
           cell(t2_sum, "Negative predictive value", "SAT")[1] == "NR",
-          cell(t2_sum, "Negative percent agreement, % (95% CI)", "SAT") == "87.4[^summed_no_ci]",
+          cell(t2_sum, "Negative percent agreement, % (95% CI)", "SAT") == "NR",
           cell(t2_sum, "Positive predictive value, % (95% CI)", "SAT") == "NR",
           cell(t2_sum, "Cohen κ (95% CI)", "SAT") == "NR",
-          # eTable 7 matches Table 2 on BOTH primary and charted_days (S2): no Wilson CI restored, OPA and kappa NR
-          sat_primary_et7[[2]] == "87.4[^summed_no_ci]", sat_primary_et7[[3]] == "87.4[^summed_no_ci]",
-          sat_primary_et7[[4]] == "NR", sat_primary_et7[[5]] == "NR",
-          sat_charted_et7[[2]] == "87.4[^summed_no_ci]", sat_charted_et7[[3]] == "87.4[^summed_no_ci]",
-          sat_charted_et7[[4]] == "NR", sat_charted_et7[[5]] == "NR",
-          # SBT has FN = 4 (small cell): summed PPA touches FN so it is NR, while summed NPA (TN=400, FP=50) stays point-only
-          sbt_primary_et7[[2]] == "NR", sbt_primary_et7[[3]] == "87.4[^summed_no_ci]",
-          sbt_primary_et7[[4]] == "NR", sbt_primary_et7[[5]] == "NR",
-          !grepl("positive predictive value", agreement_text(all_summed, all_measures, outside_5), fixed = TRUE))
+          # eTable 7 matches Table 2 on primary, charted_days, identical 10% cohort (S2), and small-cell SBT (S3)
+          all(unlist(sat_primary_et7[-1]) == "NR"),
+          all(unlist(sat_charted_et7[-1]) == "NR"),
+          all(unlist(sat_10pct_used5[-1]) == "NR"),
+          all(unlist(sbt_primary_et7[-1]) == "NR"),
+          grepl("Summed-day agreement measures were not reported to protect counts of 1 to 10 days.",
+                agreement_text(all_summed, all_measures, outside_5), fixed = TRUE))
 
 # A line on a different day subset/superset than the main analysis is not printed when 1 to 10 days differ in any cell.
 broader <- function(TN) transform(agreement("SAT", 200, 50, 30, TN), sensitivity_label = "2S22_10pct_charted_SAT")

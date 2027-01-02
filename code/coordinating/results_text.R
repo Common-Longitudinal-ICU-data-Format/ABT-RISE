@@ -58,7 +58,7 @@ agreement_text <- function(agreement, measures, years) {
     if (is.null(days) && without_days(agreement, trial) == NOT_ESTIMATED) return(paste0("The agreement for the ", trial, " could not be estimated, because each hospital had a cell of 1 to 10 days."))
     if (is.null(days)) return(paste0("No hospital charted the ", trial, " in the flowsheet."))
     hide <- counts_hidden(agreement, years, trial)
-    share <- function(metric) in_sentence(agreement_cell(get(metric), hidden = hide, days = days), "%")
+    share <- function(metric) in_sentence(agreement_cell(get(metric), hidden = hide), "%")
     measure <- function(name, unit = "") in_sentence(measure_cell(measures, trial, name), unit)
     used <- years[years$trial == trial, ]
     if (hide) {
