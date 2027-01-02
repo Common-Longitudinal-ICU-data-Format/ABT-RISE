@@ -160,6 +160,13 @@ stopifnot(identical(names(ranges), c("variable", "group", "scale", "from", "to",
           ranges$n[ranges$variable == "Share"] == c(3, 1, 3), identical(ranges$to[ranges$variable == "Share"], c(0.001, 0.5, 1)))  # the last range holds its end
 # A number without a grid stops: its median could not be pooled.
 stopifnot(stops(table1_ranges(people, data.frame(variable = "Weight", kind = "continuous", column = "age"), grids)))
+# Ventilator-free days at 28d uses exact whole-day bins 0..28 so pooled medians match integer VFD-28 values.
+vfd_grid <- TABLE1_GRIDS[["Ventilator-free days at 28d"]]
+stopifnot(identical(vfd_grid$scale[1], "whole"), identical(vfd_grid$from, as.numeric(0:28)), identical(vfd_grid$to, as.numeric(0:28)))
+vfd_ranges <- table1_ranges(list(Overall = data.frame(VFD_28 = c(0, 0, 1, 14, 28))),
+                            data.frame(variable = "Ventilator-free days at 28d", kind = "continuous", column = "VFD_28"))
+stopifnot(identical(vfd_ranges$scale[1], "whole"), sum(vfd_ranges$n) == 5L,
+          vfd_ranges$n[vfd_ranges$from == 0] == 2L, vfd_ranges$n[vfd_ranges$from == 28] == 1L)
 
 # ---- the two tables of ABTRISE_01_setup_c.R agree ---------------------------------------
 # The script builds its text Table 1 from one set of calls and the table for pooling from the list TABLE1_ROWS.

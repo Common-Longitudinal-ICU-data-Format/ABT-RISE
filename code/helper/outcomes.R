@@ -150,11 +150,18 @@ liberation_model <- function(x) {
   }
   weighted <- finegray(reformulate(c(terms, "cluster_id"), "Surv(followup, liberation_event)"),
                        data = d, etype = "extubated")
-  # coxph() warns when a hazard ratio is infinite. Then there is no estimate to report.
+  # coxph() warns when a hazard ratio is infinite or iterations fail to converge. Benign warnings do not discard the fit.
   tidy <- tryCatch(
-    broom::tidy(coxph(reformulate(terms, "Surv(fgstart, fgstop, fgstatus)"),
-                      data = weighted, weights = fgwt, cluster = cluster_id, ties = "breslow"), conf.int = TRUE, exponentiate = TRUE),
-    warning = function(w) unavailable(d, "subdistribution hazard ratio", conditionMessage(w)))
+    withCallingHandlers(
+      broom::tidy(coxph(reformulate(terms, "Surv(fgstart, fgstop, fgstatus)"),
+                        data = weighted, weights = fgwt, cluster = cluster_id, ties = "breslow"),
+                  conf.int = TRUE, exponentiate = TRUE),
+      warning = function(w) {
+        if (grepl("Ran out of iterations|may be infinite|converge", conditionMessage(w), ignore.case = TRUE))
+          stop(conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }),
+    error = function(e) unavailable(d, "subdistribution hazard ratio", conditionMessage(e)))
 
   incidence <- survfit(Surv(followup, liberation_event) ~ 1, data = d, se.fit = FALSE)
   curve <- daily_probabilities(incidence, seq_len(floor(28 - start)), c("extubated", "died"))

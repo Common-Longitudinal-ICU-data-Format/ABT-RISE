@@ -45,15 +45,20 @@ episode_events <- function(hosp, check = "") {
 # One row per ventilator day. File 1 marks the ventilator day (05:00 to 05:00) of the extubation and of the death:
 # extubation_day and died_today. File 1 also has `extubated`, which is 0 when the patient died later that day.
 # The rule of episode_events() decides here too, so A3 has one event definition: an extubation that does not count
-# is no event, and it ends the rows like a death (ended_today).
+# is no event, and it ends the rows like a death (ended_today). Patients still on the ventilator at elapsed day 28
+# (A3_ending == "on ventilator at day 28") are censored at day 28, so post-day-28 events never fire on day 28.
 day_events <- function(days, hosp) {
-  days %>%
-    select(-any_of("extubation_cancelled")) %>%
-    left_join(select(hosp, hospitalization_id, extubation_cancelled), by = "hospitalization_id") %>%
+  has_ending <- "A3_ending" %in% names(hosp)
+  joined <- days %>%
+    select(-any_of(c("extubation_cancelled", "A3_ending"))) %>%
+    left_join(select(hosp, hospitalization_id, any_of(c("extubation_cancelled", "A3_ending"))), by = "hospitalization_id")
+  after_28 <- if (has_ending) coalesce(joined$A3_ending == "on ventilator at day 28", FALSE) else FALSE
+  joined %>%
     mutate(
-      extub_live  = as.integer(extubation_day == 1 & !extubation_cancelled),
-      ended_today = as.integer(died_today == 1 | (extubation_day == 1 & extubation_cancelled))
-    )
+      extub_live  = as.integer(!after_28 & extubation_day == 1 & !extubation_cancelled),
+      ended_today = as.integer(!after_28 & (died_today == 1 | (extubation_day == 1 & extubation_cancelled)))
+    ) %>%
+    select(-any_of("A3_ending"))
 }
 
 # Days on which the eligibility for both trials is known (rule 11, DEV-25, DEV-27). On the others a setting was never charted,
@@ -65,34 +70,84 @@ known_days <- function(days, marks = PRIMARY_UNKNOWN) filter(days, if_all(all_of
 # ---- the known-effect test of the daily model (D-87) ------------------------------------------
 # The daily models of the plan compare a day with a trial with every other day, eligible or not, and the trial and
 # the extubation can fall on the same day. A step-down made because the extubation was already planned then looks
-# like a trial that works. Each view asks a narrower question, for one trial at a time. If the signature finds real
-# trials, the association should hold in all of them (Ehrenstein 2024, doi:10.1093/aje/kwae071). The association
-# of a day's trial is still not the effect of a trial: the models are a check of the signature, not a trial.
+# like a trial that works. Each view asks a narrower question, for one trial at a time. Excluded short or cut-short
+# SBTs stay out of the "no SBT" reference through either an explicit excluded_sbt indicator or the 4-level sbt_breakdown.
+# The lagged day_before view is exploratory only: successful same-day trials leave the risk set, so depletion of
+# susceptibles can attenuate or invert a genuinely helpful trial's lagged OR.
 KNOWN_EFFECT_VIEWS <- c(
   eligible_days = "Days eligible for the trial: a day with a trial against an eligible day without one",
-  held_30min    = "The same, and the SBT must hold 30 minutes",
-  not_cut_short = "The same, and an SBT that the end of the ventilation cut short is no trial",
-  day_before    = "The trial of the day before, where that day was eligible: it cannot follow the extubation")
+  held_30min    = "The same, and the SBT must hold 30 minutes (shorter SBTs adjusted separately, not in the reference)",
+  not_cut_short = "The same, and an SBT cut short by the end of ventilation is adjusted separately, not in the reference",
+  sbt_breakdown = "Four-level SBT breakdown: held >=30 min, <30 min not cut short, and cut short by ventilation end vs no SBT",
+  day_before    = "The trial of the consecutive day before, where that day was eligible (exploratory: depletion of susceptibles can attenuate or invert ORs)")
 DAILY_TRIAL <- c(SAT = "SAT_delivered_primary", SBT = "SBT_delivered_2min")
+SBT_BREAKDOWN_EXPOSURES <- c("SBT_held_30min", "SBT_short_not_cut_short", "SBT_cut_short")
 
-# The daily rows of one view. The column <trial>_trial is the trial under test; other_trial and other_eligible
-# describe the other trial, to adjust for it. prior names the covariates of the day before, which move back with the trial in
-# the view day_before, so that they are still measured before it.
+# The daily rows of one view. The column <trial>_trial is the trial under test (or the three SBT_BREAKDOWN_EXPOSURES
+# for sbt_breakdown); other_trial and other_eligible describe the other trial, to adjust for it. prior names the
+# covariates of the day before, which move back with the trial in day_before so they are still measured before it.
 known_effect_days <- function(days, trial, view, prior = character(0)) {
   other <- setdiff(names(DAILY_TRIAL), trial)
-  days$trial_done <- switch(view,
-    held_30min    = days$SBT_delivered_30min,
-    not_cut_short = as.integer(days$SBT_delivered_2min == 1 & days$SBT_ended_with_ventilation == 0),
-    days[[DAILY_TRIAL[[trial]]]])
   days$trial_eligible <- days[[paste0(trial, "_eligible")]]
   days$other_trial    <- days[[DAILY_TRIAL[[other]]]]
   days$other_eligible <- days[[paste0(other, "_eligible")]]
-  if (view == "day_before")
+  if (view == "sbt_breakdown") {
+    stopifnot(trial == "SBT")
+    days <- filter(days, trial_eligible == 1)
+    started <- days$SBT_delivered_2min == 1
+    held    <- days$SBT_delivered_30min == 1
+    cut     <- days$SBT_ended_with_ventilation == 1
+    days$SBT_held_30min          <- as.integer(held)
+    days$SBT_short_not_cut_short <- as.integer(started & !held & !cut)
+    days$SBT_cut_short           <- as.integer(started & !held & cut)
+    return(select(days, -trial_eligible))
+  }
+  days$trial_done <- switch(view,
+    held_30min    = as.integer(days$SBT_delivered_30min == 1),
+    not_cut_short = as.integer(days$SBT_delivered_2min == 1 & days$SBT_ended_with_ventilation == 0),
+    days[[DAILY_TRIAL[[trial]]]])
+  if (view == "held_30min")
+    days$excluded_sbt <- as.integer(days$SBT_delivered_2min == 1 & days$SBT_delivered_30min == 0)
+  if (view == "not_cut_short")
+    days$excluded_sbt <- as.integer(days$SBT_delivered_2min == 1 & days$SBT_ended_with_ventilation == 1)
+  if (view == "day_before") {
     days <- days %>% group_by(hospitalization_id) %>% arrange(vent_day, .by_group = TRUE) %>%
-      mutate(across(all_of(c("trial_done", "trial_eligible", "other_trial", "other_eligible", prior)), lag)) %>% ungroup()
+      mutate(.consecutive = (vent_day - lag(vent_day)) == 1,
+             across(all_of(c("trial_done", "trial_eligible", "other_trial", "other_eligible", prior)), lag)) %>%
+      ungroup() %>%
+      filter(.consecutive %in% TRUE) %>%
+      select(-.consecutive)
+  }
   days <- filter(days, trial_eligible == 1)
   days[[paste0(trial, "_trial")]] <- days$trial_done
   select(days, -trial_done, -trial_eligible)
+}
+
+# ---- discordant construct validity (four-group daily comparison of signature vs flowsheet) ----
+# Eligible days in qualifying flowsheet-charting hospital-years, split into four mutually exclusive groups
+# (reference = neither): signature only, flowsheet only, and both, plus paired single-source indicators on identical rows.
+discordant_exposures <- function(trial) paste0(trial, c("_sig_only", "_fs_only", "_both"))
+
+discordant_days <- function(days, trial) {
+  stopifnot(trial %in% names(DAILY_TRIAL))
+  other    <- setdiff(names(DAILY_TRIAL), trial)
+  sig_col  <- DAILY_TRIAL[[trial]]
+  fs_col   <- paste0("flowsheet_", trial)
+  elig_col <- paste0(trial, "_eligible")
+  days <- filter(days, .data[[elig_col]] == 1, !is.na(.data[[sig_col]]), !is.na(.data[[fs_col]]))
+  sig <- as.integer(days[[sig_col]] == 1)
+  fs  <- as.integer(days[[fs_col]] == 1)
+  days[[paste0(trial, "_sig_only")]] <- as.integer(sig == 1L & fs == 0L)
+  days[[paste0(trial, "_fs_only")]]  <- as.integer(sig == 0L & fs == 1L)
+  days[[paste0(trial, "_both")]]     <- as.integer(sig == 1L & fs == 1L)
+  days[[paste0(trial, "_sig_any")]]  <- sig
+  days[[paste0(trial, "_fs_any")]]   <- fs
+  days$other_trial      <- days[[DAILY_TRIAL[[other]]]]
+  days$other_eligible   <- days[[paste0(other, "_eligible")]]
+  days$discordant_group <- factor(
+    case_when(sig == 1L & fs == 1L ~ "both", sig == 1L ~ "sig_only", fs == 1L ~ "fs_only", .default = "neither"),
+    levels = c("neither", "sig_only", "fs_only", "both"))
+  days
 }
 
 # Cumulative incidence of the extubation and of its competing events on each day (Aalen-Johansen, not adjusted).
@@ -167,6 +222,7 @@ TIME_ZERO <- c("SOFA_bl", "FiO2_bl", "PEEP_bl", "vaso_bl", "sedation_bl")
 time_zero <- function(days) {
   days %>%
     filter(as.Date(icu_day_date) - 1 == as.Date(vent_start_date)) %>%
+    distinct(hospitalization_id, .keep_all = TRUE) %>%
     transmute(hospitalization_id, SOFA_bl = SOFA_prior, FiO2_bl = FiO2_prior, PEEP_bl = PEEP_prior,
               vaso_bl = as.integer(NEE_prior), sedation_bl = as.integer(sedation_prior))
 }

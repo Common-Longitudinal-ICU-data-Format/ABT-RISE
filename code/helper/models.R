@@ -28,7 +28,7 @@
 #     Renard Triche 2025, PMID 40537834). ICU stay is skewed and never zero (Harhay 2019, PMID 30664613).
 #   - The copies are pooled with Rubin's rules, and only when every copy could be fitted (White 2011, PMID 21225900).
 
-MIN_GROUP <- 10   # plan: a 0/1 covariate with fewer than 10 patients in the smaller group is dropped
+MIN_GROUP <- 10   # plan: a 0/1 ICU type indicator with fewer than 10 patients in the smaller group is dropped
 
 # What each response means. The coordinating center pools only models with the same definition, family and requested covariates.
 OUTCOME_DEFINITION <- c(
@@ -62,6 +62,15 @@ hospital_term <- function(kind, data) {
 
 # Without this, glmmTMB() and glmer() silently leave out a term that the others determine.
 TELLS_TERMS_APART <- glmmTMBControl(rank_check = "stop")
+GLMMTMB_BFGS <- glmmTMBControl(rank_check = "stop", optimizer = stats::optim, optArgs = list(method = "BFGS"))
+
+fit_glmmtmb <- function(formula, data, family) {
+  fit <- tryCatch(glmmTMB(formula, data = data, family = family, control = TELLS_TERMS_APART), error = function(e) NULL)
+  if (!is.null(fit) && !did_not_converge(fit)) return(fit)
+  fallback <- glmmTMB(formula, data = data, family = family, control = GLMMTMB_BFGS)
+  if (!did_not_converge(fallback)) warning("glmmTMB nlminb did not converge; BFGS fallback used")
+  fallback
+}
 
 fit_once <- function(kind, formula, data) {
   mixed <- grepl("| hospital_id", deparse1(formula), fixed = TRUE)
@@ -71,8 +80,8 @@ fit_once <- function(kind, formula, data) {
     # The plan's models without hospitals: glm.nb, and quasi-Poisson where that fails (see fit_model).
     nb_glm    = MASS::glm.nb(formula, data = data, etastart = start),
     quasi_glm = glm(formula, data = data, family = quasipoisson(), etastart = start),
-    nb        = glmmTMB(formula, data = data, family = nbinom2(link = "log"), control = TELLS_TERMS_APART),
-    ztnb      = glmmTMB(formula, data = data, family = truncated_nbinom2(link = "log"), control = TELLS_TERMS_APART),
+    nb        = fit_glmmtmb(formula, data, nbinom2(link = "log")),
+    ztnb      = fit_glmmtmb(formula, data, truncated_nbinom2(link = "log")),
     cox       = coxph(formula, data = data, ties = "efron"),
     finegray  = subdistribution_hazards(formula, data))
 }
@@ -85,11 +94,13 @@ subdistribution_hazards <- function(formula, data) {
               failcode = match("extubated", attr(outcome, "states")), cencode = 0, maxiter = 100)
 }
 
-# glmer() also reports a problem when its check of the gradient misses a strict limit at the right answer. Its authors
-# (?lme4::convergence) take the agreement of optimizers as the test: then the warning is a false alarm. So a second
-# optimizer fits the model again. That fit is accepted when it has no problem, or when only the gradient is reported
-# and both end at the same coefficients and the same hospital variance. Any other problem, such as a singular Hessian
-# (the data do not determine the parameters), is a failed fit.
+# glmer() also reports a problem when its check of the gradient or eigenvalue ratio misses a strict limit at the right
+# answer. Its authors (?lme4::convergence) take the agreement of optimizers as the test: then the warning is a false
+# alarm. So a second optimizer fits the model again. That fit is accepted when it has no problem, or when only gradient
+# or eigenvalue rescale warnings appear and both end at the same coefficients and hospital variance. Any other problem,
+# such as a singular Hessian (the data do not determine the parameters), is a failed fit.
+benign_glmer_problems <- function(notes) all(grepl("max\\|grad\\||large eigenvalue", notes))
+
 mixed_logistic <- function(formula, data) {
   attempt <- function(...) suppressMessages(suppressWarnings(
     glmer(formula, data = data, family = binomial(), control = glmerControl(check.rankX = "stop.deficient", ...))))
@@ -98,9 +109,10 @@ mixed_logistic <- function(formula, data) {
   if (length(problems(fit))) {
     first <- fit
     fit <- attempt(optimizer = "nlminbwrap")
-    if (!all(grepl("max|grad|", problems(fit), fixed = TRUE))) stop("did not converge: ", problems(fit)[1])
+    if (!benign_glmer_problems(problems(fit))) stop("did not converge: ", problems(fit)[1])
     if (length(problems(fit))) {
-      moved <- abs(lme4::fixef(fit) - lme4::fixef(first)) / sqrt(diag(as.matrix(vcov(first))))
+      se_first <- tryCatch(sqrt(diag(as.matrix(vcov(first)))), error = function(e) NA_real_)
+      moved <- abs(lme4::fixef(fit) - lme4::fixef(first)) / se_first
       spread_moved <- abs(lme4::getME(fit, "theta") - lme4::getME(first, "theta"))
       if (!isTRUE(max(moved, spread_moved) < 0.01)) stop("did not converge: two optimizers end at different estimates")
       warning("glmer reports a convergence problem, but two optimizers end at the same estimates")
@@ -144,11 +156,14 @@ coefficients_and_covariance <- function(fit) {
   list(b = b[fixed], V = as.matrix(vcov(fit))[fixed, fixed, drop = FALSE])
 }
 
-# glmer() converges slowly when covariates differ much in size, such as age and FiO2. The mixed logistic
-# model therefore uses each number in units of its standard deviation, written in the formula as I(age/12),
+# glmer() and glmmTMB() converge slowly when covariates differ much in size, such as age and FiO2. These models
+# therefore use each number in units of its standard deviation, written in the formula as I(age/12),
 # and in_own_units() gives the coefficients per year, per point and so on again. The model is the same.
 unit_sizes <- function(covariates, data) {
-  vapply(covariates[is_quantity(covariates)], function(name) signif(sd(data[[name]]), 2), 0)
+  vapply(covariates[is_quantity(covariates)], function(name) {
+    s <- sd(data[[name]])
+    if (!is.finite(s) || s == 0) 1 else signif(s, 2)
+  }, 0)
 }
 in_units <- function(covariates, units) {
   if_else(covariates %in% names(units), paste0("I(", covariates, "/", units[covariates], ")"), covariates)
@@ -181,7 +196,7 @@ check_covariates <- function(covariates, exposures, data) {
     if (is.null(v) || all(is.na(v))) return("not recorded at this site")
     seen <- unique(v[!is.na(v)])
     if (length(seen) < 2) return("one value only")
-    if (is.numeric(v) && !is_quantity(name) && all(seen %in% 0:1) && min(patients(v == 0), patients(v == 1)) < MIN_GROUP)
+    if (startsWith(name, "icu_") && is.numeric(v) && all(seen %in% 0:1) && min(patients(v == 0), patients(v == 1)) < MIN_GROUP)
       return(paste("fewer than", MIN_GROUP, "patients in the smaller group"))
     ""
   }, character(1))
@@ -199,7 +214,8 @@ check_covariates <- function(covariates, exposures, data) {
   kept <- term_of %in% c(exposures, covariates[reason == ""])
   inflation <- setNames(rep(NA_real_, ncol(X)), term_of)
   if (sum(kept) > 1 && !any(aliased %in% which(kept)))
-    inflation[kept] <- diag(solve(cor(X[, kept, drop = FALSE])))
+    inflation[kept] <- tryCatch(diag(solve(cor(X[, kept, drop = FALSE]))),
+                                error = function(e) rep(NA_real_, sum(kept)))
   tibble::tibble(covariate = covariates, action = if_else(reason == "", "used", "dropped"), reason = unname(reason),
                  vif = vapply(covariates, function(name) suppressWarnings(max(inflation[names(inflation) == name])), 0)) %>%
     mutate(vif = if_else(is.finite(vif), round(vif, 2), NA_real_),
@@ -633,8 +649,9 @@ fit_model <- function(name, kind, outcome, exposures, covariates, data, response
   copies <- same_categories(complete(copies, c(needed, used)), used)
   if (problem == "") problem <- outcome_problem(kind, copies[[1]][[outcome]])
   cluster <- if (hospital) hospital_term(kind, copies[[1]])
+  scale_units <- (kind == "logistic" && !is.null(cluster)) || kind %in% c("nb", "ztnb")
   model <- list(outcome = outcome, response = response, exposures = varying, covariates = used, also = also, cluster = cluster,
-                units = if (kind == "logistic" && !is.null(cluster)) unit_sizes(used, copies[[1]]) else numeric(0), per_fit = per_fit)
+                units = if (scale_units) unit_sizes(used, copies[[1]]) else numeric(0), per_fit = per_fit)
 
   if (problem != "") messages <- c(messages, paste("not fitted:", problem))
   fit_all <- function(kind) if (problem == "") in_parallel(copies, function(d) fit_copy(kind, model, d)) else list()
