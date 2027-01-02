@@ -242,7 +242,7 @@ cat("Hospitals in File 2:      ", n_distinct(df_hosp_raw$hospital_id, na.rm = TR
 # --- 1.7 Detect single-hospital site -----------------------------------------
 
 n_hospitals     <- n_distinct(df_pp_raw$hospital_id, na.rm = TRUE)
-single_hospital <- (n_hospitals == 1)
+single_hospital <- (n_hospitals < 2)
 
 if (single_hospital) {
   cat("NOTE: Single-hospital site detected.",
@@ -327,117 +327,117 @@ waterfall <- log_step(waterfall, "2_zero_vent_exclusion",
                       "File2", nrow(df_hosp_raw), as.integer(n_hosp_not_pp),
                       "Never at risk in Analysis 3: no ventilator day. Left out of every analysis")
 
-# --- 2.3 Impossible values check and exclusion --------------------------------
-# Flags and removes rows where key variables contain TRUE data coding errors --
-# values that are biologically or definitionally impossible regardless of cohort.
+# --- 2.3 Impossible values check and handling ---------------------------------
+# Flags values that are biologically or definitionally impossible regardless of cohort:
+#   - Impossible covariates (SOFA, FiO2, PEEP, sedation_prior, CCI): blanked to NA so
+#     multiple imputation fills them without dropping extubation days or breaking vent_day continuity.
+#   - Impossible cohort/outcome bounds (age < 18 or > 120, VFD_28 outside 0-28): rows excluded
+#     from File 2 and immediately synced to File 1 so both files keep the exact same hospitalizations.
 #
-# IMPORTANT DISTINCTION -- two categories intentionally separated here:
-#
-#   (A) TRUE IMPOSSIBLE VALUES (handled here):
-#       Values that cannot exist in any real patient. SOFA > 24, FiO2 > 1.0,
-#       age < 18 in an adult ICU -- these are upstream coding errors.
-#       Rows are excluded and logged in the waterfall as data errors.
-#
-#   (B) COHORT WINDOW / INCLUSION CRITERIA (handled elsewhere, NOT here):
-#       Values that are real but outside study scope. These get their own
-#       dedicated handling steps with appropriate clinical rationale:
-#         - vent_day > 28: handled by filter(vent_day <= 28) in Section 2.5
-#         - ICU_LOS upper cap: no cap applied -- LOS = 400 is a real patient,
-#           just not flagged as an error. Lower bound (>= 1) enforced in
-#           Analysis 5 dataset build as a structural cohort constraint.
-#         - time_to_extubation > 28: the follow-up of Analysis 3 ends at day 28
-#           (step 05, code/helper/first_extubation.py), not a data error
-#         - days_to_death > 28: real patients who die after follow-up window;
-#           handled as censoring in survival models, not dropped here
-#         - VFD_28 > 28: definitionally impossible (kept below -- this IS
-#           a coding error, not a cohort criterion)
+# Cohort window / inclusion criteria (vent_day > 28, ICU_LOS, time_to_extubation, days_to_death)
+# are handled in their dedicated analysis steps, not here.
 
 cat("-- 2.3 Impossible values check\n")
 
-# Only true coding errors -- variables with hard biological/definitional bounds
-impossible_ranges <- list(
-  # File 1 -- person-period
-  SOFA_prior     = c(0, 24),    # SOFA score: 0-24 by definition
-  FiO2_prior     = c(0.21, 1.0),# Fraction inspired O2: room air to 100%
-  PEEP_prior     = c(0, 30),    # Clinical PEEP range; > 30 is an error
-  sedation_prior = c(0, 1),     # Binary flag: only 0 or 1 valid
-  # File 2 -- hospitalization
-  age            = c(18, 120),  # Adult ICU cohort; < 18 = wrong patient
-  CCI            = c(0, 37),    # Charlson max theoretical score
-  SOFA_mean      = c(0, 24),    # Same bound as SOFA_prior
+covariate_impossible_ranges <- list(
+  # File 1 -- person-period covariates (blanked to NA for imputation)
+  SOFA_prior     = c(0, 24),     # SOFA score: 0-24 by definition
+  FiO2_prior     = c(0.21, 1.0), # Fraction inspired O2: room air to 100%
+  PEEP_prior     = c(0, 30),     # Clinical PEEP range; > 30 is an error
+  sedation_prior = c(0, 1),      # Binary flag: only 0 or 1 valid
+  # File 2 -- hospitalization covariates (blanked to NA for imputation)
+  CCI            = c(0, 37),     # Charlson max theoretical score
+  SOFA_mean      = c(0, 24),     # Same bound as SOFA_prior
   FiO2_mean      = c(0.21, 1.0),
-  PEEP_mean      = c(0, 30),
-  VFD_28         = c(0, 28)     # Cannot exceed 28 by definition; > 28 = derivation error
-  # NOT included (cohort window variables -- see note above):
-  #   vent_day, ICU_LOS, time_to_extubation, days_to_death
+  PEEP_mean      = c(0, 30)
 )
 
-pp_range_vars   <- intersect(names(impossible_ranges), names(df_pp_raw))
-hosp_range_vars <- intersect(names(impossible_ranges), names(df_hosp_raw))
+cohort_impossible_ranges <- list(
+  # File 2 -- cohort/outcome coding errors (hospitalization excluded from File 2 and File 1)
+  age            = c(18, 120),   # Adult ICU cohort; < 18 = wrong patient
+  VFD_28         = c(0, 28)      # Cannot exceed 28 by definition; > 28 = derivation error
+)
 
-impossible_pp <- purrr::map_dfr(pp_range_vars, function(v) {
-  rng    <- impossible_ranges[[v]]
-  n_flag <- sum(df_pp_raw[[v]] < rng[1] | df_pp_raw[[v]] > rng[2], na.rm = TRUE)
-  tibble(file = "File1", variable = v,
-         min_allowed = rng[1], max_allowed = rng[2],
-         obs_min = round(min(df_pp_raw[[v]], na.rm = TRUE), 3),
-         obs_max = round(max(df_pp_raw[[v]], na.rm = TRUE), 3),
-         n_flagged = n_flag, flag = if_else(n_flag > 0, "FLAG", "ok"))
-})
+clean_impossible_values <- function(pp, hosp) {
+  all_ranges <- c(covariate_impossible_ranges, cohort_impossible_ranges)
+  summarize_file <- function(df, file_label) {
+    vars <- intersect(names(all_ranges), names(df))
+    bind_rows(lapply(vars, function(v) {
+      rng    <- all_ranges[[v]]
+      vals   <- df[[v]]
+      n_flag <- sum(vals < rng[1] | vals > rng[2], na.rm = TRUE)
+      tibble::tibble(
+        file        = file_label,
+        variable    = v,
+        min_allowed = rng[1],
+        max_allowed = rng[2],
+        obs_min     = round(min(vals, na.rm = TRUE), 3),
+        obs_max     = round(max(vals, na.rm = TRUE), 3),
+        n_flagged   = n_flag,
+        action      = if (v %in% names(cohort_impossible_ranges)) "excluded_row" else "blanked_to_NA",
+        flag        = if_else(n_flag > 0, "FLAG", "ok")
+      )
+    }))
+  }
+  summary_tbl <- bind_rows(summarize_file(pp, "File1"), summarize_file(hosp, "File2"))
 
-impossible_hosp <- purrr::map_dfr(hosp_range_vars, function(v) {
-  rng    <- impossible_ranges[[v]]
-  n_flag <- sum(df_hosp_raw[[v]] < rng[1] | df_hosp_raw[[v]] > rng[2], na.rm = TRUE)
-  tibble(file = "File2", variable = v,
-         min_allowed = rng[1], max_allowed = rng[2],
-         obs_min = round(min(df_hosp_raw[[v]], na.rm = TRUE), 3),
-         obs_max = round(max(df_hosp_raw[[v]], na.rm = TRUE), 3),
-         n_flagged = n_flag, flag = if_else(n_flag > 0, "FLAG", "ok"))
-})
+  # Blank impossible covariates to NA in place so extubation days and vent_day continuity stay intact.
+  for (v in intersect(names(covariate_impossible_ranges), names(pp))) {
+    rng <- covariate_impossible_ranges[[v]]
+    bad <- !is.na(pp[[v]]) & (pp[[v]] < rng[1] | pp[[v]] > rng[2])
+    if (any(bad)) pp[[v]][bad] <- NA
+  }
+  for (v in intersect(names(covariate_impossible_ranges), names(hosp))) {
+    rng <- covariate_impossible_ranges[[v]]
+    bad <- !is.na(hosp[[v]]) & (hosp[[v]] < rng[1] | hosp[[v]] > rng[2])
+    if (any(bad)) hosp[[v]][bad] <- NA
+  }
 
-impossible_all <- bind_rows(impossible_pp, impossible_hosp)
-cat("Impossible values check (true coding errors only):\n")
-print(as.data.frame(impossible_all))
+  # Exclude cohort/outcome coding errors from File 2 and immediately re-sync File 1.
+  for (v in intersect(names(cohort_impossible_ranges), names(hosp))) {
+    rng  <- cohort_impossible_ranges[[v]]
+    hosp <- hosp %>% filter(is.na(.data[[v]]) | (.data[[v]] >= rng[1] & .data[[v]] <= rng[2]))
+  }
+  pp <- pp %>% filter(hospitalization_id %in% hosp$hospitalization_id)
 
-n_flagged_pp   <- sum(impossible_pp$n_flagged)
-n_flagged_hosp <- sum(impossible_hosp$n_flagged)
-
-if (n_flagged_pp > 0 | n_flagged_hosp > 0) {
-  cat("\nWARNING:", n_flagged_pp, "rows flagged in File 1 and",
-      n_flagged_hosp, "in File 2.\n")
-  cat("  Flagged rows contain true data coding errors and will be excluded.\n")
-  cat("  See impossible_values.csv for detail. Contact CC if n_flagged is large.\n")
-} else {
-  cat("\nNo impossible values detected. No rows excluded on this basis.\n")
+  list(pp = pp, hosp = hosp, summary = summary_tbl)
 }
-cat("\n")
 
 n_pp_before   <- nrow(df_pp_raw)
 n_hosp_before <- nrow(df_hosp_raw)
 
-for (v in pp_range_vars) {
-  rng <- impossible_ranges[[v]]
-  df_pp_raw <- df_pp_raw %>%
-    filter(is.na(.data[[v]]) | (.data[[v]] >= rng[1] & .data[[v]] <= rng[2]))
+cleaned_impossible <- clean_impossible_values(df_pp_raw, df_hosp_raw)
+impossible_all     <- cleaned_impossible$summary
+df_pp_raw          <- cleaned_impossible$pp
+df_hosp_raw        <- cleaned_impossible$hosp
+
+cat("Impossible values check (true coding errors only):\n")
+print(as.data.frame(impossible_all))
+
+n_blanked_cov  <- sum(impossible_all$n_flagged[impossible_all$action == "blanked_to_NA"])
+n_flagged_coh  <- sum(impossible_all$n_flagged[impossible_all$action == "excluded_row"])
+
+if (n_blanked_cov > 0 | n_flagged_coh > 0) {
+  cat("\nWARNING:", n_blanked_cov, "impossible covariate values blanked to NA for imputation;",
+      n_flagged_coh, "cohort/outcome coding errors flagged for row exclusion.\n")
+  cat("  See impossible_values.csv for detail. Contact CC if n_flagged is large.\n")
+} else {
+  cat("\nNo impossible values detected. No values blanked or rows excluded on this basis.\n")
 }
-for (v in hosp_range_vars) {
-  rng <- impossible_ranges[[v]]
-  df_hosp_raw <- df_hosp_raw %>%
-    filter(is.na(.data[[v]]) | (.data[[v]] >= rng[1] & .data[[v]] <= rng[2]))
-}
+cat("\n")
 
 n_pp_excl   <- n_pp_before   - nrow(df_pp_raw)
 n_hosp_excl <- n_hosp_before - nrow(df_hosp_raw)
 
-cat("Rows excluded (data coding errors) -- File 1:", n_pp_excl,
+cat("Rows excluded (cohort/outcome coding errors, synced across File 1 & File 2) -- File 1:", n_pp_excl,
     "| File 2:", n_hosp_excl, "\n\n")
 
 waterfall <- log_step(waterfall, "3_data_coding_error_exclusion",
                       "File1", nrow(df_pp_raw), as.integer(n_pp_excl),
-                      "Excluded rows with true data coding errors (impossible variable values: SOFA > 24, FiO2 out of range, age < 18, etc.)")
+                      "Synced File 1 after File 2 cohort/outcome coding-error exclusions (impossible covariates blanked to NA for imputation)")
 waterfall <- log_step(waterfall, "3_data_coding_error_exclusion",
                       "File2", nrow(df_hosp_raw), as.integer(n_hosp_excl),
-                      "Excluded rows with true data coding errors (impossible variable values: SOFA > 24, FiO2 out of range, age < 18, VFD > 28, etc.)")
+                      "Excluded hospitalizations with impossible age or VFD_28 (impossible covariates blanked to NA for imputation)")
 
 export_csv(impossible_all, "diagnostics", "impossible_values.csv")
 

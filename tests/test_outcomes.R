@@ -273,6 +273,28 @@ stopifnot(!any(grepl('"cluster(hospital_id)"', readLines(scripts[3], warn = FALS
 a2_code <- paste(readLines(scripts[2], warn = FALSE), collapse = "\n")
 stopifnot(grepl("any_a2_flowsheet <- site_has_flowsheet_sat || site_has_flowsheet_sbt || site_has_broader_sat || site_has_broader_sbt", a2_code, fixed = TRUE),
           grepl("BROADER_TRIALS <- list(", a2_code, fixed = TRUE))
+# Setup script: single_hospital uses < 2, impossible covariates blank to NA, and cohort errors sync File 1 & File 2.
+setup_code <- paste(readLines(scripts[1], warn = FALSE), collapse = "\n")
+stopifnot(grepl("single_hospital <- (n_hospitals < 2)", setup_code, fixed = TRUE))
+setup_exprs <- parse(scripts[1])
+setup_env <- new.env(parent = globalenv())
+for (e in setup_exprs) if (is.call(e) && identical(e[[1]], quote(`<-`)) &&
+                           deparse1(e[[2]]) %in% c("covariate_impossible_ranges", "cohort_impossible_ranges", "clean_impossible_values")) eval(e, setup_env)
+stopifnot(exists("clean_impossible_values", envir = setup_env, inherits = FALSE))
+pp_bad <- data.frame(hospitalization_id = c(1L, 1L, 2L, 3L), vent_day = c(1L, 2L, 1L, 1L),
+                     SOFA_prior = c(6, 8, 5, 7), FiO2_prior = c(0.4, 0.5, 0.4, 0.4),
+                     PEEP_prior = c(5, 35, 8, 8), sedation_prior = c(1, 0, 1, 1), extubation_day = c(0L, 1L, 0L, 0L))
+hosp_bad <- data.frame(hospitalization_id = 1:3, age = c(60, 15, 70), CCI = c(99, 2, 3),
+                       SOFA_mean = c(7, 5, 6), FiO2_mean = c(0.4, 0.4, 0.5), PEEP_mean = c(8, 8, 8), VFD_28 = c(10, 12, 30))
+cleaned <- setup_env$clean_impossible_values(pp_bad, hosp_bad)
+stopifnot(identical(cleaned$hosp$hospitalization_id, 1L),
+          identical(cleaned$pp$hospitalization_id, c(1L, 1L)),
+          identical(cleaned$pp$extubation_day, c(0L, 1L)),
+          is.na(cleaned$pp$PEEP_prior[2]), cleaned$pp$PEEP_prior[1] == 5,
+          is.na(cleaned$hosp$CCI[1]),
+          cleaned$summary$action[cleaned$summary$variable == "PEEP_prior"] == "blanked_to_NA",
+          cleaned$summary$action[cleaned$summary$variable == "age"] == "excluded_row",
+          cleaned$summary$action[cleaned$summary$variable == "VFD_28"] == "excluded_row")
 a4 <- paste(readLines(scripts[3], warn = FALSE), collapse = "\n")
 stopifnot(grepl('"nb", "VFD_28", exposures, covariates, survivors(patients)', a4, fixed = TRUE),      # the plan's A4 primary
           grepl('covariates_episode, outcome = "alive_28d"', a4, fixed = TRUE), grepl('"finegray", "event_fg"', a4, fixed = TRUE),
