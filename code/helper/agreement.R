@@ -24,6 +24,19 @@ hospitalization_cells <- function(ref, idx, hospitalization) {
   rowsum(day_cells(ref, idx), match(hospitalization, unique(hospitalization)))
 }
 
+# One row per hospital: its hospitalizations, and its number of days in each cell (D-91). A site can hold several
+# hospitals. With one table per hospital the coordinating center can add up the hospitals of all sites, and show
+# how much they differ. A hospital without a charted trial keeps its row, with TP and FN of 0. Days without a
+# hospital share one row, in which hospital_id is NA. n_pairs is the four cells added up.
+hospital_cells <- function(ref, idx, hospital, hospitalization) {
+  hospitals <- sort(unique(hospital), na.last = TRUE)
+  row <- match(hospital, hospitals)
+  first_day <- !duplicated(data.frame(row, hospitalization))      # one day of each hospitalization in a hospital
+  cells <- rowsum(day_cells(ref, idx), row)
+  data.frame(hospital_id = hospitals, n_hospitalizations = as.vector(rowsum(first_day + 0, row)), cells,
+             n_pairs = as.vector(rowSums(cells)), row.names = NULL)
+}
+
 # One row per replicate: hospitalizations drawn with replacement, each with all of its days.
 bootstrap_cells <- function(cells, replicates) {
   n <- nrow(cells)
@@ -35,6 +48,14 @@ bootstrap_cells <- function(cells, replicates) {
 jackknife_cells <- function(cells) {
   rep(colSums(cells), each = nrow(cells)) - cells
 }
+
+# The flowsheet is an imperfect reference standard, not a gold standard. Against such a reference the first two
+# metrics are called positive and negative percent agreement, and accuracy is overall percent agreement
+# (STARD 2015, Bossuyt, PMID 26511519; D-90). The numbers are the same. The files keep the short names in
+# `metric`, so that earlier files still read, and carry the name for the paper in `reported_as`.
+REPORTED_AS <- c(sensitivity = "Positive percent agreement", specificity = "Negative percent agreement",
+                 accuracy = "Overall percent agreement")
+reported_as <- function(metric) unname(ifelse(metric %in% names(REPORTED_AS), REPORTED_AS[metric], metric))
 
 # The eight metrics of each table. A metric that divides by 0 is not defined: NA.
 agreement_metrics <- function(cells) {

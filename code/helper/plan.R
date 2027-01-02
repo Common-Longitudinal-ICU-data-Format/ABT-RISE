@@ -62,6 +62,39 @@ day_events <- function(days, hosp) {
 PRIMARY_UNKNOWN <- c("SAT_elig_unknown", "SBT_elig_unknown")
 known_days <- function(days, marks = PRIMARY_UNKNOWN) filter(days, if_all(all_of(marks), function(unknown) unknown == 0))
 
+# ---- the known-effect test of the daily model (D-87) ------------------------------------------
+# The daily models of the plan compare a day with a trial with every other day, eligible or not, and the trial and
+# the extubation can fall on the same day. A step-down made because the extubation was already planned then looks
+# like a trial that works. Each view asks a narrower question, for one trial at a time. If the signature finds real
+# trials, the association should hold in all of them (Ehrenstein 2024, doi:10.1093/aje/kwae071). The association
+# of a day's trial is still not the effect of a trial: the models are a check of the signature, not a trial.
+KNOWN_EFFECT_VIEWS <- c(
+  eligible_days = "Days eligible for the trial: a day with a trial against an eligible day without one",
+  held_30min    = "The same, and the SBT must hold 30 minutes",
+  not_cut_short = "The same, and an SBT that the end of the ventilation cut short is no trial",
+  day_before    = "The trial of the day before, where that day was eligible: it cannot follow the extubation")
+DAILY_TRIAL <- c(SAT = "SAT_delivered_primary", SBT = "SBT_delivered_2min")
+
+# The daily rows of one view. The column <trial>_trial is the trial under test; other_trial and other_eligible
+# describe the other trial, to adjust for it. prior names the covariates of the day before, which move back with the trial in
+# the view day_before, so that they are still measured before it.
+known_effect_days <- function(days, trial, view, prior = character(0)) {
+  other <- setdiff(names(DAILY_TRIAL), trial)
+  days$trial_done <- switch(view,
+    held_30min    = days$SBT_delivered_30min,
+    not_cut_short = as.integer(days$SBT_delivered_2min == 1 & days$SBT_ended_with_ventilation == 0),
+    days[[DAILY_TRIAL[[trial]]]])
+  days$trial_eligible <- days[[paste0(trial, "_eligible")]]
+  days$other_trial    <- days[[DAILY_TRIAL[[other]]]]
+  days$other_eligible <- days[[paste0(other, "_eligible")]]
+  if (view == "day_before")
+    days <- days %>% group_by(hospitalization_id) %>% arrange(vent_day, .by_group = TRUE) %>%
+      mutate(across(all_of(c("trial_done", "trial_eligible", "other_trial", "other_eligible", prior)), lag)) %>% ungroup()
+  days <- filter(days, trial_eligible == 1)
+  days[[paste0(trial, "_trial")]] <- days$trial_done
+  select(days, -trial_done, -trial_eligible)
+}
+
 # Cumulative incidence of the extubation and of its competing events on each day (Aalen-Johansen, not adjusted).
 # Whole days only: an individual event time never leaves the site.
 # The plan names tidycmprsk::cuminc. survfit gives the same estimate, and also works without a death.
@@ -167,17 +200,27 @@ add_icu_indicators <- function(data) {
   data
 }
 
+# ---- the trials of Analysis 6 -----------------------------------------------------
+# The File 1 columns of the eligible days and of the trial: the main definitions.
+A6_TRIALS <- list(SAT = list(eligible = "SAT_eligible", delivered = "SAT_delivered_primary"),
+                  SBT = list(eligible = "SBT_eligible", delivered = "SBT_delivered_2min"))
+
 # ---- the reference patient of Analysis 6 ------------------------------------------
-# Site median of each number, more common value of each 0/1 and category (interim rule of the plan).
-reference_patient <- function(data, covariates) {
-  typical <- function(name) {
-    v <- data[[name]]
-    if (all(is.na(v))) return(if (is.numeric(v)) NA_real_ else NA_character_)
-    if (is_quantity(name)) return(median(v, na.rm = TRUE))
-    common <- names(which.max(table(v)))
-    if (is.numeric(v)) as.numeric(common) else common
+# The same at every site (D-96). A hospital's risk-adjusted rate is the rate of this
+# patient at that hospital. With the medians of each site, as before, the rates of two sites were for two different
+# patients and could not be compared. CLIF-epi-of-vaso fixes one patient too (code/05_site_variation_analysis.py).
+# The values are round numbers for a typical ventilated adult, chosen without looking at the data of any site:
+# Agreed by the PI on 2027-01-01; the statistician reviews them. The order of the hospitals does not depend on them; the level of the rates does.
+REFERENCE_PATIENT <- list(age = 65, sex = "Male", CCI = 3, SOFA_prior = 7, FiO2_prior = 0.4, PEEP_prior = 5, sedation_prior = 1, NEE_prior = 0)
+
+# One row. An ICU type is 0: the reference is the medical ICU.
+reference_patient <- function(covariates) {
+  value <- function(name) {
+    if (startsWith(name, "icu_")) return(0)
+    if (!name %in% names(REFERENCE_PATIENT)) stop("REFERENCE_PATIENT has no value for ", name)
+    REFERENCE_PATIENT[[name]]
   }
-  as.data.frame(lapply(setNames(covariates, covariates), typical))
+  as.data.frame(lapply(setNames(covariates, covariates), value))
 }
 
 # ---- delivered or never delivered (Table 1b) ----------------------------------------
@@ -206,7 +249,8 @@ compare_groups <- function(data, received, variables) {
 }
 
 # ---- the other definitions of the trials (docs/outcomes.md) -------------------------
-# S5, S9 and S12 change both trials; in the rest the other trial keeps its primary definition.
+# S5, S9, S12 and S13 change both trials; in the rest the other trial keeps its primary definition.
+# S13 carries a running dose for 6 hours, not 12 (D-83). S14 has a vasopressor limit of 0.1, not 0.2 (D-84).
 # S12 adds up the eligible hours of the night; the main rule needs them in a row (D-81, D-82).
 # S10 changes the trial alone and keeps the eligible days of the main rule; S11 changes the night (D-72).
 DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT_delivered_2min"),
@@ -219,19 +263,23 @@ DAY_ALTERNATIVES <- list(S1_modified_SAT      = c("SAT_delivered_modified", "SBT
                          S9_paralytic_24h     = c("SAT_delivered_primary_paralytic_24h", "SBT_delivered_2min_paralytic_24h"),
                          S10_trial_peep5_SBT  = c("SAT_delivered_primary", "SBT_delivered_2min_trial_peep5"),
                          S11_night_peep5_SBT  = c("SAT_delivered_primary", "SBT_delivered_2min_night_peep5"),
-                         S12_hours_added_up   = c("SAT_delivered_primary_added_up", "SBT_delivered_2min_added_up"))
+                         S12_hours_added_up   = c("SAT_delivered_primary_added_up", "SBT_delivered_2min_added_up"),
+                         S13_carry_6h         = c("SAT_delivered_primary_carry_6h", "SBT_delivered_2min_carry_6h"),
+                         S14_nee_01_SBT       = c("SAT_delivered_primary", "SBT_delivered_2min_nee_01"))
 # The same per hospitalization. S8 (an extubation within 30 minutes after the stop counts as an SAT) has no model:
 # there the extubation would be both exposure and outcome. Its rate is in delivery_rates_by_hospital.csv (D-57, D-76).
 EPISODE_ALTERNATIVES <- lapply(DAY_ALTERNATIVES, function(exposures) sub("_delivered_", "_prop_final_", exposures))
 
-# S3, S5, S6, S7, S9, S11 and S12 have other eligible days, and so other days on which eligibility is not known.
+# S3, S5, S6, S7, S9 and S11 to S14 have other eligible days, and so other days on which eligibility is not known.
 UNKNOWN_DAYS <- list(S3_dex_off_SAT        = c("SAT_elig_unknown_dex_off", "SBT_elig_unknown"),
                      S5_5h_eligible       = c("SAT_elig_unknown_5h", "SBT_elig_unknown_5h"),
                      S6_sedative_only_SAT = c("SAT_elig_unknown_sedative", "SBT_elig_unknown"),
                      S7_missing_ok_SBT    = c("SAT_elig_unknown", "SBT_elig_unknown_missing_ok"),
                      S9_paralytic_24h     = c("SAT_elig_unknown_paralytic_24h", "SBT_elig_unknown_paralytic_24h"),
                      S11_night_peep5_SBT  = c("SAT_elig_unknown", "SBT_elig_unknown_night_peep5"),
-                     S12_hours_added_up   = c("SAT_elig_unknown_added_up", "SBT_elig_unknown_added_up"))
+                     S12_hours_added_up   = c("SAT_elig_unknown_added_up", "SBT_elig_unknown_added_up"),
+                     S13_carry_6h         = c("SAT_elig_unknown_carry_6h", "SBT_elig_unknown_carry_6h"),
+                     S14_nee_01_SBT       = c("SAT_elig_unknown", "SBT_elig_unknown_nee_01"))
 unknown_marks <- function(label) if (label %in% names(UNKNOWN_DAYS)) UNKNOWN_DAYS[[label]] else PRIMARY_UNKNOWN
 
 # The definitions of which step 05 also counts the trials over the first 28 days.

@@ -55,20 +55,29 @@ def diagram(name: str, title: str, site: str, nodes: list[dict], parameters: dic
     return doc
 
 
+def add(*counts: int | None) -> int | None:
+    """The sum, or None when a count is hidden (helper/disclosure.py)."""
+    return None if None in counts else sum(counts)
+
+
+def shown(n: int | None) -> str:
+    return "hidden" if n is None else f"{n:,}"
+
+
 def check(doc: dict) -> None:
-    """Every box must equal the box above minus the exclusion between them."""
+    """Every box must equal the box above minus the exclusion between them. A hidden step (None) is not compared."""
     remaining = None
     for node in doc["nodes"]:
         first = node["lines"][0]["n"]
         if node["kind"] == "box":
-            if remaining is not None and first != remaining:
+            if remaining is not None and first is not None and first != remaining:
                 raise ValueError(f"CONSORT '{doc['diagram']}': {node['id']} is {first}, expected {remaining}")
             remaining = first
         elif node["kind"] == "exclusion":
-            reasons = sum(x["n"] for x in node["lines"][1:])
-            if reasons != first:
+            reasons = add(*(x["n"] for x in node["lines"][1:]))
+            if None not in (reasons, first) and reasons != first:
                 raise ValueError(f"CONSORT '{doc['diagram']}': reasons in {node['id']} add to {reasons}, not {first}")
-            remaining -= first
+            remaining = None if None in (remaining, first) else remaining - first
 
 
 def pool(docs: list[dict]) -> dict:
@@ -90,9 +99,9 @@ def pool(docs: list[dict]) -> dict:
         base["notes"] += [n for n in doc["notes"] if n not in base["notes"]]
         for node, other in zip(base["nodes"], doc["nodes"], strict=True):
             for a, b in zip(node["lines"], other["lines"], strict=True):
-                a["n"] += b["n"]
+                a["n"] = add(a["n"], b["n"])
                 if "denominator" in a:
-                    a["denominator"] += b["denominator"]
+                    a["denominator"] = add(a["denominator"], b["denominator"])
     base["created"] = date.today().isoformat()
     check(base)
     return base
@@ -136,7 +145,7 @@ def _draw(doc: dict, path: Path) -> None:
         """Text pieces (dx, row, text, bold, align), row count and box width."""
         box_w = {"box": MAIN_W, "exclusion": SIDE_W, "panel": WIDTH - 2 * MARGIN}[node["kind"]]
         lines, pieces, row = node["lines"], [], 0
-        num_w = max(width(f"{x['n']:,}", bold) for x in lines)
+        num_w = max(width(shown(x["n"]), bold) for x in lines)
         if node["kind"] == "panel":
             pieces.append((PAD_X, 0, node["heading"], False, "left"))
             row = 1
@@ -149,9 +158,9 @@ def _draw(doc: dict, path: Path) -> None:
             indent = INDENT if (i > 0 or node["kind"] == "panel") else 0
             right = PAD_X + indent + num_w
             label = item["label"]
-            if item.get("denominator"):
+            if item.get("denominator") and item["n"] is not None:
                 label += f" ({100 * item['n'] / item['denominator']:.1f}%)"
-            pieces.append((right, row, f"{item['n']:,}", True, "right"))
+            pieces.append((right, row, shown(item["n"]), True, "right"))
             for text in wrap(label, box_w - right - GAP - PAD_X):
                 pieces.append((right + GAP, row, text, False, "left"))
                 row += 1

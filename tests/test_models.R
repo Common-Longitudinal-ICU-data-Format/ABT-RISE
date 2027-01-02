@@ -6,6 +6,7 @@ suppressPackageStartupMessages({
 source("code/helper/plan.R")
 source("code/helper/models.R")
 source("code/helper/imputation.R")
+source("code/helper/second_round.R")     # eligible_days(), which script 06 uses
 
 # ---- how many processes at once -----------------------------------------------------------
 # One core stays free, and each process needs 2 GB. What the system does not say sets no limit; nothing known is 1.
@@ -39,11 +40,10 @@ stopifnot(identical(known_sex(c("Female", " male", "F", "M", "Unknown", NA)), c(
           inherits(try(known_sex(c("0", "1")), silent = TRUE), "try-error"))
 
 # ---- reference patient, delivered or never delivered --------------------------------
-typical <- reference_patient(data.frame(age = c(40, 60, 90, 61), vaso = c(0, 1, 1, 1), sex = c("Male", "Female", "Male", "Male")),
-                             c("age", "vaso", "sex"))
-stopifnot(typical$age == 60.5, typical$vaso == 1, typical$sex == "Male")
-unknown <- reference_patient(data.frame(CCI = NA_real_, sex = NA_character_, SOFA_prior = c(0, 1, 1)), c("CCI", "sex", "SOFA_prior"))
-stopifnot(nrow(unknown) == 1, is.na(unknown$CCI), is.na(unknown$sex), unknown$SOFA_prior == 1)
+# The same patient at every site (D-95): no data of the site goes in. An ICU type that is not named is 0, the medical ICU.
+typical <- reference_patient(c("age", "sex", "PEEP_prior", "icu_neuro"))
+stopifnot(identical(typical, data.frame(age = 65, sex = "Male", PEEP_prior = 5, icu_neuro = 0)),
+          inherits(try(reference_patient(c("age", "something_else")), silent = TRUE), "try-error"))
 stopifnot(near(smd(c(2, 4, 6), c(1, 3, 5)), 0.5), is.na(smd(c(1, 1), c(1, 1))))
 table_1b <- compare_groups(data.frame(age = c(60, 70, 80, 50, 60, 70), female = c(1, 1, 0, 0, 0, NA)),
                            c(TRUE, TRUE, TRUE, FALSE, FALSE, FALSE), c("age", "female"))

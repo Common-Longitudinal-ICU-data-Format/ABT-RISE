@@ -22,6 +22,21 @@ def other_definitions(trial):
     return {**dict.fromkeys(flags), **dict.fromkeys(marks, False)}
 
 
+def test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short():
+    """D-87: R counts such a trial as no trial in one view of the known-effect test."""
+    f1, _ = build([sat_day(day=1), sat_day(day=2)], [sbt_day(day=1, done=1), sbt_day(day=2, done=1, SBT_ended_with_ventilation=True)])
+    assert f1["SBT_ended_with_ventilation"].to_list() == [0, 1]
+
+
+def test_the_six_hour_carry_and_the_lower_vasopressor_limit_have_their_columns():
+    """D-83 and D-84: S13 for both trials, S14 for the SBT."""
+    f1, f2 = build([sat_day(SAT_eligible_carry_6h=True, SAT_delivered_primary_carry_6h=1)],
+                   [sbt_day(SBT_eligible_carry_6h=True, SBT_delivered_2min_carry_6h=0, SBT_eligible_nee_01=True, SBT_delivered_2min_nee_01=1)])
+    assert (f1["SAT_elig_unknown_carry_6h"].item(), f1["SBT_elig_unknown_carry_6h"].item(), f1["SBT_elig_unknown_nee_01"].item()) == (0, 0, 0)
+    row = f2.row(0, named=True)
+    assert (row["SAT_prop_final_primary_carry_6h"], row["SBT_prop_final_2min_carry_6h"], row["SBT_prop_final_2min_nee_01"]) == (1, 0, 1)
+
+
 def test_the_hours_added_up_have_their_columns_in_both_files():
     """D-82: S12, for both trials."""
     sat = [sat_day(eligible=False, SAT_eligible_added_up=True, SAT_delivered_primary_added_up=1)]
@@ -53,7 +68,7 @@ def sbt_day(hosp="H1", day=1, eligible=True, done=None, at=None, **extra):
             **other_definitions("SBT"),
             "eligible_time": at, "SBT_delivery_2min_primary_time": at if done else None,
             "SBT_delivery_5min_secondary_time": at if done else None, "SBT_delivery_2min_primary": done, "SBT_delivery_5min_secondary": done,
-            "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, "sbt_delivery_count": 0, "sbt_screen_done": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
+            "SBT_ended_with_ventilation": False, "sbt_ground_truth": 0, "sbt_delivery_pass_fail_count": 0, "sbt_delivery_count": 0, "sbt_screen_done": 0, **{f"sbt_{f}_raw": None for f in rules.FIELDS}, **extra}
 
 
 def frame(rows):
@@ -63,6 +78,8 @@ def frame(rows):
 def cohort(*hosps, **extra):
     base = {"hospital_id": "A", "hospital_type": "academic", "location_type": "medical_icu", "intubation_time": INTUBATION,
             "imv_outcome": "extubated", "imv_outcome_time": INTUBATION + timedelta(days=3.4), "index_episode_num": 1, "age_at_admission": 60, "sex_category": "Female", "cci_score": 2,
+            "race_category": "Black or African American", "ethnicity_category": "Non-Hispanic", "language_category": "English",
+            "first_icu_end": INTUBATION + timedelta(days=3),
             "mv_count_in_whole_hospitalization": 1, "mv_count_in_index_icu_stay": 1, "first_icu_los_hours": 72.0,
             "death_flag": 0, "days_to_death": None, "extubation_flag": 1, "time_to_extubation": 3.4, "death_in_hosp": 0, "died_or_hospice": 0,
             "discharge_category": "Home", "admission_dttm": INTUBATION, "death_dttm": None,
@@ -161,6 +178,12 @@ def test_rolling_proportion_uses_only_earlier_days():
 
 
 # -- File 2 --------------------------------------------------------------------
+def test_age_is_in_completed_years():
+    """CLIF asks for a whole number. A site that charts 65.9 has a patient of 65, and R counts ages in whole years (D-95)."""
+    _, f2 = build([sat_day()], [sbt_day()], H1={"age_at_admission": 65.9})
+    assert f2["age"].to_list() == [65]
+
+
 def test_every_hospitalization_and_zero_when_never_eligible():
     sat = [sat_day("H1", 1, primary=1, modified=1), sat_day("H1", 2, primary=0, modified=1), sat_day("H2", 1, vent=False)]
     sbt = [sbt_day("H1", 1, eligible=False), sbt_day("H1", 2, eligible=False), sbt_day("H2", 1, eligible=False)]
@@ -390,3 +413,18 @@ def test_only_a_sedative_may_keep_running_in_the_sensitivity():
     from helper.params import validate
     with pytest.raises(ValueError, match="may_keep_running"):
         validate(P.replace(sat__may_keep_running=["fentanyl"]))
+
+
+def test_the_icu_stay_after_the_landmark_starts_48_hours_after_the_intubation():
+    # H2 left the first ICU one hour after the landmark, H3 before it
+    _, f2 = build([sat_day("H1"), sat_day("H2"), sat_day("H3")], [sbt_day("H1"), sbt_day("H2"), sbt_day("H3")], hosps=("H1", "H2", "H3"),
+                  H2={"first_icu_end": INTUBATION + timedelta(hours=49)}, H3={"first_icu_end": INTUBATION + timedelta(hours=40)})
+    assert f2["ICU_LOS_after_landmark"].to_list() == pytest.approx([1.0, 1 / 24, -8 / 24])
+
+
+def test_race_ethnicity_and_language_have_one_name_in_clif_2_and_3():
+    _, f2 = build([sat_day("H1"), sat_day("H2")], [sbt_day("H1"), sbt_day("H2")], hosps=("H1", "H2"),
+                  H2={"race_category": "black_or_african_american", "ethnicity_category": None, "language_category": "spanish"})
+    assert f2["race"].to_list() == ["black or african american"] * 2
+    assert f2["ethnicity"].to_list() == ["non-hispanic", None]
+    assert f2["language"].to_list() == ["english", "other"]

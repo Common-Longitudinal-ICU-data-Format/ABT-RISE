@@ -9,15 +9,15 @@ For the data scientist who wrote the original code and who reviews, maintains an
 | Order | Read | Entries | Length | Where the code is |
 |---|---|---|---|---|
 | 1 | [decisions-for-review.md](decisions-for-review.md), section 3: what to check, and what to confirm on site data | | half a page | |
-| 2 | **Part C**: its table in [section 1](#1-summary), then [section 8](#8-part-c-pi-decisions-of-2027-01-01). The PI decisions of 2027-01-01 (log, D-69 to D-82) | 11: C1 to C11 | about 3,500 words | Pull request 9, open |
+| 2 | **Part C**: its table in [section 1](#1-summary), then [section 8](#8-part-c-pi-decisions-of-2027-01-01). The PI decisions of 2027-01-01 (log, D-69 to D-89) | 15: C1 to C15 | about 4,700 words | Pull request 9, open |
 | 3 | A20 in [section 6](#6-part-a-merged-in-pull-request-6), and P3 to P8 in [section 7](#7-part-b-rules-of-2026-12-23-and-pi-decisions-of-2026-12-31) | 7 | about 1,100 words | Pull request 9, open: commits `687acbc`, `0f97b73` and `f63c8ce` |
 | 4 | The rest of **part B**: the rules document of 2026-12-23 and the PI decisions of 2026-12-31 | 22 of its 28 | about 3,400 words | Merged: pull request 7, commit `4959b92` |
 | 5 | The rest of **part A**: drug rules, VFD-28 and local time | 21 of its 22 | about 2,500 words | Merged: pull request 6, commit `2e8538f` |
 
-- **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-01-rules-7`, and every file must be made again ([section 3](#3-what-to-rerun)).
+- **Part C** changes the main SBT rule (C1 to C3), the main SAT rule (C9), the weight behind a vasopressor dose (C10) and the outcome of Analysis 3 (C5). So the definitions version is `2027-01-01-rules-9`, and every file must be made again ([section 3](#3-what-to-rerun)).
 - **Part A** (22 entries, about 2,700 words) is merged: pull request 6, commit `2e8538f`. Every statement was read in the code of that commit. Its Python tests passed on 2026-12-31 (299 tests, made-up patients only).
 - **Part B** (28 entries, about 4,300 words) up to P2 is merged too: pull request 7, commit `4959b92`. It was compared with the code of that commit on 2026-12-31. Its 398 Python tests passed.
-- **Names of today.** Every function, file, setting, column and test named here exists under that name at commit `1641fab`, also in parts A and B. Where part C renamed or removed one, the entry gives the name of today or says that it is gone. At that commit all 537 Python tests pass. They read made-up patients only and take under a minute.
+- **Names of today.** Every function, file, setting, column and test named here exists under that name at commit `1641fab`, also in parts A and B. Where part C renamed or removed one, the entry gives the name of today or says that it is gone. At that commit all 537 Python tests pass. C12 to C15 came after that commit, and with them the suite has 546 tests. They read made-up patients only and take under a minute.
 - **Pull request 8** (merged, commit `db431c8`) changed no rule. In Python it changed only what a style check asked for: the order of imports, `zip(..., strict=True)` and `UTC`.
 
 How to review one change: read its row in the table of section 1, open the function named under "Where", then run the test.
@@ -36,10 +36,10 @@ Words used here:
 - **Eligible time**: the moment at which the conditions have held for enough hours in a row during the night.
 - **Followed ventilation**: the first ventilation in the ICU, from intubation to its outcome. Only its days are ventilator days.
 - **Low support**: the settings that count as an SBT. **Full support**: a controlled mode, volume support, APRV, pressure support above 8, or the pressure support mode with a PEEP above 8 (C1).
-- **Lapse**: a dose had no newer entry for 12 hours, so it no longer counts as running.
+- **Lapse**: a dose had no newer entry for 12 hours, so it no longer counts as running. In the sensitivity `carry_6h` the limit is 6 hours (C12).
 - **Excel**: analysis plan v8. **Log**: [DECISION_LOG.md](DECISION_LOG.md), where the DEV and D numbers are explained. **PI**: principal investigator.
 - **Rules document**: "SAT/SBT definitions: final rules" of the study team, 2026-12-23.
-- **Main rule** and **sensitivity**: the main rule gives the columns without a suffix, such as `SBT_eligible`. A sensitivity is the same rule with one thing changed, and its columns end in its name, such as `SBT_eligible_5h`. S3 and S8 to S12 are the numbers that R gives them ([changes-r.md](changes-r.md), section 5.1).
+- **Main rule** and **sensitivity**: the main rule gives the columns without a suffix, such as `SBT_eligible`. A sensitivity is the same rule with one thing changed, and its columns end in its name, such as `SBT_eligible_5h`. S3 and S8 to S14 are the numbers that R gives them ([changes-r.md](changes-r.md), section 5.1).
 
 The changes in R are in [changes-r.md](changes-r.md).
 
@@ -83,7 +83,7 @@ R, V and S are the numbers of the work list for the rules document. P1 to P3 are
 | Id | Change | Kind | Log |
 |---|---|---|---|
 | R1 | Dexmedetomidine must stop for an SAT, as in A1; "may run" is a new sensitivity. Reversed by C9 | definition (added) | DEV-17 |
-| R2 | The 12-hour carry stays | no change | DEV-18 |
+| R2 | The 12-hour carry stays. Confirmed as final by C12 | no change | DEV-18 |
 | R3 | SBT eligibility needs 60 unbroken minutes of full support, and no low support when the hours are complete | definition | DEV-13, DEV-22 |
 | R4 | PS/CPAP mode without a charted pressure support counts as CPAP | definition | DEV-10, D-33 |
 | R5 | 2 minutes is called "SBT initiation"; 30 minutes is reported beside it | definition (added) | D-57 |
@@ -126,45 +126,53 @@ R, V and S are the numbers of the work list for the rules document. P1 to P3 are
 | C9 | Dexmedetomidine may keep running during an SAT. The sensitivity is the reverse | definition | D-78 |
 | C10 | A dose charted without /kg uses any weight of the patient, and the median weight of the site when there is none | definition | D-79, D-80 |
 | C11 | The six eligible hours must be in a row: final. A sensitivity adds them up, and two tables count the days that differ | definition (confirmed), sensitivity (added) | D-81, D-82 |
+| C12 | The infusion limit of 12 hours is final. A sensitivity carries every running dose for 6 hours, from a second table of step 02 | definition (confirmed), sensitivity (added) | D-83 |
+| C13 | A sensitivity with a vasopressor limit of 0.1 for the SBT screen | sensitivity (added) | D-84 |
+| C14 | Started trials are counted by how they went on. None is called "failed" | output (added) | D-85 |
+| C15 | File 1 says which started SBTs the end of the ventilation cut short, for the known-effect test in R | column (added) | D-85, D-87 |
+| C16 | A last step makes the folder to share and hides small counts. All steps write to `output_phi/results/` | output | D-93 |
+| C17 | File 2 has the ICU stay after the landmark, and race, ethnicity and language for the description of the patients | columns (added) | D-94, D-95 |
+
+D-86 fixes the bounds of a later check of the median weight. It is not coded, so it has no entry (section 9, point 3). D-87 is a proposed addition to the outcome analysis in R, for the statistician's review: C15 is its Python part. D-88, the episode models from the landmark, and D-89, mortality as a secondary outcome and the reporting guidelines, change no Python code. D-88 reads the `*_landmark` columns that File 2 has since A13. [changes-r.md](changes-r.md), section 2.10, has all three. D-90 and D-91 change the R output only: sections 2.11 and 2.12 there.
 
 Part C also has three small changes without a decision, for Windows and for a site without git. They are at the end of section 8.
 
 ## 2. Map of the pipeline
 
-Every step is a marimo file with little logic. The rules are in `code/helper/`, the numbers and lists in `config/abtrise_params.yaml`. "Private" is `output_phi/` (patient rows, never shared). "Shared" is `output_to_share/` (counts only).
+Every step is a marimo file with little logic. The rules are in `code/helper/`, the numbers and lists in `config/abtrise_params.yaml`. "Private" is `output_phi/` (patient rows, never shared). "Shared" is `output_phi/results/` (counts only), from which step 07 makes `output_to_share/` (C16).
 
 | Step | Reads | Writes, private | Writes, shared | Rules in |
 |---|---|---|---|---|
 | 01 `01_cohort.py` | The nine CLIF tables listed in `clif_tables` of the YAML | `cohort`, `cohort_days`, `imv_episodes`, `resp_waterfall_cohort`, `vitals_cohort`, `labs_cohort`, `meds_cohort`, `assessments_cohort`, and `clif_cohort/` for SOFA | Two flow diagrams, the audit, five count tables and the run record | `cohort.py`, `cohort_tables.py`, `elements.py`, `comorbidity.py`, `localtime.py`, `sofa.py` |
-| 02 `02_wide_dataset.py` | The files of step 01 | `wide_dataset`: one row per charted time, plus a row for a lapse that falls between charted times | One count table | `wide.py`, `trial_contract.py` |
+| 02 `02_wide_dataset.py` | The files of step 01 | `wide_dataset`: one row per charted time, plus a row for a lapse that falls between charted times. `wide_dataset_carry_6h`: the same table with every running dose carried for 6 hours (C12) | One count table | `wide.py`, `trial_contract.py` |
 | 02b `02b_sofa.py` | `cohort`, `cohort_days`, `clif_cohort/` | `sofa_days`, `sofa_first_hours` | nothing | `sofa.py` |
-| 03 `03_sat.py` | `cohort`, `cohort_days`, `wide_dataset`, `assessments_cohort`, `sofa_days` | `sat_standard/sat_day_level`: one row per calendar day | SAT flow diagram, Table 1, rates, the count of C11, agreement | `sat.py`, `trials.py`, `reports.py` |
-| 04 `04_sbt_both.py` | As step 03, without `sofa_days`, plus the day file of step 03 | `sbt_both_stabilities/sbt_day_level` | The same for SBT, and the counts of C6 | `sbt.py`, `trials.py`, `trial_contract.py`, `reports.py` |
+| 03 `03_sat.py` | `cohort`, `cohort_days`, `wide_dataset`, `wide_dataset_carry_6h`, `assessments_cohort`, `sofa_days` | `sat_standard/sat_day_level`: one row per calendar day | SAT flow diagram, Table 1, rates, the count of C11, agreement | `sat.py`, `trials.py`, `reports.py` |
+| 04 `04_sbt_both.py` | As step 03, without `sofa_days`, plus the day file of step 03 | `sbt_both_stabilities/sbt_day_level` | The same for SBT, and the counts of C6 and C14 | `sbt.py`, `trials.py`, `trial_contract.py`, `reports.py` |
 | 05 `05_analysis_dataset.py` | `cohort`, both day files, `wide_dataset`, `resp_waterfall_cohort`, `sofa_first_hours` | `analysis/file1_person_period`, `analysis/file2_hospitalization_level`, `analysis/imv_states` | Six count tables | `analysis_files.py`, `first_extubation.py`, `reports.py` |
 
 Private files are parquet. Steps 03 and 04 also put a copy of their day file under `output_phi/analysis/` for R.
 
 **Every file that the steps write to the shared folder.** The entry in brackets added the file. A file without one was there at `0882f68`.
 
-| Step | Files in `output_to_share/` |
+| Step | Files in `output_phi/results/` |
 |---|---|
 | 01 | `consort_cohort_<site>` and `consort_vent_days_<site>` (each `.json` and `.png`), `data_element_audit_<site>.csv`, `dose_conversion_counts_<site>.csv` (two more columns, C10), `medication_units_<site>.csv`, `flowsheet_charting_matrix_<site>.csv`, `sat_sbt_assessment_category_name_counts.csv`, `diagnosis_code_formats_<site>.csv`, `export_metadata_<site>.json` |
 | 02 | `dose_entry_gaps_<site>.csv` (A21) |
 | 02b | nothing |
 | 03 | `consort_sat_days_<site>` (`.json` and `.png`). In `sat_standard/`: `table1.csv`, `table1.json`, `sat_stats_<site>.csv`, `sat_eligibility_hours_<site>.csv` (C11), and `delivery_concordance_summary.csv` at a site that charts SAT deliveries |
-| 04 | `consort_sbt_days_<site>` (`.json` and `.png`). In `sbt_both_stabilities/`: `table1.csv`, `table1.json`, `sbt_stats_<site>.csv`, `sbt_rule_counts_<site>.csv` (C6), `sbt_eligibility_hours_<site>.csv` (C11), and `delivery_concordance_summary.csv` at a site that charts SBT deliveries |
+| 04 | `consort_sbt_days_<site>` (`.json` and `.png`). In `sbt_both_stabilities/`: `table1.csv`, `table1.json`, `sbt_stats_<site>.csv`, `sbt_rule_counts_<site>.csv` (C6), `sbt_eligibility_hours_<site>.csv` (C11), `sbt_started_trials_<site>.csv` (C14), and `delivery_concordance_summary.csv` at a site that charts SBT deliveries |
 | 05 | `a3_endings_<site>.csv`, `a3_death_records_<site>.csv`, `a3_reintubation_<site>.csv`, `a3_trials_followed_<site>.csv` (C6), `before_eligibility_<site>.csv` (P8), `analysis_files_columns_<site>.csv` |
 
 New since `0882f68`: the step `02b_sofa.py`, and the modules `comorbidity.py`, `first_extubation.py` (part C), `localtime.py`, `sofa.py`, `trial_contract.py` and `versions.py`. `trial_contract.py` is shared with the CLIF Compass project: both repositories hold the same file. Change it in both, or in neither.
 
 ## 3. What to rerun
 
-**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-7`: never pool results of two versions.
+**Rerun everything, from step 01, and then R.** Do not mix files of different versions. The shared files carry `definitions_version`, now `2027-01-01-rules-9`: never pool results of two versions.
 
 - Every step, and R, stops when one of its input files has another version (`versions.py`). So after a change of version, a run that starts later than step 01 stops with an error.
 - Part A: step 01 reads two more drugs, and it stores exact times (`*_instant` columns) that step 05 needs. Step 05 stops with an error when they are missing.
 - Part B changes step 01 again: cohort (R13), ventilator days (R6), devices (V2), limits (V6) and Charlson (V7).
-- Part C changes step 01 (the weight for a dose, C10), step 03 (C9, C11), step 04 (C1 to C4, C6, C11) and step 05 (C5, C6).
+- Part C changes step 01 (the weight for a dose, C10), step 02 (the second table, C12), step 03 (C9, C11, C12), step 04 (C1 to C4, C6, C11 to C14) and step 05 (C5, C6, and the columns of C12, C13 and C15).
 - Keep earlier results in another folder. Numbers from before and after are not comparable.
 - Sites with shifted dates (MIMIC) need this most: their summer nights were read one hour late (A19).
 - Step 02b calculates SOFA, which steps 03 and 05 then read (A20). `run_all.sh` and `run_all.ps1` run it.
@@ -176,7 +184,7 @@ Run the whole pipeline on synthetic data too, not only the unit tests. In part B
 
 First things to look at after a rerun at a new site. All are counts in the shared folder:
 
-1. `dose_entry_gaps_<site>.csv`: a large `share_over_12h` means that many running doses lapse (A2).
+1. `dose_entry_gaps_<site>.csv`: a large `share_over_12h` means that many running doses lapse (A2). `share_over_6h` shows how many lapse when a dose is carried for 6 hours (C12).
 2. `diagnosis_code_formats_<site>.csv`: which ICD formats the site has (A18).
 3. `analysis_files_columns_<site>.csv`: columns that are empty.
 4. The flow diagrams: how many days are "Not known" (A5, R11, P1, C3).
@@ -184,10 +192,11 @@ First things to look at after a rerun at a new site. All are counts in the share
 6. `sbt_rule_counts_<site>.csv`: the days that the mode category Other makes unknown, and the trials found only by Blow by (C2, C3, C6).
 7. `a3_endings_<site>.csv`: patients who left on the ventilator with no tracheostomy charted (C5, C6).
 8. `sat_eligibility_hours_<site>.csv` and `sbt_eligibility_hours_<site>.csv`: the days that differ between six hours in a row and six hours added up (C11).
+9. `sbt_started_trials_<site>.csv`: per hospital, the trials that started, that held 30 minutes, that ended with the ventilation, and that were started, not sustained to 30 minutes (C14).
 
 ## 4. New and changed columns
 
-At commit `1641fab` File 1 has 98 columns and File 2 has 107. Each is named below under the part that added it, and again where a later part changed its values. The lists come from the code: `PLAN`, `SENSITIVITY`, `OTHER_UNKNOWN`, `file1` and `file2` in `analysis_files.py`, and `file2_columns` in `first_extubation.py`. "values" means: the same column, other values.
+At commit `1641fab` File 1 has 98 columns and File 2 has 107. With C12 and C13, File 1 has 107 and File 2 has 110. With C15, File 1 has 108. Each is named below under the part that added it, and again where a later part changed its values. The lists come from the code: `PLAN`, `SENSITIVITY`, `OTHER_UNKNOWN`, `file1` and `file2` in `analysis_files.py`, and `file2_columns` in `first_extubation.py`. "values" means: the same column, other values.
 
 ### File 1, one row per ventilator day
 
@@ -241,6 +250,9 @@ Part C:
 | `SBT_delivered_2min_trial_peep5` | 0/1 | The SBT when the trial needs a PEEP of at most 5, on the eligible days of the main rule (`SBT_eligible`) | new, C4. The `*_peep5` columns of P7 are gone |
 | `SBT_eligible_night_peep5`, `SBT_delivered_2min_night_peep5`, `SBT_elig_unknown_night_peep5` | 0/1 | The SBT when the night needs a PEEP of at most 5 | new, C4 |
 | `SAT_eligible_added_up`, `SAT_elig_unknown_added_up`, `SAT_delivered_primary_added_up`, `SBT_eligible_added_up`, `SBT_elig_unknown_added_up`, `SBT_delivered_2min_added_up` | 0/1 | Both trials when the six eligible hours of the night are added up | new, C11 |
+| `SAT_eligible_carry_6h`, `SAT_elig_unknown_carry_6h`, `SAT_delivered_primary_carry_6h`, `SBT_eligible_carry_6h`, `SBT_elig_unknown_carry_6h`, `SBT_delivered_2min_carry_6h` | 0/1 | Both trials when every running dose is carried for 6 hours | new, C12 |
+| `SBT_eligible_nee_01`, `SBT_elig_unknown_nee_01`, `SBT_delivered_2min_nee_01` | 0/1 | The SBT with a vasopressor limit of 0.1 | new, C13 |
+| `SBT_ended_with_ventilation` | 0/1 | A started SBT that the end of the first ventilation cut short. 0 on every other day | new, C15 |
 | `NEE_prior`, `NEE_prior_mean`, `NEE_prior_max`, `NEE_unknown_prior` | as before | Other values where a dose is charted without /kg: a dose that was unknown for lack of a weight is now converted | values, C10 |
 
 Not changed by name or rule since `0882f68`: `hospitalization_id`, `hospital_id`, `hospital_type`, `location_type`, `vent_start_date`, `vent_day`, `icu_day`, `icu_day_date`, `imv_episode_num`, `flowsheet_SAT_documented`, `flowsheet_SBT_documented`, `sat_delivery_pass_fail_count`, `sbt_delivery_pass_fail_count`, `SOFA_prior`, `FiO2_prior`, `PEEP_prior`, and the eight flowsheet texts: `sat_screen_pass_fail_raw`, `sat_screen_performed_raw`, `sat_delivery_pass_fail_raw`, `sat_delivery_performed_raw`, `sbt_screen_pass_fail_raw`, `sbt_screen_performed_raw`, `sbt_delivery_pass_fail_raw`, `sbt_delivery_performed_raw`. Their values can still follow a changed rule: which days are ventilator days (R6), blank settings (V6) and SOFA (P5).
@@ -297,6 +309,8 @@ Part C:
 | `SAT_prop_final_dex_off` | 0 to 1 | Proportion for the sensitivity in which dexmedetomidine must stop | new, C9. `SAT_prop_final_dex_ok` of R1 is gone |
 | `SBT_prop_final_2min_trial_peep5`, `SBT_prop_final_2min_night_peep5` | 0 to 1 | Proportions for the two PEEP sensitivities | new, C4. `SBT_prop_final_2min_peep5` of P7 is gone |
 | `SAT_prop_final_primary_added_up`, `SBT_prop_final_2min_added_up` | 0 to 1 | Proportions with the eligible hours added up | new, C11 |
+| `SAT_prop_final_primary_carry_6h`, `SBT_prop_final_2min_carry_6h` | 0 to 1 | Proportions with every running dose carried for 6 hours | new, C12 |
+| `SBT_prop_final_2min_nee_01` | 0 to 1 | Proportion with a vasopressor limit of 0.1 | new, C13 |
 | `imv_outcome` | text | How the first ventilation ended, as step 01 found it: `extubated`, `tracheostomy`, `died on ventilator`, `discharged on ventilator`, `end not charted` | new, C5 |
 | `A3_ending` | text | The ending that Analysis 3 uses (C5) | new, C5 |
 | `A3_event`, `A3_time`, `A3_extubation_cancelled` | text, days, true/false | `extubated`, `competing` or `censored`; its time from the intubation; and whether the first extubation does not count | new, C5 |
@@ -311,7 +325,7 @@ Not changed by name or rule since `0882f68`: `hospitalization_id`, `hospital_id`
 
 New columns: `opioid_only` (SAT, A4) and `is_indeterminate` (SBT, A5, and SAT, P1). New reason codes: `lapsed` for an SAT that was not delivered (A3), and `unknown` for a day that is not eligible (A5, P1). Part B adds the column and reason `already_low_support` (R3), the three `SBT_delivery_30min` columns (R5) and `died_today` (R6). `sat_first_delivery_time` and `sbt_first_delivery_time` hold the first charted trial of the day (P8).
 
-Part C adds to the SBT day file `mode_without_peep` and `unreadable_mode` (C3), and six true / false columns named `rule_<name>` (C6). Both day files hold the eligibility and delivery of each sensitivity under its File 1 name, so they also gain the `*_dex_off`, `*_night_peep5`, `*_trial_peep5` and `*_added_up` columns.
+Part C adds to the SBT day file `mode_without_peep` and `unreadable_mode` (C3), and six true / false columns named `rule_<name>` (C6). Both day files hold the eligibility and delivery of each sensitivity under its File 1 name, so they also gain the `*_dex_off`, `*_night_peep5`, `*_trial_peep5`, `*_added_up`, `*_carry_6h` and `*_nee_01` columns. The SBT day file also has `SBT_ended_with_ventilation` (C14). Since C15 File 1 has it too, as 0/1.
 
 ## 5. One made-up patient
 
@@ -614,9 +628,9 @@ Part C renamed or replaced some functions, settings and tests of part B. The ent
 ### R2. The 12-hour carry stays
 
 - **Before and now:** the same as A2. A lapse is never a stop.
-- **Why:** the rules document proposes 6 hours until one site has answered. The PI kept 12 hours on 2026-12-30 and 2026-12-31 (DEV-18). A cohort of four children's hospitals used limits of 12, 24, 24 and 72 hours, by the charting of each center (Smith 2026). No study was found that compares 6 with 12 hours.
+- **Why:** the rules document proposes 6 hours until one site has answered. The PI kept 12 hours on 2026-12-30 and 2026-12-31 (DEV-18). A cohort of four children's hospitals used limits of 12, 24, 24 and 72 hours, by the charting of each center (Smith 2026). No study was found that compares 6 with 12 hours. Since 2027-01-01 the 12 hours are final, and 6 hours is a sensitivity (C12).
 - **Where:** `medications.carry_hours`.
-- **Switch:** set it to 6 to see the effect.
+- **Switch:** not needed since C12: the sensitivity `carry_6h` shows the effect of 6 hours, and `medications.carry_hours` must stay above 6.
 - **Columns:** none.
 - **Test:** `test_wide.py`: `test_the_limit_covers_charting_once_per_shift`.
 
@@ -644,7 +658,7 @@ Part C renamed or replaced some functions, settings and tests of part B. The ent
 ### R5. SBT initiation, and 30 minutes
 
 - **Before:** 2 minutes was called the primary SBT, 5 minutes the sensitivity.
-- **Now:** 2 minutes stays the primary rule and is called "SBT initiation". 30 minutes is reported beside it. 5 minutes stays the sensitivity of the Excel.
+- **Now:** 2 minutes stays the primary rule and is called "SBT initiation". 30 minutes is reported beside it. 5 minutes stays the sensitivity of the Excel. Since C14 a table counts the started trials by how they went on.
 - **Why:** rules document.
 - **Where:** `sbt.py`: `DELIVERY`, `TITLES`. `analysis_files.py`: `PLAN` and `SENSITIVITY`, two lists that replace `DELIVERY`, `ELIGIBLE`, `ROLLING` and `FINAL`.
 - **Switch:** not needed. The length is `sbt.delivery_min_long`.
@@ -898,9 +912,9 @@ Two errors of commit `2e8538f` with a recorded death time are corrected in part 
 
 ## 8. Part C: PI decisions of 2027-01-01
 
-The PI made these decisions on 2027-01-01, before anyone had seen a result of Analysis 3. The log has the reasons and the rules they replace (D-69 to D-82). C1 to C3 change the main SBT rule, C9 the main SAT rule, C10 the weight behind a vasopressor dose and C5 the outcome of Analysis 3, so every file must be made again.
+The PI made these decisions on 2027-01-01, before anyone had seen a result of Analysis 3. The log has the reasons and the rules they replace (D-69 to D-89). C1 to C3 change the main SBT rule, C9 the main SAT rule, C10 the weight behind a vasopressor dose and C5 the outcome of Analysis 3, so every file must be made again. C12 to C15 change no main rule. D-86 is not coded. D-88 and D-89 change no Python code.
 
-**Where the code is.** Pull request 9, which is open: the commits from `3492c4c` to `1641fab`. Every name below was checked against the code of `1641fab`.
+**Where the code is.** Pull request 9, which is open: the commits from `3492c4c` to `1641fab`. Every name below was checked against the code of `1641fab`. C12 to C15 came after that commit.
 
 **The switches of part C.** All are in `config/abtrise_params.yaml`. "Stops" means that `validate` in `params.py` refuses the value at the start of every step.
 
@@ -921,6 +935,8 @@ The PI made these decisions on 2027-01-01, before anyone had seen a result of An
 | C10 | `medications.impute_missing_weight` | true | false: no stand-in weight. The dose is not converted, and the SBT screen of that day is not known |
 | C10 | `medications.weight_fallbacks` | four steps | The first three alone give the order of part B, without its limit of 365 days |
 | C11 | `sat.eligibility_in_a_row`, `sbt.eligibility_in_a_row` | true | Stops on false: the sensitivity `added_up` is that rule |
+| C12 | `sensitivity.carry_hours` | 6 | Stops: the column names end in `_carry_6h`. `medications.carry_hours` must be longer |
+| C13 | `sensitivity.nee_max` | 0.1 | Stops: the column names end in `_nee_01`. `sbt.nee_max` must be higher |
 
 ### C1. Full support: volume support, APRV, and a PEEP above that of a trial
 
@@ -989,7 +1005,7 @@ The PI made these decisions on 2027-01-01, before anyone had seen a result of An
 
 ### C6. Counts of what each rule does, and a reintubation table
 
-All are counts for the shared folder. No model reads them. Small counts are shown as they are: review them before sharing.
+All are counts for the shared folder. No model reads them. Since D-93 small counts are hidden before they leave the site (C16).
 
 | File | Step | What it holds |
 |---|---|---|
@@ -1062,6 +1078,65 @@ No Python change. Python still writes `SAT_delivered_or_extubated` and its propo
 - **Columns:** File 1 has six more and File 2 two more (section 4). New tables `sat_standard/sat_eligibility_hours_<site>.csv` and `sbt_both_stabilities/sbt_eligibility_hours_<site>.csv`: ventilator days by `eligible_in_a_row`, `eligible_added_up` and `reason_in_a_row`. On a day that switches, `too_short` means a break of the sedation or of the ventilation, and `resp_unstable` or `hemo_unstable` names the SBT condition that broke the hours.
 - **Test:** `test_sat.py`: `test_the_hours_of_the_night_can_be_added_up`, `test_the_sensitivity_with_the_hours_added_up`, `test_days_that_switch_between_the_two_rules_are_counted`. `test_sbt.py`: `test_the_hours_of_the_night_can_be_added_up`. `test_analysis_files.py`: `test_the_hours_added_up_have_their_columns_in_both_files`.
 
+### C12. The infusion limit of 12 hours is final, and 6 hours is a sensitivity
+
+- **Before:** a running dose was carried for 12 hours (A2, R2), and the limit was an open point. Nothing in the code could answer how many days 6 hours would change.
+- **Now:** 12 hours is final (D-83). After the limit the dose is not known to run, and that moment is never read as a stop. A new sensitivity, `carry_6h`, runs the same rules with every running dose, of every drug, carried for 6 hours. It changes both trials. It is S13 in R.
+- **What differs:** for the SBT screen, a vasopressor whose dose has lapsed no longer counts as running, so with 6 hours some days pass the vasopressor screen sooner. For the SAT, a sedative that has lapsed no longer counts as running, so fewer days are eligible.
+- **Why:** PI, 2027-01-01. The team meeting of 2026-12-23 proposed 6 hours, to be confirmed by a colleague; that answer never came. No study or charting standard sets either number: judgment. With 6 hours, a dose charted once before 22:00 lapses before 04:00, so that night cannot reach its 6 eligible hours, and eligibility would follow how often a unit charts. 12 hours covers a unit that charts an unchanged infusion once per shift. So 12 hours is the main rule and 6 hours is shown beside it.
+- **Where:** `02_wide_dataset.py` writes a second table, `output_phi/wide_dataset_carry_6h.parquet`, built by the same functions with the 6-hour limit. It is row-level and never shared. `03_sat.py` and `04_sbt_both.py` read it. `sat.py` and `sbt.py`: `sensitivities` takes it as the new argument `wide_6h` and runs the same rules on it.
+- **Switch:** `sensitivity.carry_hours`. It must be 6: the run stops otherwise, because the column names end in `_carry_6h`. `medications.carry_hours` must be longer.
+- **Columns:** File 1 has six more and File 2 two more (section 4). No new table: `dose_entry_gaps_<site>.csv` (A21) shows how often the running doses of a site go 6, 12 and 24 hours without a newer entry.
+- **Test:** `test_sat.py`: `test_a_dose_carried_for_six_hours_only`. `test_sbt.py`: `test_the_table_with_doses_carried_for_six_hours_has_its_own_columns`. `test_analysis_files.py`: `test_the_six_hour_carry_and_the_lower_vasopressor_limit_have_their_columns`.
+
+### C13. A vasopressor limit of 0.1 for the SBT screen, as a sensitivity
+
+- **Before:** one vasopressor limit for the SBT screen: at most 0.2 mcg/kg/min of norepinephrine equivalents (`sbt.nee_max`).
+- **Now:** the main rule is unchanged. A new sensitivity, `nee_01`, runs the same rules with a vasopressor limit of 0.1 (D-84). SBT only: the SAT keeps its primary definition. It is S14 in R.
+- **Why:** PI, 2027-01-01. The limit of 0.2 is the readiness criterion of WEAN SAFE (Pham 2023, PMID 36693401): it says who could be considered for weaning. In a cohort study, extubation on more than 0.1 mcg/kg/min was followed by more reintubation than extubation after vasopressors were stopped, and extubation on 0.1 or less was not (Zarrabian 2022, PMID 35107416). So 0.1 is nearer to who is safe to extubate. The ABC trial (Girard 2008, PMID 18191684) is not a source for the vasopressor limit: it allowed far less vasopressor.
+- **Where:** `sbt.py`: `sensitivities` runs the same rules with `sbt.nee_max` set to `sensitivity.nee_max`.
+- **Switch:** `sensitivity.nee_max`. It must be 0.1: the run stops otherwise, because the column names end in `_nee_01`. `sbt.nee_max` must be higher.
+- **Columns:** File 1 has three more and File 2 one more (section 4).
+- **Test:** `test_sbt.py`: `test_a_vasopressor_limit_of_one_tenth`. `test_analysis_files.py`: `test_the_six_hour_carry_and_the_lower_vasopressor_limit_have_their_columns`.
+
+### C14. Started trials, counted by how they went on
+
+- **Before:** no such table. Nothing told a trial that the end of the ventilation cut short from a trial that was not sustained.
+- **Now:** step 04 writes `sbt_both_stabilities/sbt_started_trials_<site>.csv`, a count table per hospital for the shared folder (D-85). No model reads it. Its columns are `site`, `hospital_id` and four counts:
+  - `n_started`: the main SBT definition, 2 minutes, was met. The trial started.
+  - `n_held_30min`: the 30-minute definition (S4) was met too. The trial held.
+  - `n_ended_with_ventilation`: the first ventilation ended, for most by an extubation, before the trial reached 30 minutes. The trial was cut short and did not fail.
+  - `n_not_sustained`: the trial started and was not held 30 minutes, and the patient was still on the ventilator. Only this group can hold stopped or failed trials. It also holds short changes of the settings that were never meant as a trial, such as suctioning or transport.
+- **Name:** the last group is "started, not sustained to 30 minutes" in every document, never "failed". The last three counts add up to `n_started`.
+- **Why:** PI, 2027-01-01. Trials of 30 and of 120 minutes find the same patients (Esteban 1999, PMID 9927366), which supports 30 minutes for "held". A failure needs signs of distress, which the ventilator settings do not show.
+- **Where:** `sbt.py`: `ventilation_ended_in_trial` is true when the first ventilation ended before a started trial reached `sbt.delivery_min_long`. `reports.py`: `started_trials` makes the table. `04_sbt_both.py` adds the day column and writes the file.
+- **Switch:** not needed. The 30 minutes are `sbt.delivery_min_long`.
+- **Columns:** none in File 1 or File 2. The SBT day file `sbt_day_level.parquet` has the new true / false column `SBT_ended_with_ventilation`. Since C15 File 1 has it too.
+- **Test:** `test_sbt.py`: `test_a_trial_cut_short_by_the_end_of_the_ventilation_did_not_fail`, `test_started_trials_are_counted_by_how_they_went_on`.
+
+### C15. File 1 says which started trials the end of the ventilation cut short
+
+- **Before:** the column `SBT_ended_with_ventilation` was in the SBT day file only (C14). R could not tell a started SBT that the end of the ventilation cut short from any other started SBT.
+- **Now:** File 1 has the column `SBT_ended_with_ventilation`, as 0/1. It is 1 on a day with a started SBT that the end of the first ventilation cut short, and 0 on every other day. No rule changes, and no other column changes. The definitions version stays `2027-01-01-rules-9`, which has not been released.
+- **Why:** PI, 2027-01-01 (D-85, D-87). The known-effect test of the daily model in R, a proposed addition for the statistician's review, counts such a trial as no trial in one of its four views (`not_cut_short`). A step-down made because the extubation was already planned can look like a trial that works, and this view leaves those trials out.
+- **Where:** `analysis_files.py`: `file1` takes the column from the SBT day file and writes it as 0/1. `sbt.py`: `ventilation_ended_in_trial` makes it, unchanged since C14.
+- **Switch:** not needed.
+- **Columns:** File 1 has one more, `SBT_ended_with_ventilation` (section 4). File 2 has none.
+- **In R:** `plan.R`: `known_effect_days` reads it for the view `not_cut_short`. Section 3.K of script 345 fits the models ([changes-r.md](changes-r.md), section 2.10).
+- **Test:** `test_analysis_files.py`: `test_file_1_says_which_trials_the_end_of_the_ventilation_cut_short`.
+
+### C16. The folder to share is made in one last step
+
+- **Before:** every step wrote to `output_to_share/`, small counts were shown as they are, and files of an earlier run stayed in the folder.
+- **Now:** every step writes to `RESULTS`, `output_phi/results/`. Step 07, `code/07_share.py`, makes `SHARE`, `output_to_share/`, with the rules of `code/helper/disclosure.py`: `protect()` for a table, `protect_diagram()` for a flow diagram, `merge_ranges()` for a table of ranges, and the list `SHARED` of what leaves the site. A new shared file needs a line there, or it stays at the site.
+- **Why:** PI, 2027-01-01 (D-93), after the rule of the CLIF project template.
+- **Test:** `tests/test_disclosure.py`.
+
+### C17. New columns of File 2
+
+- **Now:** `ICU_LOS_after_landmark`, in days, negative for a patient who left the first ICU before the landmark (D-94). `race`, `ethnicity` and `language` with one name per category in CLIF 2.1 and 3.0 (D-95). No model reads the last three. `age` is in completed years, as CLIF defines it: a patient charted as 65.9 is 65.
+- **Test:** the last two tests of `tests/test_analysis_files.py`.
+
 ### Small changes of part C without a decision
 
 Three changes for Windows and for a site without git. They change no rule and no column. They came with the tests on Linux, macOS and Windows (commit `57e791e`).
@@ -1080,13 +1155,14 @@ No longer open, because the PI decided them:
 - A paralytic without a charted stop has no time limit in the main rule (P1), and one of 24 hours in a sensitivity (P3, 2026-12-31).
 - Dexmedetomidine may keep running during an SAT (C9, 2027-01-01). This reverses R1, and the code now follows rule 1 of the rules document.
 - The six eligible hours of the night must be in a row, and the hours added up are a sensitivity (C11, 2027-01-01).
+- The infusion limit of 12 hours is final, and 6 hours is a sensitivity (C12, 2027-01-01). Until then this was point 1 of the list below.
 
 For the PI, the study team and the statistician. The same four points are in [decisions-for-review.md](decisions-for-review.md), section 1.4:
 
-1. **The infusion limit: 12 hours or 6 (A2, R2).** The code carries a running dose for 12 hours (`medications.carry_hours`). The meeting of 2026-12-23 proposed 6 hours, to be confirmed by a colleague. That answer has not come, and the PI kept 12 hours on 2026-12-30 and 2026-12-31 (DEV-18). `dose_entry_gaps_<site>.csv` of each site shows whether 12 hours suits its charting.
+1. **The source for the PEEP limit of 8 in the SBT screen.** The comment on the oxygenation screen in `config/abtrise_params.yaml` (`sbt.fio2_max`, `sbt.peep_max`) describes it as the study team's limit. An advisor reports that the ABC trial screened at a PEEP of 8 or less. The PI will confirm that sentence in the paper before the code cites it.
 2. **Outcome models with the flowsheet trial.** Not coded. Analyses 3 to 5 use the trial of the rules only. File 1 has the flowsheet trial of each day (`flowsheet_SAT`, `flowsheet_SBT`). File 2 has no proportion of it. The PI decides after the advice of the statistician ([changes-r.md](changes-r.md), section 1.0, item M1).
-3. **A check of the median weight (C10).** The same doses treated as not known, and a low and a high weight in place of the median. It will be added only if the counts at the sites are not small: `n_rows_median_weight` and `n_hospitalizations_median_weight` in `dose_conversion_counts_<site>.csv` (D-80). The statistician's test of the two options of the meeting of 2026-12-30 is also still due.
-4. **Counts under 10 in the shared files.** Must they be hidden? The code shows them as they are. One table is the exception: `flowsheet_charting_matrix_<site>.csv` adds up the charted values that fewer than 10 hospitalizations have (`assessments.list_value_from_hospitalizations`, D-58). The count tables of C6 and C11 and `before_eligibility_<site>.csv` can hold small counts (D-75; [changes-r.md](changes-r.md), question 27).
+3. **A check of the median weight (C10).** The same doses treated as not known, and a low and a high weight in place of the median. The bounds are fixed (D-86): 50 kg and 120 kg, or the 5th and 95th percentile of weight by sex at the site. It will be added only if the counts at the sites are not small: `n_rows_median_weight` and `n_hospitalizations_median_weight` in `dose_conversion_counts_<site>.csv` (D-80). The statistician's test of the two options of the meeting of 2026-12-30 is also still due.
+4. **Counts under 10 in the shared files.** Decided: they are hidden (D-93, C16).
 
 For the sites:
 

@@ -240,11 +240,12 @@ def extubated_after_stop(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> p
     return pl.col(DAY).is_in(found[DAY].implode())
 
 
-def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame, p: Params) -> pl.DataFrame:
+def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame, p: Params, wide_6h: pl.DataFrame) -> pl.DataFrame:
     """Other definitions of the SAT: File 1 columns, keyed by day (docs/outcomes.md).
 
-    `days` holds the main definitions of `icu_days`. Four sensitivities apply the same rules with one
+    `days` holds the main definitions of `icu_days`. Five sensitivities apply the same rules with one
     thing changed, and two read the days that are eligible in the main definitions in another way.
+    wide_6h is the table of step 02 in which a running dose is carried for sensitivity.carry_hours (D-83).
     """
     def rerun_rules(name, delivered, table=wide, **changes):
         changed = p.replace(**changes)
@@ -258,6 +259,7 @@ def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame
     paralytic_24h = rerun_rules("paralytic_24h", "SAT_delivered_primary_paralytic_24h",
                                 paralytics_off_after(wide, p("sensitivity.paralytic_off_hours"), p))
     added_up = rerun_rules("added_up", "SAT_delivered_primary_added_up", sat__eligibility_in_a_row=False)   # D-82
+    carry_6h = rerun_rules("carry_6h", "SAT_delivered_primary_carry_6h", wide_6h)                           # D-83
     eligible_with_sedative = pl.col("is_eligible") & pl.col("sedative_ran")
     delivered_or_extubated = (pl.col("SAT_primary_delivery") == 1) | extubated_after_stop(wide, days, p)
     same_days = days.select(
@@ -266,7 +268,7 @@ def sensitivities(wide: pl.DataFrame, days: pl.DataFrame, icu_days: pl.DataFrame
         pl.when(eligible_with_sedative).then("SAT_modified_delivery").alias("SAT_delivered_modified_sedative"),
         pl.when("is_eligible").then(delivered_or_extubated.cast(pl.Int8)).alias("SAT_delivered_or_extubated"))
     out = dex_off
-    for other in (shorter, paralytic_24h, added_up, same_days):
+    for other in (shorter, paralytic_24h, added_up, carry_6h, same_days):
         out = out.join(other, on=DAY, validate="1:1")
     return out
 

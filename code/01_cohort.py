@@ -18,7 +18,7 @@ def _():
 
     from helper import cohort as rules
     from helper import cohort_tables as tables
-    from helper import consort, sofa, versions
+    from helper import consort, disclosure, sofa, versions
     from helper.comorbidity import calculate_cci
     from helper.elements import (
         AUDIT_SCHEMA,
@@ -27,15 +27,14 @@ def _():
         site_wall_clock,
         standardize,
     )
-    from helper.params import ROOT, all_medications, load_params, load_site_config
+    from helper.params import RESULTS, ROOT, SHARE, all_medications, load_params, load_site_config
 
     P = load_params()
     cfg = load_site_config()
     SITE = cfg["site_name"]
-    SHARE = ROOT / "output_to_share"  # counts only
     PHI = ROOT / "output_phi"  # row-level data, never shared
     CLIF_COHORT = PHI / "clif_cohort"  # cohort rows, needed columns only; read by clifpy SOFA
-    SHARE.mkdir(exist_ok=True)
+    disclosure.start_run(PHI, SHARE)  # empty folders; the results of the run before are kept in output_phi/
     CLIF_COHORT.mkdir(parents=True, exist_ok=True)
     sofa.discard(PHI)  # the scores of an earlier cohort
     # Arguments shared by every clifpy from_file() call
@@ -49,7 +48,7 @@ def _():
         CLIF_COHORT,
         P,
         PHI,
-        SHARE,
+        RESULTS,
         SITE,
         SOURCE,
         all_medications,
@@ -176,7 +175,7 @@ def _(
     CLIF_COHORT,
     P,
     PHI,
-    SHARE,
+    RESULTS,
     SITE,
     SOURCE,
     all_medications,
@@ -226,8 +225,8 @@ def _(
     _meds = tables.null_failed_doses(tables.name_stand_in_weights(_converted, _stand_ins), P)
     site_wall_clock(_meds).write_parquet(PHI / "meds_cohort.parquet")
     _counts = tables.conversion_counts(_meds)
-    _counts.write_csv(SHARE / f"dose_conversion_counts_{SITE}.csv")
-    tables.medication_units(_meds, P).write_csv(SHARE / f"medication_units_{SITE}.csv")
+    _counts.write_csv(RESULTS / f"dose_conversion_counts_{SITE}.csv")
+    tables.medication_units(_meds, P).write_csv(RESULTS / f"medication_units_{SITE}.csv")
     print("Weight used for the dose conversion:", dict(_meds["_weight_source"].fill_null("no weight found").value_counts().iter_rows()))
     print(f"Medications: {_meds.height:,} rows; not converted: {_meds.filter(pl.col('_convert_status') != 'success').height:,}")
     return
@@ -238,7 +237,7 @@ def _(
     CLIF_COHORT,
     P,
     PHI,
-    SHARE,
+    RESULTS,
     SITE,
     SOURCE,
     audit,
@@ -260,8 +259,8 @@ def _(
                  "assessment_category": names_at_site("patient_assessments", _wanted, cfg, P)}, **SOURCE)
     _charted = standardize(_table.data, "patient_assessments", P, audit, _wanted)
     sofa.source_rows(_table.data, "patient_assessments", P).write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
-    tables.charting_matrix(_charted, P, SITE).write_csv(SHARE / f"flowsheet_charting_matrix_{SITE}.csv")
-    tables.flowsheet_names(_charted, P).write_csv(SHARE / "sat_sbt_assessment_category_name_counts.csv")
+    tables.charting_matrix(_charted, P, SITE).write_csv(RESULTS / f"flowsheet_charting_matrix_{SITE}.csv")
+    tables.flowsheet_names(_charted, P).write_csv(RESULTS / "sat_sbt_assessment_category_name_counts.csv")
     _assessments = tables.read_flowsheets(_charted, P, SITE)
     site_wall_clock(_assessments).write_parquet(PHI / "assessments_cohort.parquet")
     print(f"Assessments: {_assessments.height:,} rows")
@@ -269,7 +268,7 @@ def _(
 
 
 @app.cell
-def _(P, SHARE, SITE, SOURCE, audit, calculate_cci, cfg, clifpy, cohort_ids, columns_at_site, pl, standardize):
+def _(P, RESULTS, SITE, SOURCE, audit, calculate_cci, cfg, clifpy, cohort_ids, columns_at_site, pl, standardize):
     # Charlson index from ICD-10 rows (P42, C10)
     _table = clifpy.HospitalDiagnosis.from_file(
         columns=columns_at_site("hospital_diagnosis", cfg, P), filters={"hospitalization_id": cohort_ids}, **SOURCE)
@@ -278,7 +277,7 @@ def _(P, SHARE, SITE, SOURCE, audit, calculate_cci, cfg, clifpy, cohort_ids, col
         _dx.group_by("diagnosis_code_format")
         .agg(pl.len().alias("n_rows"), pl.col("hospitalization_id").n_unique().alias("n_hospitalizations"))
         .sort("n_rows", "diagnosis_code_format", descending=[True, False])
-        .write_csv(SHARE / f"diagnosis_code_formats_{SITE}.csv")
+        .write_csv(RESULTS / f"diagnosis_code_formats_{SITE}.csv")
     )
     charlson = calculate_cci(_dx, P)
     return (charlson,)
@@ -336,7 +335,7 @@ def _(
 
 
 @app.cell
-def _(AUDIT_SCHEMA, P, SHARE, SITE, audit, cfg, cohort, consort, consort_nodes, days, json, pl, rules, tables):
+def _(AUDIT_SCHEMA, P, RESULTS, SITE, audit, cfg, cohort, consort, consort_nodes, days, json, pl, rules, tables):
     # Shared files: counts only
     _notes = ["A hospitalization is counted at its first failed rule, in the order listed."]
     if SITE.lower() in P("cohort.date_filter_exempt_sites"):
@@ -346,21 +345,21 @@ def _(AUDIT_SCHEMA, P, SHARE, SITE, audit, cfg, cohort, consort, consort_nodes, 
         parameters={**P("cohort"), **P("imv"), **P("death")},
         definitions_version=P("meta.definitions_version"), notes=_notes,
     )
-    print(f"CONSORT: {consort.save(_doc, SHARE)}")
+    print(f"CONSORT: {consort.save(_doc, RESULTS)}")
     _night = f"{P('night_window.start_hour'):02d}:00–{P('night_window.end_hour'):02d}:00"
     _days_doc = consort.diagram(
         "vent_days", "ABT-RISE ventilator days", SITE, rules.vent_day_nodes(days),
         parameters={**P("night_window"), **P("imv")}, definitions_version=P("meta.definitions_version"),
         notes=[f"Night window: {_night}, starting on the evening before the day.", _notes[0].replace("hospitalization", "day")],
     )
-    print(f"CONSORT: {consort.save(_days_doc, SHARE)}")
+    print(f"CONSORT: {consort.save(_days_doc, RESULTS)}")
 
     _audit = pl.DataFrame(audit, schema=AUDIT_SCHEMA)
-    _audit.write_csv(SHARE / f"data_element_audit_{SITE}.csv")
+    _audit.write_csv(RESULTS / f"data_element_audit_{SITE}.csv")
     print("Data elements not available at this site:")
     for _row in _audit.filter(pl.col("status") != "ok").iter_rows(named=True):
         print(f"  {_row['table']}.{_row['element']}: {_row['status']}")
-    with open(SHARE / f"export_metadata_{SITE}.json", "w", encoding="utf-8") as _f:
+    with open(RESULTS / f"export_metadata_{SITE}.json", "w", encoding="utf-8") as _f:
         json.dump(tables.export_metadata(cfg, P), _f, indent=2)
     return
 

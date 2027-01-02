@@ -60,6 +60,23 @@ landmark_cohort <- function(x, endpoint = "linked") {
   d[which(d$index_imv_hours > 24 * days & d$liberation_time > days), , drop = FALSE]
 }
 
+# The episode models of the plan, asked again from the landmark (D-88). Only patients still on the first ventilation
+# at the landmark are followed, their trials are counted up to it, and the clock of Analysis 3 starts there, so the
+# exposure cannot follow the outcome. The rows keep the names of the plan's models. no_sat and no_sbt mark the
+# patients without an eligible day before the landmark: that is not the same as no trial on eligible days.
+LANDMARK_OPPORTUNITY <- c("no_sat", "no_sbt")
+at_landmark <- function(patients) {
+  days <- landmark_days(patients)
+  patients %>%
+    filter(index_imv_hours > 24 * days, time_fg > days) %>%
+    mutate(SAT_prop_final_primary = SAT_prop_final_primary_landmark, SBT_prop_final_2min = SBT_prop_final_2min_landmark,
+           no_sat = as.integer(SAT_eligible_landmark == 0), no_sbt = as.integer(SBT_eligible_landmark == 0),
+           time_fg = time_fg - days,
+           # The ICU stay from the landmark, in whole days: any time in the ICU on a day is one (D-94). The days before the
+           # landmark are the same for everyone here, and would pull the ratio toward 1.
+           ICU_LOS = if_else(ICU_LOS_after_landmark > 0, as.integer(ceiling(ICU_LOS_after_landmark)), NA_integer_))
+}
+
 # ---- models -------------------------------------------------------------------
 
 # The model terms that vary in these data. A constant term cannot be estimated.
@@ -166,6 +183,33 @@ state_probabilities <- function(states) {
 }
 
 # ---- descriptive --------------------------------------------------------------
+
+# Ranges for counting patients, the same at every site: the coordinating center adds their counts up and gets the median
+# and the quartiles of all patients, which it cannot get from those of the sites (as CLIF-epi-of-sedation does,
+# code/_table1_schema.py, Apache 2.0).
+#   scale   "whole" for whole numbers, both ends included; "continuous" for from <= value < to
+#   starts  the first value of each range
+#   end     the last possible value, which the last range holds. NA: the last range is open
+range_grid <- function(scale, starts, end = NA_real_) {
+  ends <- if (scale == "whole") c(starts[-1] - 1, end) else c(starts[-1], end)
+  data.frame(scale = scale, from = as.numeric(starts), to = as.numeric(ends))
+}
+
+# The number of values in each range. Every range has a row, also with the count 0. Step 07 merges neighbours with few
+# patients before the table leaves the site (code/helper/disclosure.py).
+count_in_ranges <- function(values, grid) {
+  values <- values[!is.na(values)]
+  last <- grid$to[nrow(grid)]
+  stopifnot("A value is not a whole number" = grid$scale[1] != "whole" || all(values == floor(values)),
+            "A value lies outside the ranges" = all(values >= grid$from[1]) && (is.na(last) || all(values <= last)))
+  data.frame(from = grid$from, to = grid$to, n = tabulate(findInterval(values, grid$from), nrow(grid)))
+}
+
+counts_by_group <- function(data, value, group, grid)
+  bind_rows(lapply(split(data[[value]], data[[group]], drop = TRUE), count_in_ranges, grid), .id = "group")
+
+VFD_DAYS <- range_grid("whole", 0:28, end = 28)
+ICU_STAY_DAYS <- range_grid("whole", 1:31)          # the last range is every stay above 30 days (D-95)
 
 # Delivery among eligible days, by ventilator day. NA when no day was eligible.
 summarise_delivery_by_day <- function(df) {

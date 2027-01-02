@@ -35,11 +35,14 @@
 #
 # SENSITIVITIES:
 #   .S       other definitions of the trials: S1 and S2 of the plan, S3 to S7 of the rules document, S9 of the PI,
-#            S10 and S11 of the team and the PI, S12 of the PI (docs/outcomes.md). S8 has a rate and no model (D-76)
+#            S10 and S11 of the team and the PI, S12 to S14 of the PI (docs/outcomes.md). S8 has a rate and no model (D-76)
 #   3.C      other rules for the end of the first ventilation, each with one change (D-74)
 #   .D       deaths only: a discharge to hospice is not a death (Analyses 4 and 5)
 #   5.C      complete rows instead of imputed covariates
 #   5.M      episode means instead of time-zero values
+#   3.K      the known-effect test of the daily model: four narrower comparisons (D-87). Proposed, for review
+#   5.L      the episode models from the landmark (D-88). Proposed as the main episode analysis, for review
+#   5.F      every definition of the trials side by side: one table and one figure (D-90)
 #   6        age under 65
 #   3.7, 4.6, 5.5  no hospital term, for the adjustment figure of Section 7
 #   4.7      beyond the plan: code/helper/outcomes.R
@@ -119,9 +122,10 @@ coefficients_of <- function(fitted, ...) {
          hospital_variance = fitted$hospital_variance, hospital_icc = hospital_icc(fitted), ...)
 }
 
-# The SAT and SBT rows of a model, labelled for a figure.
+# The SAT and SBT rows of a model, labelled for a figure. They carry the name of the model, its rows and its
+# hospitals, so that the coordinating center can combine the files of the sites without another file.
 exposure_rows <- function(model, ...) {
-  model$tidy %>%
+  coefficients_of(model) %>%
     filter(str_detect(term, "^S[AB]T_")) %>%
     mutate(trial = str_sub(term, 1, 3),
            est_label = if_else(is.na(estimate), "not fitted",
@@ -272,6 +276,26 @@ a3_outcome_checks <- bind_rows(lapply(names(A3_CHECKS), function(name) {
 # How the first ventilation ended, by the main rule: counts only.
 a3_endings <- count(df_hosp, A3_ending, A3_event, name = "n_hospitalizations")
 
+# --- 3.K The known-effect test of the daily model (D-87) --------------------------
+# Proposed addition, for the statistician's review. It replaces no model of the plan. Each view asks whether a
+# detected trial is followed by the extubation when the comparison is narrower (KNOWN_EFFECT_VIEWS in
+# code/helper/plan.R): eligible days only, a trial that held, a trial that the extubation did not cut short, and
+# the trial of the day before. The view day_before starts from every day, so that the day before is always there.
+
+cat("\n-- 3.K Known-effect test\n")
+
+known_effect <- bind_rows(lapply(list(c("SBT", "eligible_days"), c("SBT", "held_30min"), c("SBT", "not_cut_short"), c("SBT", "day_before"),
+                                      c("SAT", "eligible_days"), c("SAT", "day_before")), function(test) {
+  trial <- test[1]; view <- test[2]
+  from <- if (view == "day_before") imputed$days else model_days
+  days <- each_copy(from, function(d) known_effect_days(d, trial, view, covariates_tv))
+  fit_model(paste("A3_known_effect", trial, view, sep = "_"), "logistic", "extub_live", paste0(trial, "_trial"),
+            c(covariates_day, "other_trial", "other_eligible"), days, also = "ns(vent_day, df = 3)") %>%
+    coefficients_of() %>%
+    filter(term == paste0(trial, "_trial")) %>%
+    mutate(trial = trial, view = view, question = KNOWN_EFFECT_VIEWS[[view]], .before = 1)
+}))
+
 # --- 3.7 Without the hospital term (Section 7) -----------------------------------
 
 a3_dt_patient_only <- fit_discrete_time("A3_dt_patient_only_glm", model_days, hospital = FALSE)
@@ -287,6 +311,7 @@ export_csv(cif_data,                "A3_tte_outcomes/figures", "A3_fig_cif_curve
 export_csv(a3_alternatives,         "A3_tte_outcomes/models", "A3_sensitivity_coefs.csv")
 export_csv(a3_outcome_checks,       "A3_tte_outcomes/models", "A3_outcome_checks_coefs.csv")
 export_csv(a3_endings,              "A3_tte_outcomes/models", "A3_endings.csv")
+export_csv(known_effect,            "A3_tte_outcomes/models", "A3_known_effect_tests.csv")
 export_csv(unknown_days,            "A3_tte_outcomes/models", "A3_days_left_out.csv")
 export_csv(coefficients_of(a3_dt_patient_only, adjustment = "patient_only_no_hospital_RE"),
            "A3_tte_outcomes/models", "A3_dt_patient_only_coefs.csv")
@@ -328,6 +353,9 @@ print(vfd_desc)
 vfd_percentiles <- df_a4 %>%
   group_by(delivery_group) %>%
   reframe(percentile = 1:99, vfd_value = quantile(VFD_28, probs = (1:99) / 100))
+
+# The same patients and groups, counted by whole day. Counts of all sites can be added up, and percentiles cannot.
+vfd_counts <- counts_by_group(df_a4, "VFD_28", "delivery_group", VFD_DAYS)
 
 # --- 4.4 Figure ---------------------------------------------------------------
 
@@ -371,6 +399,7 @@ export_csv(coefficients_of(a4_vfd),   "A4_VFD_outcomes/models", "A4_part2_vfd_su
 export_csv(vfd_desc,                  "A4_VFD_outcomes/models", "A4_vfd28_descriptive.csv")
 export_csv(vfd_desc,                  "A4_VFD_outcomes/tables", "vfd28_descriptive.csv")
 export_csv(vfd_percentiles,           "A4_VFD_outcomes/figures", "A4_fig_vfd_distribution.csv")
+export_csv(vfd_counts,                "A4_VFD_outcomes/models", "A4_vfd_counts.csv")
 export_csv(a4_alternatives,           "A4_VFD_outcomes/models", "A4_sensitivity_coefs.csv")
 export_csv(bind_rows(lapply(a4_deaths_only, coefficients_of), .id = "part"), "A4_VFD_outcomes/models", "A4_deaths_only_coefs.csv")
 export_csv(
@@ -466,6 +495,11 @@ los_percentiles <- a5_los$data %>%
   group_by(delivery_group = delivery_group(SAT_prop_final_primary, SBT_prop_final_2min)) %>%
   reframe(percentile = 1:99, los_value = quantile(ICU_LOS, probs = (1:99) / 100))
 
+# The same patients and groups, counted by whole day. Every stay above 30 days is in the last row (D-95).
+los_counts <- a5_los$data %>%
+  mutate(delivery_group = delivery_group(SAT_prop_final_primary, SBT_prop_final_2min)) %>%
+  counts_by_group("ICU_LOS", "delivery_group", ICU_STAY_DAYS)
+
 # --- 5.S Sensitivity: alternative exposure definitions ----------------------------
 
 a5_alternatives <- bind_rows(lapply(names(EPISODE_ALTERNATIVES), function(label) {
@@ -475,6 +509,44 @@ a5_alternatives <- bind_rows(lapply(names(EPISODE_ALTERNATIVES), function(label)
     mutate(sensitivity = paste0("5", label), analysis = "A5") %>%
     select(-est_label)
 }))
+
+# --- 5.F Every definition of the trials side by side (D-90) -------------------------
+# One table and one figure: the main definition and each other definition, for every outcome model that runs them.
+# The coordinating center draws the pooled figure from the table. S8 has a rate and no model.
+
+main_definition <- bind_rows(
+  exposure_rows(a3_dt, analysis = "A3", outcome = "Extubation, per day (OR)"),
+  exposure_rows(a4_alive, analysis = "A4", outcome = "Alive at 28 days (OR)"),
+  exposure_rows(a4_vfd, analysis = "A4", outcome = "Ventilator-free days (ratio)"),
+  exposure_rows(a5_los, analysis = "A5", outcome = "ICU stay (ratio)"),
+  exposure_rows(a5_mortality, analysis = "A5", outcome = "Death or hospice (OR)")) %>%
+  mutate(sensitivity = "Main") %>%
+  select(-est_label)
+all_definitions <- bind_rows(
+  main_definition,
+  mutate(a3_alternatives, outcome = "Extubation, per day (OR)"),
+  mutate(a4_alternatives, outcome = if_else(part == "Part1_alive28d", "Alive at 28 days (OR)", "Ventilator-free days (ratio)")),
+  mutate(a5_alternatives, outcome = if_else(outcome == "ICU_LOS", "ICU stay (ratio)", "Death or hospice (OR)"))) %>%
+  mutate(definition = factor(str_remove(sensitivity, "^[345](?=S)"), levels = rev(c("Main", names(DAY_ALTERNATIVES))))) %>%
+  select(analysis, outcome, definition, trial, model, term, estimate, conf.low, conf.high, log_estimate, std.error, p.value,
+         n, n_hospitals, single_hosp)
+export_csv(all_definitions, "diagnostics", "sensitivity_definitions_all.csv")
+
+fig_definitions <- ggplot(filter(all_definitions, !is.na(estimate)),
+                          aes(x = estimate, xmin = conf.low, xmax = conf.high, y = definition, color = trial)) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "gray50", linewidth = 0.5) +
+  geom_errorbarh(height = 0, linewidth = 0.6, position = position_dodge(width = 0.6)) +
+  geom_point(size = 1.8, position = position_dodge(width = 0.6)) +
+  facet_wrap(~ outcome, nrow = 1, scales = "free_x") +
+  scale_color_manual(values = clr_trial) +
+  scale_x_log10() +
+  labs(title = "Every Definition of the Trials, Side by Side",
+       subtitle = "Main definition and the other definitions; estimate with 95% CI, log scale, reference = 1",
+       x = "Estimate", y = NULL, color = NULL,
+       caption = "Each definition changes one thing (docs/outcomes.md). A definition without a point was not fitted at this site.") +
+  theme_abtrise() +
+  theme(legend.position = "bottom")
+export_png(fig_definitions, "diagnostics", "fig_sensitivity_definitions.png", width = 14, height = 6)
 
 # --- 5.5 Without the hospital term (Section 7) ------------------------------------
 
@@ -492,6 +564,7 @@ export_csv(coefficients_of(a5_deaths_only), "A5_mort_outcomes/models", "A5_morta
 export_csv(coefficients_of(a5_any_death), "A5_mort_outcomes/models", "A5_mortality_anydeath_coefs.csv")
 export_csv(a5_alternatives,               "A5_mort_outcomes/models", "A5_sensitivity_coefs.csv")
 export_csv(los_percentiles,               "A5_mort_outcomes/figures", "A5_fig_los_distribution.csv")
+export_csv(los_counts,                    "A5_mort_outcomes/models", "A5_los_counts.csv")
 export_csv(
   bind_rows(coefficients_of(a5_los_patient_only, outcome = "ICU_LOS", model_type = a5_los_patient_only$estimator),
             coefficients_of(a5_mortality_patient_only, outcome = "mortality", model_type = a5_mortality_patient_only$estimator)) %>%
@@ -514,6 +587,28 @@ complete <- list(
 )
 export_csv(bind_rows(lapply(complete, coefficients_of)) %>% mutate(sensitivity = "complete_case"),
            "A5_mort_outcomes/models", "A345_complete_case_coefs.csv")
+
+# --- 5.L The episode models from the landmark (D-88) -------------------------------
+# Proposed as the main episode analysis, for the statistician's review. It replaces no model of the plan.
+# The share of eligible days with a trial over the whole ventilation is known only when the ventilation is over,
+# and it is lower the longer the ventilation lasts. Here the trials are counted up to the landmark, in the
+# patients still on the first ventilation then (at_landmark in code/helper/outcomes.R).
+
+cat("\n-- 5.L From the landmark\n")
+
+landmark_patients   <- each_copy(imputed$patients, at_landmark)
+landmark_covariates <- c(covariates_episode, LANDMARK_OPPORTUNITY)
+landmark_a5         <- with_a5_outcomes(landmark_patients)                                          # still in the first ICU
+landmark_known      <- each_copy(landmark_patients, function(d) filter(d, !is.na(died_or_hospice)))  # everyone
+from_landmark <- list(
+  A3_fg        = fit_fine_gray("A3_finegray_landmark", landmark_patients, landmark_covariates),
+  A4_alive     = fit_alive("A4_part1_landmark", landmark_patients, covariates = landmark_covariates),
+  A4_vfd       = fit_vfd("A4_part2_landmark", landmark_patients, covariates = landmark_covariates),
+  A5_los       = fit_los("A5_LOS_landmark", landmark_a5, covariates = landmark_covariates),
+  A5_mortality = fit_mortality("A5_mortality_landmark", landmark_known, covariates = landmark_covariates)
+)
+export_csv(bind_rows(lapply(from_landmark, coefficients_of)) %>% mutate(sensitivity = "landmark"),
+           "A5_mort_outcomes/models", "A345_landmark_coefs.csv")
 
 # --- 5.M Sensitivity: episode means ----------------------------------------------
 # Episode means also average the days after an SAT or SBT, so they can carry part of its effect.

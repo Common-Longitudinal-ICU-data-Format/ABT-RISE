@@ -165,20 +165,50 @@ days <- data.frame(hospitalization_id = c(1, 1, 2, 2, 3, 4, 4), vent_day = c(4, 
 days <- day_events(days, coded)
 stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 1L, 0L, 0L)), identical(days$ended_today, c(0L, 0L, 1L, 0L, 0L, 0L, 1L)),
           identical(days$died_today, c(0, 0, 0, 0, 0, 0, 1)), nrow(known_days(days)) == 5)
+# ---- the known-effect test of the daily model (D-87) ------------------------------------------
+# One patient, four ventilator days. SBT-eligible on days 1, 2 and 4; a trial on days 2 and 4; the one of day 4 is
+# cut short by the extubation and does not hold 30 minutes. SAT-eligible on days 1 and 2, with a trial on day 1.
+ke <- data.frame(hospitalization_id = 1, vent_day = 1:4, extub_live = c(0, 0, 0, 1), SOFA_prior = c(9, 8, 7, 6),
+                 SBT_eligible = c(1, 1, 0, 1), SBT_delivered_2min = c(0, 1, 0, 1), SBT_delivered_30min = c(0, 1, 0, 0),
+                 SBT_ended_with_ventilation = c(0, 0, 0, 1), SAT_eligible = c(1, 1, 0, 0), SAT_delivered_primary = c(1, 0, 0, 0))
+eligible <- known_effect_days(ke, "SBT", "eligible_days")
+stopifnot(identical(eligible$vent_day, c(1L, 2L, 4L)), identical(eligible$SBT_trial, c(0, 1, 1)),   # day 3 is not eligible: left out
+          identical(eligible$other_trial, c(1, 0, 0)), identical(eligible$other_eligible, c(1, 1, 0)))
+stopifnot(identical(known_effect_days(ke, "SBT", "held_30min")$SBT_trial, c(0, 1, 0)),
+          identical(known_effect_days(ke, "SBT", "not_cut_short")$SBT_trial, c(0L, 1L, 0L)))
+# The day before: day 2 looks at day 1, day 3 at day 2, and day 4 at day 3, which was not eligible. Day 1 has no day before.
+before <- known_effect_days(ke, "SBT", "day_before", prior = "SOFA_prior")
+stopifnot(identical(before$vent_day, 2:3), identical(before$SBT_trial, c(0, 1)), identical(before$extub_live, c(0, 0)),
+          identical(before$SOFA_prior, c(9, 8)), identical(before$other_trial, c(1, 0)))
+stopifnot(identical(known_effect_days(ke, "SAT", "eligible_days")$SAT_trial, c(1, 0)),
+          identical(known_effect_days(ke, "SAT", "day_before")$vent_day, 2:3))
+
+# ---- the episode models from the landmark (D-88) ----------------------------------------------
+# Landmark of 24 hours = day 1. The first patient left the ventilator at the landmark, and the second had the event by then.
+lm_patients <- transform(x[1:6, ], time_fg = c(5, 1, 3, 4, 5, 6), ICU_LOS = 9, ICU_LOS_after_landmark = c(9, 9, 0.04, 2.5, 7, -0.3))
+from_lm <- at_landmark(lm_patients)
+# The ICU stay is counted from the landmark too, in whole days: every started day is one. Nobody left in the first ICU has none.
+stopifnot(identical(from_lm$ICU_LOS, c(1L, 3L, 7L, NA)))
+stopifnot(identical(from_lm$hospitalization_id, 3:6), all.equal(from_lm$time_fg, c(2, 3, 4, 5)),   # the clock starts at the landmark
+          all.equal(from_lm$SAT_prop_final_primary, x$SAT_prop_final_primary_landmark[3:6]),
+          identical(from_lm$no_sat, rep(0L, 4)), identical(at_landmark(transform(lm_patients, SBT_eligible_landmark = 0))$no_sbt, rep(1L, 4)))
+
 # A check decides again on the same rows.
 in_a_week <- day_events(days, week)
 stopifnot(identical(in_a_week$extub_live, c(0L, 1L, 0L, 0L, 0L, 0L, 0L)), identical(in_a_week$ended_today, c(0L, 0L, 1L, 0L, 1L, 0L, 1L)))
 
 # A definition with other eligible days leaves out its own unknown days. The other trial keeps those of its primary definition.
-only_day <- function(day) as.integer(1:12 == day)
-marks <- data.frame(day = 1:12, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_off = only_day(3),
+only_day <- function(day) as.integer(1:15 == day)
+marks <- data.frame(day = 1:15, SAT_elig_unknown = only_day(1), SBT_elig_unknown = only_day(2), SAT_elig_unknown_dex_off = only_day(3),
                     SAT_elig_unknown_5h = only_day(4), SBT_elig_unknown_5h = only_day(5), SBT_elig_unknown_missing_ok = only_day(6),
                     SAT_elig_unknown_sedative = only_day(7), SAT_elig_unknown_paralytic_24h = only_day(8),
                     SBT_elig_unknown_paralytic_24h = only_day(9), SBT_elig_unknown_night_peep5 = only_day(10),
-                    SAT_elig_unknown_added_up = only_day(11), SBT_elig_unknown_added_up = only_day(12))
-left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:12, known_days(marks, unknown_marks(label))$day))
+                    SAT_elig_unknown_added_up = only_day(11), SBT_elig_unknown_added_up = only_day(12),
+                    SAT_elig_unknown_carry_6h = only_day(13), SBT_elig_unknown_carry_6h = only_day(14), SBT_elig_unknown_nee_01 = only_day(15))
+left_out <- lapply(setNames(nm = names(DAY_ALTERNATIVES)), function(label) setdiff(1:15, known_days(marks, unknown_marks(label))$day))
 stopifnot(identical(left_out[names(UNKNOWN_DAYS)], list(S3_dex_off_SAT = 2:3, S5_5h_eligible = 4:5, S6_sedative_only_SAT = c(2L, 7L), S7_missing_ok_SBT = c(1L, 6L),
-                                                               S9_paralytic_24h = 8:9, S11_night_peep5_SBT = c(1L, 10L), S12_hours_added_up = 11:12)),
+                                                               S9_paralytic_24h = 8:9, S11_night_peep5_SBT = c(1L, 10L), S12_hours_added_up = 11:12,
+                                                               S13_carry_6h = 13:14, S14_nee_01_SBT = c(1L, 15L))),
           all(vapply(left_out[!names(left_out) %in% names(UNKNOWN_DAYS)], identical, TRUE, 1:2)))
 # Section 4.7 takes only the definitions that are counted over 28 days.
 with_28d <- c("SAT_prop_final_primary_28d", "SAT_prop_final_modified_28d", "SBT_prop_final_2min_28d", "SBT_prop_final_5min_28d", "SBT_prop_final_30min")
@@ -257,6 +287,9 @@ set.seed(1); by_rows <- do.call(rbind, lapply(1:50, function(i) table_of(unlist(
 stopifnot(identical(by_counts, by_rows),
           identical(agreement_metrics(jackknife_cells(cells)), do.call(rbind, lapply(ids, function(id) table_of(which(days$hospitalization != id))))))
 # A table by hand: TP 20, TN 15, FP 5, FN 10. Agreement 0.70, by chance 0.50, so kappa 0.40.
+# Against the flowsheet, which is not a gold standard, three metrics carry the name of an agreement (D-90).
+stopifnot(identical(reported_as(c("sensitivity", "specificity", "accuracy", "kappa", "PPV")),
+                    c("Positive percent agreement", "Negative percent agreement", "Overall percent agreement", "kappa", "PPV")))
 by_hand <- agreement_metrics(cbind(TP = 20, TN = 15, FP = 5, FN = 10))[1, ]
 stopifnot(all.equal(by_hand[c("sensitivity", "specificity", "PPV", "NPV", "accuracy", "F1", "MCC", "kappa")],
                     c(sensitivity = 2 / 3, specificity = .75, PPV = .8, NPV = .6, accuracy = .7, F1 = 40 / 55, MCC = 250 / sqrt(25 * 30 * 20 * 25), kappa = .4)))
@@ -277,5 +310,33 @@ if (requireNamespace("epiR", quietly = TRUE)) {
   stopifnot(all.equal(agreement$pearson_r, cor(rates$algorithm, rates$flowsheet)),
             all.equal(agreement$CCC, agreement$pearson_r * agreement$cb_coef))               # Lin: CCC = r * Cb
 }
+
+# ---- the 2x2 table of each hospital in Analysis 2 (D-91) -----------------------------------
+# Eight days in three hospitals. Hospital B charts no trial: it keeps its row, with TP and FN of 0.
+site_days <- data.frame(hospital_id = c("C", "C", "A", "A", "A", "B", "B", "C"), hospitalization_id = c(1, 1, 2, 2, 3, 4, 5, 1),
+                        ref = c(1, 0, 1, 1, 0, 0, 0, 1), idx = c(1, 1, 0, 1, 0, 1, 0, 1))
+CELLS <- c("TP", "TN", "FP", "FN")
+by_hospital <- hospital_cells(site_days$ref, site_days$idx, site_days$hospital_id, site_days$hospitalization_id)
+stopifnot(identical(names(by_hospital), c("hospital_id", "n_hospitalizations", CELLS, "n_pairs")),
+          identical(by_hospital$hospital_id, c("A", "B", "C")), by_hospital$n_hospitalizations == c(2, 2, 1),
+          unlist(by_hospital[1, CELLS]) == c(1, 1, 0, 1), unlist(by_hospital[2, CELLS]) == c(0, 1, 1, 0),
+          unlist(by_hospital[3, CELLS]) == c(2, 0, 1, 0), by_hospital$n_pairs == c(3, 2, 3),
+          colSums(by_hospital[CELLS]) == colSums(day_cells(site_days$ref, site_days$idx)))       # the hospitals add up to the site
+# A site that names no hospital is one row. Without a day there is no row.
+no_name <- hospital_cells(site_days$ref, site_days$idx, rep(NA_character_, 8), site_days$hospitalization_id)
+stopifnot(nrow(no_name) == 1, is.na(no_name$hospital_id), no_name$n_hospitalizations == 5, no_name$n_pairs == 8,
+          nrow(hospital_cells(numeric(0), numeric(0), character(0), character(0))) == 0)
+
+# ---- counts by whole day, for the coordinating center ------------------------------------------
+# The full grid: a day that nobody has is a row with the count 0. Step 07 merges small neighbours (code/helper/disclosure.py).
+stays <- data.frame(arm = rep(c("Both", "Neither"), c(3, 4)), ICU_LOS = c(1, 1, 3, 2, 4, 5, 90))
+counted <- counts_by_group(stays, "ICU_LOS", "arm", range_grid("whole", 1:5))
+stopifnot(identical(names(counted), c("group", "from", "to", "n")), identical(as.character(counted$group), rep(c("Both", "Neither"), each = 5)),
+          counted$from == c(1:5, 1:5), identical(counted$to, rep(c(1, 2, 3, 4, NA), 2)),          # the last range is open: 5 days or more
+          counted$n == c(2, 0, 1, 0, 0, 0, 1, 0, 1, 2), sum(counted$n) == nrow(stays))
+# A value outside the grid, or one that is not a whole number, stops the count.
+stopifnot(inherits(try(counts_by_group(transform(stays, ICU_LOS = ICU_LOS + .5), "ICU_LOS", "arm", range_grid("whole", 1:5)), silent = TRUE), "try-error"),
+          inherits(try(counts_by_group(stays, "ICU_LOS", "arm", range_grid("whole", 2:5)), silent = TRUE), "try-error"),
+          inherits(try(counts_by_group(stays, "ICU_LOS", "arm", range_grid("whole", 1:5, end = 5)), silent = TRUE), "try-error"))
 
 cat("Synthetic outcome models passed\n")

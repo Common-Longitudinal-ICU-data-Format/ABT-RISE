@@ -124,6 +124,25 @@ def before_eligibility(days: pl.DataFrame, cohort: pl.DataFrame, trial: str) -> 
         pl.lit(trial.upper()).alias("trial"), "event", "hospitalizations")
 
 
+def started_trials(days: pl.DataFrame, cohort: pl.DataFrame, site: str) -> pl.DataFrame:
+    """D-85. Per hospital: the SBTs that started (2 minutes), by how they went on. Counts only, for the shared folder.
+
+    Held 30 minutes; cut short by the end of the ventilation, which is an extubation for most; or not sustained
+    while the patient stayed on the ventilator. Only the last group can be a trial that was stopped or failed,
+    and it also holds short changes of the settings that were never meant as a trial.
+    """
+    started = pl.col("is_eligible") & (pl.col("SBT_delivery_2min_primary") == 1)
+    held = started & (pl.col("SBT_delivery_30min") == 1)
+    ended = started & ~held & pl.col("SBT_ended_with_ventilation")
+    return (
+        days.filter("is_vent_day").join(cohort.select(ID, "hospital_id"), on=ID, how="left")
+        .group_by(pl.col("hospital_id").fill_null("unknown")).agg(
+            started.sum().alias("n_started"), held.sum().alias("n_held_30min"), ended.sum().alias("n_ended_with_ventilation"),
+            (started & ~held & ~ended).sum().alias("n_not_sustained"))
+        .select(pl.lit(site).alias("site"), pl.all()).sort("hospital_id")
+    )
+
+
 def eligibility_switches(days: pl.DataFrame, trial: str, site: str) -> pl.DataFrame:
     """D-82. Ventilator days by whether they are eligible with the hours in a row and with the hours added up.
 

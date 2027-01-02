@@ -219,10 +219,20 @@ def test_dexmedetomidine_alone_does_not_make_a_day_eligible():
 
 
 # -- sensitivity definitions -------------------------------------------------------
-def other_definitions(*rows, extubated=None, episode_end=None):
+def other_definitions(*rows, extubated=None, episode_end=None, carried_6h=None):
+    """carried_6h: the rows of the table in which a dose is carried for 6 hours. Left out, it is the same table."""
     wide = wide_table(*rows)
     days = day_table(episode_end or extubated).with_columns(pl.lit(t(extubated) if extubated else None, WHEN).alias("extubation_time"))
-    return rules.sensitivities(wide, rules.delivery(wide, rules.eligibility(wide, days, P), P), days, P).row(0, named=True)
+    wide_6h = wide_table(*carried_6h) if carried_6h else wide
+    return rules.sensitivities(wide, rules.delivery(wide, rules.eligibility(wide, days, P), P), days, P, wide_6h).row(0, named=True)
+
+
+def test_a_dose_carried_for_six_hours_only():
+    """D-83: propofol is charted at 21:00 and next at 05:30. Carried for 6 hours it lapses at 03:00, after 5 hours of the night."""
+    out = other_definitions(*NIGHT, carried_6h=[NIGHT[0], ("2 03:00", "imv", LAPSED), ("2 05:30", "imv", PROP)])
+    assert (out["SAT_eligible_carry_6h"], out["SAT_elig_unknown_carry_6h"], out["SAT_delivered_primary_carry_6h"]) == (False, False, None)
+    same = other_definitions(*NIGHT)
+    assert (same["SAT_eligible_carry_6h"], same["SAT_delivered_primary_carry_6h"]) == (True, 0)
 
 
 def test_dexmedetomidine_must_stop_in_the_sensitivity():

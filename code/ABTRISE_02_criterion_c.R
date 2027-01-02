@@ -17,7 +17,7 @@
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
 #   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
-#     2S7 to 2S18 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
+#     2S7 to 2S21 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
 #   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
 #
 # WHY, WITH SOURCES (PMID): code/helper/agreement.R. The flowsheet is the reference because it is what a
@@ -45,6 +45,7 @@ a2_sbt_boot <- NULL
 a2_sens_results <- NULL
 a2_sens_cm <- NULL
 a2_sens_boot <- NULL
+a2_by_hospital <- NULL
 a2_age_results <- NULL
 a2_age_cm <- NULL
 a2_age_boot <- NULL
@@ -210,6 +211,16 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
       else ""
     )
     
+    # --- Confusion matrix of each hospital (D-91) ----------------------------
+    # The same days as the table of the site, so the hospitals add up to it. With one table per hospital the
+    # coordinating center can add up the hospitals of all sites and show how much they differ.
+    cell_names <- c("TP", "TN", "FP", "FN", "n_pairs")
+    by_hospital <- hospital_cells(df_a2$ref, df_a2$idx, df_a2$hospital_id, df_a2$hospitalization_id)
+    stopifnot("The tables of the hospitals do not add up to the table of the site" =
+                colSums(by_hospital[cell_names]) == obs[cell_names])
+    by_hospital <- by_hospital %>%
+      mutate(trial = trial_label, sensitivity_label = sensitivity_label, idx_var = idx_var, .before = 1)
+    
     # --- BCa Bootstrap ------------------------------------------------------
     
     # A metric needs only the four counts of its 2x2 table. So the days of each hospitalization are counted once,
@@ -249,6 +260,7 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     
     list(metrics      = metrics_out,
          confusion    = cm_out,
+         by_hospital  = by_hospital,
          boot_dist    = boot_dist_out)
   }
   
@@ -359,7 +371,11 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     `2S16_night_peep5_SBT`   = c("SBT", "SBT_delivered_2min_night_peep5", "SBT_eligible_night_peep5"),
     # The eligible hours of the night added up; the main rule needs them in a row (D-81, D-82).
     `2S17_hours_added_up_SAT` = c("SAT", "SAT_delivered_primary_added_up", "SAT_eligible_added_up"),
-    `2S18_hours_added_up_SBT` = c("SBT", "SBT_delivered_2min_added_up", "SBT_eligible_added_up")
+    `2S18_hours_added_up_SBT` = c("SBT", "SBT_delivered_2min_added_up", "SBT_eligible_added_up"),
+    # A running dose carried for 6 hours, not 12 (D-83), and a vasopressor limit of 0.1, not 0.2 (D-84).
+    `2S19_carry_6h_SAT`      = c("SAT", "SAT_delivered_primary_carry_6h", "SAT_eligible_carry_6h"),
+    `2S20_carry_6h_SBT`      = c("SBT", "SBT_delivered_2min_carry_6h", "SBT_eligible_carry_6h"),
+    `2S21_nee_01_SBT`        = c("SBT", "SBT_delivered_2min_nee_01", "SBT_eligible_nee_01")
   )
   for (label in names(OTHER_DEFINITIONS)) {
     trial <- OTHER_DEFINITIONS[[label]][1]
@@ -393,6 +409,10 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     a2_sens_cm      <- purrr::map_dfr(sens_list, ~ .x$confusion)
     a2_sens_boot    <- purrr::map_dfr(sens_list, ~ .x$boot_dist)
   }
+
+  # The table of each hospital for every run above: the main definitions, then the others (D-91).
+  main_list <- list(if (site_has_flowsheet_sat) res_sat, if (site_has_flowsheet_sbt) res_sbt)
+  a2_by_hospital <- purrr::map_dfr(c(main_list, sens_list), ~ .x$by_hospital)
   
   # ---------------------------------------------------------------------------
   # 2.4 FLOWSHEET COVERAGE, 2.M SEVERAL DELIVERIES A DAY, 2.G VENTILATED >= 24 H
@@ -466,12 +486,13 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   metric_order <- c("sensitivity", "specificity", "PPV", "NPV",
                     "accuracy", "F1", "MCC", "kappa")
   
+  # The flowsheet is not a gold standard: agreement, not accuracy (REPORTED_AS in code/helper/agreement.R).
   metric_labels <- c(
-    sensitivity = "Sensitivity",
-    specificity = "Specificity",
+    sensitivity = "Positive % agreement",
+    specificity = "Negative % agreement",
     PPV         = "PPV",
     NPV         = "NPV",
-    accuracy    = "Accuracy",
+    accuracy    = "Overall % agreement",
     F1          = "F1 Score",
     MCC         = "MCC",
     kappa       = "Cohen's Kappa"
@@ -846,7 +867,7 @@ a2_primary_metrics <- bind_rows(
   if (!is.null(a2_sbt_results)) a2_sbt_results else NULL
 )
 if (nrow(a2_primary_metrics) > 0)
-  export_csv(a2_primary_metrics, "A2_criterion/models", "A2_metrics.csv")
+  export_csv(mutate(a2_primary_metrics, reported_as = reported_as(metric)), "A2_criterion/models", "A2_metrics.csv")
 
 # Combined confusion matrix (one row per trial)
 a2_confusion <- bind_rows(
@@ -858,7 +879,7 @@ if (nrow(a2_confusion) > 0)
 
 # Combined sensitivity metrics (all sensitivity runs, both trials)
 if (!is.null(a2_sens_results))
-  export_csv(a2_sens_results, "A2_criterion/models", "A2_sensitivity_metrics.csv")
+  export_csv(mutate(a2_sens_results, reported_as = reported_as(metric)), "A2_criterion/models", "A2_sensitivity_metrics.csv")
 
 # Combined sensitivity confusion matrices
 a2_sens_confusion <- bind_rows(
@@ -866,6 +887,11 @@ a2_sens_confusion <- bind_rows(
 )
 if (nrow(a2_sens_confusion) > 0)
   export_csv(a2_sens_confusion, "A2_criterion/models", "A2_sensitivity_confusion_matrix.csv")
+
+# One confusion matrix per hospital, for the main and the sensitivity definitions (D-91).
+# Its rows add up to the rows of the two files above.
+if (!is.null(a2_by_hospital))
+  export_csv(a2_by_hospital, "A2_criterion/models", "A2_confusion_by_hospital.csv")
 
 # Bootstrap distributions -- kept separate per trial (large files;
 # CC filters by trial column for pooling)

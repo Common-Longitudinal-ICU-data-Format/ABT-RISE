@@ -16,6 +16,7 @@ import polars as pl
 from helper.cohort import death_before_discharge, linked_death
 from helper.localtime import instant
 from helper.params import Params
+from helper.reports import level_name
 from helper.sbt import DELIVERY as sbt_minutes
 from helper.trials import DAY, ID, minutes
 
@@ -50,6 +51,7 @@ SENSITIVITY = [
     Definition("SAT", "primary_5h", "SAT_delivered_primary_5h", "SAT_eligible_5h"),
     Definition("SAT", "primary_paralytic_24h", "SAT_delivered_primary_paralytic_24h", "SAT_eligible_paralytic_24h"),
     Definition("SAT", "primary_added_up", "SAT_delivered_primary_added_up", "SAT_eligible_added_up"),
+    Definition("SAT", "primary_carry_6h", "SAT_delivered_primary_carry_6h", "SAT_eligible_carry_6h"),
     Definition("SAT", "modified_sedative", "SAT_delivered_modified_sedative", "SAT_eligible_sedative"),
     Definition("SAT", "or_extubated", "SAT_delivered_or_extubated", "SAT_eligible"),
     Definition("SBT", "2min_5h", "SBT_delivered_2min_5h", "SBT_eligible_5h"),
@@ -58,12 +60,15 @@ SENSITIVITY = [
     Definition("SBT", "2min_trial_peep5", "SBT_delivered_2min_trial_peep5", "SBT_eligible"),   # the eligible days of the main rule (D-72)
     Definition("SBT", "2min_night_peep5", "SBT_delivered_2min_night_peep5", "SBT_eligible_night_peep5"),
     Definition("SBT", "2min_added_up", "SBT_delivered_2min_added_up", "SBT_eligible_added_up"),
+    Definition("SBT", "2min_carry_6h", "SBT_delivered_2min_carry_6h", "SBT_eligible_carry_6h"),
+    Definition("SBT", "2min_nee_01", "SBT_delivered_2min_nee_01", "SBT_eligible_nee_01"),
 ]
 DEFINITIONS = PLAN + SENSITIVITY
 OTHER_ELIGIBLE = sorted({d.eligible for d in SENSITIVITY} - {d.eligible for d in PLAN})
 OTHER_UNKNOWN = ["SAT_elig_unknown_dex_off", "SAT_elig_unknown_5h", "SAT_elig_unknown_paralytic_24h", "SAT_elig_unknown_added_up",
-                 "SAT_elig_unknown_sedative", "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok", "SBT_elig_unknown_paralytic_24h",
-                 "SBT_elig_unknown_night_peep5", "SBT_elig_unknown_added_up"]
+                 "SAT_elig_unknown_carry_6h", "SAT_elig_unknown_sedative", "SBT_elig_unknown_5h", "SBT_elig_unknown_missing_ok",
+                 "SBT_elig_unknown_paralytic_24h", "SBT_elig_unknown_night_peep5", "SBT_elig_unknown_added_up",
+                 "SBT_elig_unknown_carry_6h", "SBT_elig_unknown_nee_01"]
 AGENTS = ["propofol", "fentanyl", "hydromorphone", "morphine", "lorazepam", "midazolam", "nmb"]
 FIELDS = ["screen_pass_fail", "screen_performed", "delivery_pass_fail", "delivery_performed"]
 PRIOR = {"SOFA_prior": "sofa_prior", "FiO2_prior": "fio2_prior", "PEEP_prior": "peep_prior", "NEE_prior": "nee_prior",
@@ -93,7 +98,7 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
     days = (
         sat.filter("is_vent_day")
         .join(sbt.select(DAY, pl.col("is_eligible").alias("_sbt_eligible"), pl.col("is_indeterminate").alias("_sbt_unknown"),
-                         *from_sbt, pl.col("^sbt_.*$")), on=DAY, how="left")
+                         *from_sbt, "SBT_ended_with_ventilation", pl.col("^sbt_.*$")), on=DAY, how="left")
         .join(cohort.select(ID, *HOSPITAL, pl.col("intubation_time").dt.date().alias("vent_start_date"),
                             pl.col("index_episode_num").alias("imv_episode_num")), on=ID, how="left")
     )
@@ -106,6 +111,8 @@ def file1(sat: pl.DataFrame, sbt: pl.DataFrame, cohort: pl.DataFrame, p: Params)
         pl.col("_sbt_unknown").cast(pl.Int8).alias("SBT_elig_unknown"),
         *(pl.col(name).cast(pl.Int8) for name in OTHER_ELIGIBLE + OTHER_UNKNOWN),
         *(pl.col(d.day_flag).fill_null(0).cast(pl.Int8).alias(d.delivered) for d in DEFINITIONS),
+        # A started SBT that the end of the ventilation cut short: the known-effect test counts it as no trial (D-85, D-87)
+        pl.col("SBT_ended_with_ventilation").fill_null(False).cast(pl.Int8),
         *(pl.col(f"{t}_ground_truth").fill_null(0).cast(pl.Int8).alias(f"flowsheet_{t.upper()}") for t in trial),
         *raw,
         *(pl.col(f"{t}_delivery_pass_fail_count").fill_null(0).alias(f"{t}_delivery_pass_fail_count") for t in trial),
@@ -324,9 +331,17 @@ def file2(f1: pl.DataFrame, cohort: pl.DataFrame, sat: pl.DataFrame, sbt: pl.Dat
         .with_columns(pl.col(*proportions, *windows).fill_null(0), pl.col("n_vent_days").fill_null(0).cast(pl.Int64))
         .select(
             ID, *HOSPITAL,
-            pl.col("age_at_admission").alias("age"), pl.col("sex_category").alias("sex"), pl.col("cci_score").alias("CCI"),
+            pl.col("age_at_admission").floor().alias("age"), pl.col("sex_category").alias("sex"), pl.col("cci_score").alias("CCI"),
+            # For the description of the patients only (D-95). One name for each category, in CLIF 2.1 and 3.0
+            level_name("race_category").alias("race"), level_name("ethnicity_category").alias("ethnicity"),
+            pl.when(level_name("language_category").is_in(["unknown", "unknown or nan"])).then(None)
+            .when(level_name("language_category") == "english").then(pl.lit("english"))
+            .when(pl.col("language_category").is_not_null()).then(pl.lit("other")).alias("language"),
             *proportions, *MEANS, *windows, "n_vent_days", "mv_count_in_whole_hospitalization", "mv_count_in_index_icu_stay",
             (pl.col("first_icu_los_hours") / 24).alias("ICU_LOS"),
+            # From the landmark to the end of the first ICU stay, in days (D-94). Negative: the patient left it before.
+            (((pl.col("first_icu_end") - pl.col("intubation_time")).dt.total_seconds() / 3600
+              - p("analysis_files.landmark_hours")) / 24).alias("ICU_LOS_after_landmark"),
             "death_flag", "days_to_death", "extubation_flag", "time_to_extubation",
             "VFD_28", "death_28d", "vfd_incomplete", "liberation_event", "liberation_time",
             pl.lit(p("analysis_files.landmark_hours")).alias("landmark_hours"),

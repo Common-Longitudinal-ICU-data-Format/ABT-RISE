@@ -17,7 +17,7 @@
 #     Each re-runs setup fresh to ensure a clean environment.
 #
 # WHAT THIS SCRIPT PRODUCES:
-#   output_to_share/diagnostics/  death window, time-zero covariates, ICU type coding,
+#   output_phi/results/diagnostics/  death window, time-zero covariates, ICU type coding,
 #                         delivered vs never delivered (Table 1b), awakening after an SAT,
 #                         cohort_summary diagnostics, missingness,
 #                         exclusion waterfall, impossible values,
@@ -85,7 +85,7 @@ cat("Site:", site_id, "\n")
 cat("Setup started:", format(Sys.time(), "%Y-%m-%d %H:%M:%S"), "\n\n")
 
 # --- 1.1 Output folder structure ---------------------------------------------
-# out_dir is provided by ABTRISE_config.R (default: ./output_to_share).
+# out_dir is provided by ABTRISE_config.R (output_phi/results). Step 07 makes output_to_share/ from it.
 
 subdirs <- c(
   "diagnostics",
@@ -136,13 +136,15 @@ export_png <- function(plot_obj, subfolder, filename, width = 10, height = 6) {
 # flowsheet.R   coverage and alternative references of Analysis 2
 # agreement.R   metrics, bootstrap and jackknife of Analysis 2
 # outcomes.R    sensitivities beyond the plan
+# second_round.R  the eligible days of Analysis 6, and the second round of the comparison of hospitals (D-97)
+# site_summaries.R  Table 1 in numbers and delivery counts by hospital, for pooling across sites (D-91)
 
-for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R", "agreement.R"))
+for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R", "agreement.R", "site_summaries.R", "second_round.R"))
   source(here::here("code", "helper", helper))
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2027-01-01-rules-7"
+SPEC_VERSION <- "2027-01-01-rules-9"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -1043,6 +1045,11 @@ cat("Delivery rates by hospital:\n")
 print(as.data.frame(delivery_rates))
 cat("\n")
 
+# The counts for every definition of the trials, each on its own eligible days, for pooling across sites (D-91).
+# The same rows of File 1 as delivery_rates. S8 has a rate and no model, so plan.R keeps it out of DAY_ALTERNATIVES.
+delivery_counts <- delivery_counts_by_hospital(
+  df_pp, delivery_definitions(DAILY_TRIAL, c(DAY_ALTERNATIVES, RATE_ONLY_ALTERNATIVES)))
+
 delivery_by_day <- summarise_delivery_by_day(df_pp)
 
 # --- 2.9 Shared covariate lists ----------------------------------------------
@@ -1126,8 +1133,9 @@ cat("\n")
 # Sedation variables from df_hosp: episode-level means (proportion of vent
 #   days with each agent delivered)
 # Outputs:
-#   output_to_share/diagnostics/table1_cohort_characteristics.csv
-#   output_to_share/diagnostics/table1_cohort_characteristics.html -- formatted for review
+#   output_phi/results/diagnostics/table1_cohort_characteristics.csv
+#   output_phi/results/diagnostics/table1_cohort_characteristics.html -- formatted for review
+#   output_phi/results/diagnostics/table1_pooling.csv -- the same variables and groups in numbers, for pooling (D-91)
 
 cat("-- 2.10 Table 1: Analytic cohort characteristics\n")
 
@@ -1687,6 +1695,78 @@ t1_export <- bind_rows(t1_rows, t1_footnotes)
 # --- Export CSV --------------------------------------------------------------
 export_csv(t1_export, "diagnostics", "table1_cohort_characteristics.csv")
 
+# --- Table 1 in numbers, for pooling across sites (D-91) ----------------------
+# The text table cannot be pooled: the medians of the sites do not give the median of all patients. This file holds
+# the counts, means and standard deviations of the same variables and groups (code/helper/site_summaries.R).
+# One line per row of the text table: its label, its variable and level in the file for pooling (a number has no
+# level), and its column in df_t1. A category also gets the levels that the text table does not show.
+TABLE1_ROWS <- tribble(
+  ~text_row,                                                                    ~variable,                                                      ~level,     ~column,
+  "Age, median (IQR)",                                                          "Age",                                                          NA,         "age",
+  "Male sex, n (%)",                                                            "Sex",                                                          "Male",     "sex",
+  "Charlson Comorbidity Index, median (IQR)",                                   "Charlson Comorbidity Index",                                   NA,         "CCI",
+  "Age < 65 years, n (%)",                                                      "Age < 65 years",                                               "Yes",      "age_u65",
+  "Hospital type: Academic, n (%)",                                             "Hospital type",                                                "academic", "hospital_type",
+  "ICU type: Medical, n (%)",                                                   "ICU type",                                                     "medical",  "icu_type",
+  "ICU type: Surgical, n (%)",                                                  "ICU type",                                                     "surgical", "icu_type",
+  "ICU type: General, n (%)",                                                   "ICU type",                                                     "general",  "icu_type",
+  "ICU type: Neuro, n (%)",                                                     "ICU type",                                                     "neuro",    "icu_type",
+  "ICU type: Cardiac, n (%)",                                                   "ICU type",                                                     "cardiac",  "icu_type",
+  "ICU type: Other, n (%)",                                                     "ICU type",                                                     "other",    "icu_type",
+  "Mean SOFA score, median (IQR)",                                              "Mean SOFA score",                                              NA,         "SOFA_mean",
+  "Mean FiO2, median (IQR)",                                                    "Mean FiO2",                                                    NA,         "FiO2_mean",
+  "Mean PEEP (cmH2O), median (IQR)",                                            "Mean PEEP (cmH2O)",                                            NA,         "PEEP_mean",
+  "Vasopressor use (any day), n (%)",                                           "Vasopressor use (any day)",                                    "Yes",      "NEE_mean",
+  "Vent days (index episode), median (IQR)",                                    "Vent days (index episode)",                                    NA,         "n_vent_days",
+  "Ventilation episodes (index ICU stay), median (IQR)",                        "Ventilation episodes (index ICU stay)",                        NA,         "mv_count_in_index_icu_stay",
+  "Ventilation episodes (whole hospitalization), median (IQR)",                 "Ventilation episodes (whole hospitalization)",                 NA,         "mv_count_in_whole_hospitalization",
+  "SAT-eligible days, median (IQR)",                                            "SAT-eligible days",                                            NA,         "n_SAT_eligible_days",
+  "SBT-eligible days, median (IQR)",                                            "SBT-eligible days",                                            NA,         "n_SBT_eligible_days",
+  "Any sedation (proportion of vent days), median (IQR)",                       "Any sedation (proportion of vent days)",                       NA,         "sedation_mean",
+  "Propofol (proportion of vent days), median (IQR)",                           "Propofol (proportion of vent days)",                           NA,         "propofol_mean",
+  "Midazolam (proportion of vent days), median (IQR)",                          "Midazolam (proportion of vent days)",                          NA,         "midazolam_mean",
+  "Lorazepam (proportion of vent days), median (IQR)",                          "Lorazepam (proportion of vent days)",                          NA,         "lorazepam_mean",
+  "Fentanyl (proportion of vent days), median (IQR)",                           "Fentanyl (proportion of vent days)",                           NA,         "fentanyl_mean",
+  "Hydromorphone (proportion of vent days), median (IQR)",                      "Hydromorphone (proportion of vent days)",                      NA,         "hydromorphone_mean",
+  "Morphine (proportion of vent days), median (IQR)",                           "Morphine (proportion of vent days)",                           NA,         "morphine_mean",
+  "Neuromuscular blockade (proportion of vent days), median (IQR)",             "Neuromuscular blockade (proportion of vent days)",             NA,         "nmb_mean",
+  "SAT delivery (primary, proportion of eligible days), median (IQR)",          "SAT delivery (primary, proportion of eligible days)",          NA,         "SAT_prop_final_primary",
+  "SBT initiation (2 min, primary, proportion of eligible days), median (IQR)", "SBT initiation (2 min, primary, proportion of eligible days)", NA,         "SBT_prop_final_2min",
+  "SBT of at least 30 min (proportion of eligible days), median (IQR)",         "SBT of at least 30 min (proportion of eligible days)",         NA,         "SBT_prop_final_30min",
+  "Index ICU admission LOS (days), median (IQR)",                               "Index ICU admission LOS (days)",                               NA,         "ICU_LOS",
+  "Ventilator-free days at 28d, median (IQR)",                                  "Ventilator-free days at 28d",                                  NA,         "VFD_28",
+  "Extubated within 28d, n (%)",                                                "Extubated within 28d",                                         "Yes",      "extubated_28d",
+  "In-hospital death or hospice discharge, n (%)",                              "In-hospital death or hospice discharge",                       "Yes",      "died_or_hospice",
+  "In-hospital death, n (%)",                                                   "In-hospital death",                                            "Yes",      "death_in_hosp"
+)
+
+# Who the patients are. These are in the table for pooling only, with the names that File 2 gives the categories (D-95).
+TABLE1_PEOPLE <- tribble(
+  ~variable,            ~kind,         ~column,
+  "Race",               "categorical", "race",
+  "Ethnicity",          "categorical", "ethnicity",
+  "Preferred language", "categorical", "language")
+
+# A flag becomes No and Yes, and sex Female and Male, so that every site has the same levels.
+t1_for_pooling <- function(d) {
+  flags <- TABLE1_ROWS$column[which(TABLE1_ROWS$level == "Yes")]
+  mutate(d, across(all_of(flags), yes_no), sex = factor(sex, levels = c("Female", "Male")))
+}
+t1_groups <- lapply(list(Overall = d_all, `SAT-Eligible` = d_sat, `SBT-Eligible` = d_sbt, `Either-Eligible` = d_either),
+                    t1_for_pooling)
+t1_variables <- TABLE1_ROWS %>%
+  transmute(variable, kind = if_else(is.na(level), "continuous", "categorical"), column) %>%
+  distinct() %>%
+  bind_rows(TABLE1_PEOPLE)
+
+# The two tables must not drift apart: the same variables in the same order, and the same groups of the same size.
+t1_text_rows <- trimws(t1_rows$Variable[startsWith(t1_rows$Variable, "  ")])
+stopifnot(identical(t1_text_rows, TABLE1_ROWS$text_row),
+          identical(names(t1_rows)[-1], paste0(names(t1_groups), " (N=", vapply(t1_groups, nrow, 0L), ")")))
+
+export_csv(table1_pooling(t1_groups, t1_variables), "diagnostics", "table1_pooling.csv")
+export_csv(table1_ranges(t1_groups, t1_variables), "diagnostics", "table1_ranges.csv")
+
 # --- SA: Table 1 split by age group (<65 vs >=65) ----------------------------
 cat("-- 2.10b Table 1 by age group (sensitivity analysis)\n")
 
@@ -1798,6 +1878,7 @@ cat("-- 2.9 Exporting setup diagnostics\n")
 export_csv(miss_full_cohort, "diagnostics", "missingness_analytic.csv")
 export_csv(waterfall,      "diagnostics", "exclusion_waterfall.csv")
 export_csv(delivery_rates, "diagnostics", "delivery_rates_by_hospital.csv")
+export_csv(delivery_counts, "diagnostics", "delivery_counts_by_hospital.csv")
 export_csv(delivery_by_day,"diagnostics", "delivery_rates_fig.csv")
 
 # SA: Delivery rates by vent day split by age group (<65 vs >=65)

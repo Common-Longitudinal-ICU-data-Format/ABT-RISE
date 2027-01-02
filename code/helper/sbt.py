@@ -262,12 +262,22 @@ def delivery(wide: pl.DataFrame, days: pl.DataFrame, p: Params) -> pl.DataFrame:
     return out
 
 
-def sensitivities(wide: pl.DataFrame, eligible: pl.DataFrame, icu_days: pl.DataFrame, p: Params) -> pl.DataFrame:
+def ventilation_ended_in_trial(p: Params) -> pl.Expr:
+    """D-85. True when the first ventilation ended before a started trial reached sbt.delivery_min_long.
+
+    Such a trial was cut short by the extubation, or by another end of that ventilation. It did not fail.
+    """
+    held_at = pl.col("SBT_delivery_2min_primary_time") + minutes(p("sbt.delivery_min_long"))
+    return (pl.col("episode_end") < held_at).fill_null(False)
+
+
+def sensitivities(wide: pl.DataFrame, eligible: pl.DataFrame, icu_days: pl.DataFrame, p: Params, wide_6h: pl.DataFrame) -> pl.DataFrame:
     """The same rules with one thing changed: File 1 columns, keyed by day (docs/outcomes.md).
 
     Each has its own days on which eligibility is not known: a day that is certain with 5 hours can be unknown with 6.
     trial_peep5 changes the trial alone, so it keeps the eligible days of the main rule (D-72): `eligible`,
     the result of eligibility() with the main rule.
+    wide_6h is the table of step 02 in which a running dose is carried for sensitivity.carry_hours (D-83).
     """
     def rerun_rules(name, table=wide, **changes):
         changed = p.replace(**changes)
@@ -281,10 +291,13 @@ def sensitivities(wide: pl.DataFrame, eligible: pl.DataFrame, icu_days: pl.DataF
     paralytic_24h = rerun_rules("paralytic_24h", paralytics_off_after(wide, p("sensitivity.paralytic_off_hours"), p))
     night_peep5 = rerun_rules("night_peep5", sbt__peep_max=p("sensitivity.peep_max"))
     added_up = rerun_rules("added_up", sbt__eligibility_in_a_row=False)   # D-82
+    carry_6h = rerun_rules("carry_6h", wide_6h)                           # D-83
+    nee_01 = rerun_rules("nee_01", sbt__nee_max=p("sensitivity.nee_max"))   # D-84
     trial_peep5 = delivery(wide, eligible, stricter_trial(p)).select(
         DAY, pl.col("SBT_delivery_2min_primary").alias("SBT_delivered_2min_trial_peep5"))
     return (shorter.join(missing_ok, on=DAY, validate="1:1").join(paralytic_24h, on=DAY, validate="1:1")
             .join(night_peep5, on=DAY, validate="1:1").join(added_up, on=DAY, validate="1:1")
+            .join(carry_6h, on=DAY, validate="1:1").join(nee_01, on=DAY, validate="1:1")
             .join(trial_peep5, on=DAY, validate="1:1"))
 
 

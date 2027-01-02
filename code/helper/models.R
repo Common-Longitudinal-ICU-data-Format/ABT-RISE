@@ -30,7 +30,7 @@
 
 MIN_GROUP <- 10   # plan: a 0/1 covariate with fewer than 10 patients in the smaller group is dropped
 
-# What each response means. The coordinating center pools only models with the same definition.
+# What each response means. The coordinating center pools only models with the same definition, family and requested covariates.
 OUTCOME_DEFINITION <- c(
   extub_live    = "first extubation, not followed by death or a discharge to hospice within 48 h",
   event_fg      = "that extubation within 28 days; death, hospice, tracheostomy and leaving on the ventilator compete",

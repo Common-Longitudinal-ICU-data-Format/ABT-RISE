@@ -17,6 +17,7 @@ clif_config*.json
 output/
 output_phi/
 output_to_share/
+output_to_share_second_round/
 *.log
 Rplots.pdf
 

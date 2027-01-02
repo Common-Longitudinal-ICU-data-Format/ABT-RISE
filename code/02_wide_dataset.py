@@ -16,7 +16,7 @@ def _():
     from helper import versions
     from helper import wide as rules
     from helper.elements import site_wall_clock
-    from helper.params import ROOT, load_params, load_site_config
+    from helper.params import RESULTS, ROOT, load_params, load_site_config
 
     P, SITE = load_params(), load_site_config()["site_name"]
     PHI = ROOT / "output_phi"
@@ -25,7 +25,7 @@ def _():
         PHI / "cohort.parquet",
         columns=["hospitalization_id", "first_icu_start", "first_icu_end", "intubation_time", "imv_outcome_time"])
     print(f"Cohort: {cohort.height:,} hospitalizations")
-    return P, PHI, ROOT, SITE, cohort, pl, rules, site_wall_clock, versions
+    return P, PHI, RESULTS, SITE, cohort, pl, rules, site_wall_clock, versions
 
 
 @app.cell
@@ -56,7 +56,7 @@ def _(P, PHI, cohort, pl, rules):
 
 
 @app.cell
-def _(P, PHI, ROOT, SITE, cohort, pl, rules):
+def _(P, PHI, RESULTS, SITE, cohort, pl, rules):
     # Continuous medications (P13-P15)
     _meds = pl.read_parquet(
         PHI / "meds_cohort.parquet",
@@ -65,8 +65,7 @@ def _(P, PHI, ROOT, SITE, cohort, pl, rules):
     print(f"Medications: {meds.height:,} times")
     # Shared file, counts only: how long running doses go without a newer entry (DEV-18)
     _gaps = rules.entry_gaps(meds, P)
-    (ROOT / "output_to_share").mkdir(exist_ok=True)
-    _gaps.write_csv(ROOT / "output_to_share" / f"dose_entry_gaps_{SITE}.csv")
+    _gaps.write_csv(RESULTS / f"dose_entry_gaps_{SITE}.csv")
     print(_gaps)
     return (meds,)
 
@@ -94,22 +93,30 @@ def _(P, PHI, cohort, flowsheets, labs, meds, pl, resp, rules, scores, versions,
     _wide = pl.concat([s.select(rules.KEY) for s in _sources]).unique()
     for _source in _sources:
         _wide = _wide.join(_source, on=rules.KEY, how="left")
-    _wide = rules.dose_summaries(rules.carry_forward(_wide, P), P)
-
     # Calendar day and ventilator day from step 01 (P24, P33)
     _days = pl.read_parquet(
         PHI / "cohort_days.parquet",
         columns=["hospitalization_id", "icu_day_date", "icu_day", "hosp_id_icu_day", "day_status", "is_vent_day", "vent_day"])
-    wide = (
-        _wide.with_columns(pl.col("recorded_dttm").dt.date().alias("icu_day_date"))
-        .join(_days, on=["hospitalization_id", "icu_day_date"], how="left")
-        .join(cohort, on="hospitalization_id", how="left")
-        .with_columns(pl.col("icu_day_date").cast(pl.Datetime("us")))  # steps 03 and 04 add hours to it
-        .sort(rules.KEY)
-    )
-    assert not wide.select(rules.KEY).is_duplicated().any(), "one row per hospitalization and time"
-    assert wide["hosp_id_icu_day"].null_count() == 0, "every row must fall on a day of step 01"
+
+    def _finished(p):
+        """The table with its doses carried forward and summed up, and the day of each row."""
+        table = (
+            rules.dose_summaries(rules.carry_forward(_wide, p), p)
+            .with_columns(pl.col("recorded_dttm").dt.date().alias("icu_day_date"))
+            .join(_days, on=["hospitalization_id", "icu_day_date"], how="left")
+            .join(cohort, on="hospitalization_id", how="left")
+            .with_columns(pl.col("icu_day_date").cast(pl.Datetime("us")))  # steps 03 and 04 add hours to it
+            .sort(rules.KEY)
+        )
+        assert not table.select(rules.KEY).is_duplicated().any(), "one row per hospitalization and time"
+        assert table["hosp_id_icu_day"].null_count() == 0, "every row must fall on a day of step 01"
+        return table
+
+    wide = _finished(P)
     versions.write(wide, PHI / "wide_dataset.parquet", P)
+    # The same table with a running dose carried for 6 hours, for the sensitivity carry_6h (D-83)
+    versions.write(_finished(P.replace(medications__carry_hours=P("sensitivity.carry_hours"))),
+                   PHI / "wide_dataset_carry_6h.parquet", P)
 
     print(f"wide_dataset.parquet: {wide.height:,} rows x {wide.width} columns")
     print(f"Ventilator days with data: {wide.filter('is_vent_day')['hosp_id_icu_day'].n_unique():,}")

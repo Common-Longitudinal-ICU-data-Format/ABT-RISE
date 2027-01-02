@@ -32,6 +32,7 @@ uv run python code/helper/sync_docs.py   # refresh the line numbers in the docum
 uv run pytest                            # Python tests
 uvx ruff@0.17.8 check .                  # Python style, with the version that GitHub uses
 Rscript --vanilla tests/test_outcomes.R  # R tests: definitions
+Rscript --vanilla tests/test_second_round.R  # R tests: the comparison of hospitals in two rounds
 Rscript --vanilla tests/test_models.R    # R tests: models
 ```
 
@@ -61,7 +62,7 @@ The tests do not run steps 01 to 05 or the four R analysis scripts. After a chan
 | A threshold, a time window or a list of drugs | `config/abtrise_params.yaml`, with its reason in a `# Why:` comment |
 | A required or optional CLIF column, or a CLIF 3.0 name | `clif_tables` and `vocabulary` in `config/abtrise_params.yaml`. Update the tables in the [README](README.md#required-clif-tables-and-fields) too |
 | A rule of the cohort, the SAT or the SBT | `code/helper/cohort.py`, `sat.py`, `sbt.py` |
-| A sensitivity definition (S1 to S12) | `sensitivities()` in `code/helper/sat.py` and `sbt.py`, `DAY_ALTERNATIVES` in `code/helper/plan.R`, and the table in [docs/outcomes.md](docs/outcomes.md) |
+| A sensitivity definition (S1 to S14) | `sensitivities()` in `code/helper/sat.py` and `sbt.py`, `DAY_ALTERNATIVES` in `code/helper/plan.R`, and the table in [docs/outcomes.md](docs/outcomes.md) |
 | The outcome of Analysis 3 and its checks | `code/helper/first_extubation.py`, `A3_CHECKS` in `code/helper/plan.R` |
 | A rule that CLIF Compass shares | `code/helper/trial_contract.py`. Change it in both projects |
 | The columns that R reads | `code/helper/analysis_files.py` |

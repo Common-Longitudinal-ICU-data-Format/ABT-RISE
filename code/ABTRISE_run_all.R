@@ -11,7 +11,7 @@
 #      abtrise_output_dir). No edits needed in this file.
 #   2. Open this file in RStudio
 #   3. Click Source (or Ctrl+Shift+Enter)
-#   4. All outputs will appear in output_to_share/ subfolders
+#   4. The full results appear in output_phi/results/. Step 07 (code/07_share.py) then makes output_to_share/
 #
 # SCRIPTS RUN IN ORDER:
 #   1. ABTRISE_01_setup_c.R       -- data load, diagnostics, Table 1
@@ -23,7 +23,7 @@
 #   - Each script is wrapped in tryCatch so a failure in one script does
 #     not prevent the others from running
 #   - Errors are logged to the console with the script name and message
-#   - Check output_to_share/ after running to confirm all expected files were created
+#   - Run step 07 after this script, and check output_to_share/ before you send it
 #
 # RUN TIME:
 #   Plan for hours at a large site. Most models are fitted on 20 imputed copies,
@@ -190,6 +190,9 @@ cat("║  Finished:      ", formatC(format(run_end, "%Y-%m-%d %H:%M:%S"),
                                    width = 44, flag = "-"), "║\n")
 cat("╚══════════════════════════════════════════════════════════════╝\n\n")
 
+# Step 07 makes the folder to share only when every script finished (code/helper/disclosure.py, D-93).
+jsonlite::write_json(lapply(results, `[[`, "status"), file.path(out_dir, "run_status.json"), auto_unbox = TRUE, pretty = TRUE)
+
 # Flag any failures (entire warning block printed in red)
 errors <- Filter(function(r) r$status == "error", results)
 if (length(errors) > 0) {
@@ -207,5 +210,6 @@ if (length(errors) > 0) {
   if (!interactive()) quit(save = "no", status = 1)
 } else {
   cat("All scripts completed successfully.\n")
-  cat("Outputs are in:", out_dir, "\n\n")
+  cat("Full results, which stay at the site:", out_dir, "\n")
+  cat("The folder to share is made by step 07. Without run_all.sh or run_all.ps1, run: uv run python code/07_share.py\n\n")
 }
