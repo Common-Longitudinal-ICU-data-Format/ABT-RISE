@@ -14,14 +14,26 @@ def _():
 
     from helper import analysis_files as rules
     from helper import cohort as cohort_rules
-    from helper import versions
+    from helper import first_extubation, reports, sofa, versions
     from helper.params import ROOT, load_params, load_site_config
-    from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (PHI / "analysis").mkdir(parents=True, exist_ok=True)
-    return BATCH_SIZE, P, PHI, SHARE, SITE, cfg, cohort_rules, pl, rules, versions, worst_sofa
+    return (
+        P,
+        PHI,
+        SHARE,
+        SITE,
+        cfg,
+        cohort_rules,
+        first_extubation,
+        pl,
+        reports,
+        rules,
+        sofa,
+        versions,
+    )
 
 
 @app.cell
@@ -40,15 +52,10 @@ def _(P, PHI, pl, versions):
 
 
 @app.cell
-def _(BATCH_SIZE, P, PHI, cfg, cohort, pl, rules, wide, worst_sofa):
-    # First hours after intubation (2.19). SOFA from clifpy, as for SOFA_prior (P35, P36).
-    # The window is elapsed time, so it is added to the instant and not to the local clock.
-    _start = cohort.select("hospitalization_id", pl.col("intubation_time_instant").alias("start_dttm")).drop_nulls()
-    _tz, _first = cfg["timezone"], pl.duration(hours=P("analysis_files.first_hours"))
-    _sofa = worst_sofa(
-        _start.with_columns((pl.col("start_dttm") + _first).alias("end_dttm")),
-        "hospitalization_id", str(PHI / "clif_cohort"), _tz, cfg.get("sofa_batch_size", BATCH_SIZE),
-    )
+def _(P, PHI, cohort, pl, rules, sofa, wide):
+    # First hours after intubation (2.19). SOFA from step 02b.
+    _start = cohort.select("hospitalization_id", "intubation_time_instant").drop_nulls()
+    _sofa = sofa.read_sofa(PHI / sofa.FIRST_FILE, _start["hospitalization_id"], P)
     first = (
         _start.select("hospitalization_id")
         .join(_sofa.select("hospitalization_id", pl.col("sofa_total").alias("SOFA_24h")), on="hospitalization_id", how="left")
@@ -58,11 +65,11 @@ def _(BATCH_SIZE, P, PHI, cfg, cohort, pl, rules, wide, worst_sofa):
 
 
 @app.cell
-def _(P, PHI, cohort, cohort_rules, pl, rules):
+def _(P, PHI, SHARE, SITE, cohort, cohort_rules, first_extubation, pl, rules, sbt_days):
     # Final liberation and recurrent IMV transitions through day 28 (2.12).
     if "intubation_time_instant" not in cohort.columns:
         raise ValueError("Rebuild from step 01 to retain time zones for elapsed VFD-28")
-    _clock = cohort.select("hospitalization_id", "discharge_category",
+    _clock = cohort.select("hospitalization_id", "discharge_category", "imv_outcome",
                            pl.col("^.*_instant$").name.map(lambda x: x.removesuffix("_instant")))
     _resp = pl.read_parquet(
         PHI / "resp_waterfall_cohort.parquet",
@@ -71,6 +78,23 @@ def _(P, PHI, cohort, cohort_rules, pl, rules):
     outcome, _states = rules.outcomes(_episodes, _clock, P)
     outcome = outcome.join(rules.deaths_only(_episodes, _clock, P), on="hospitalization_id", validate="1:1")
     _states.write_parquet(PHI / "analysis" / "imv_states.parquet")
+
+    # Analysis 3: how the first ventilation ended, by the main rule and by each check (D-73, D-74)
+    outcome = outcome.join(first_extubation.file2_columns(_clock, P), on="hospitalization_id", validate="1:1")
+    # Shared, counts only (D-75): the endings, the limits of the death records, what followed the first
+    # extubation, and what followed a trial. The day file is in local time, so its windows use the local cohort.
+    _groups = first_extubation.before_extubation(cohort, sbt_days, P)
+    _tables = {
+        "a3_endings": first_extubation.ending_counts(_clock, sbt_days, P),
+        "a3_death_records": first_extubation.discharged_alive(_clock, P),
+        "a3_reintubation": first_extubation.reintubation_table(_clock, _groups, _episodes, P),
+        "a3_trials_followed": first_extubation.trials_followed(cohort, sbt_days, P)}
+    for _name, _table in _tables.items():
+        _table.select(pl.lit(SITE).alias("site"), pl.all()).write_csv(SHARE / f"{_name}_{SITE}.csv")
+        with pl.Config(tbl_rows=40, fmt_str_lengths=60):
+            print(_name, _table)
+    if _open := rules.without_an_outcome(cohort):
+        print(f"No 28-day outcome, because of the discharge category: {_open}. Map every category that is not a CLIF name.")
     return (outcome,)
 
 
@@ -86,6 +110,16 @@ def _(P, PHI, cohort, first, outcome, pl, rules, sat_days, sbt_days, versions):
     print(f"File 1: {file1.height:,} rows x {file1.width} columns, {file1['hospitalization_id'].n_unique():,} hospitalizations")
     print(f"File 2: {file2.height:,} rows x {file2.width} columns, {(file2['n_vent_days'] > 0).sum():,} with ventilator days")
     return file1, file2
+
+
+@app.cell
+def _(SHARE, SITE, cohort, pl, reports, sat_days, sbt_days):
+    # Shared, counts only: trials, extubations and deaths before a patient was first eligible (D-68)
+    _before = pl.concat([reports.before_eligibility(sat_days, cohort, "sat"), reports.before_eligibility(sbt_days, cohort, "sbt")])
+    _before.write_csv(SHARE / f"before_eligibility_{SITE}.csv")
+    with pl.Config(tbl_rows=40, fmt_str_lengths=80):
+        print(_before)
+    return
 
 
 @app.cell

@@ -17,7 +17,7 @@ clif_config*.json
 output/
 output_phi/
 output_to_share/
-run_log_*.log
+*.log
 Rplots.pdf
 
 # Python

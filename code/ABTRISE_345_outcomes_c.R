@@ -34,7 +34,9 @@
 #   Episode models (3.4, 4, 5): the same measures at time zero + age, sex, CCI + ICU type
 #
 # SENSITIVITIES:
-#   .S       other definitions of the trials: S1 and S2 of the plan, S3 to S8 of the rules document (docs/outcomes.md)
+#   .S       other definitions of the trials: S1 and S2 of the plan, S3 to S7 of the rules document, S9 of the PI,
+#            S10 and S11 of the team and the PI, S12 of the PI (docs/outcomes.md). S8 has a rate and no model (D-76)
+#   3.C      other rules for the end of the first ventilation, each with one change (D-74)
 #   .D       deaths only: a discharge to hospice is not a death (Analyses 4 and 5)
 #   5.C      complete rows instead of imputed covariates
 #   5.M      episode means instead of time-zero values
@@ -46,6 +48,12 @@
 #   A3_tte_outcomes/, A4_VFD_outcomes/, A5_mort_outcomes/  models/, tables/, figures/
 #   diagnostics/  model_specs_a345.csv, covariate_checks_a345.csv, model_vcov_a345.csv,
 #                 exclusion_waterfall_a345.csv, fig_adj_comparison.png (+ data), session_info_a345.txt
+#
+# WHY, WITH SOURCES (PMID): code/helper/models.R (the models), code/helper/imputation.R (missing covariates),
+#   code/helper/plan.R (the events) and code/helper/first_extubation.py (the clinical rules of Analysis 3).
+#   The day-level models adjust for the values of the day before. An earlier trial can change those values,
+#   so the estimate is the association of one day's trial, not the effect of a sequence of trials
+#   (Robins 2000, PMID 10955408).
 #
 # COORDINATING CENTER: Rush
 # =============================================================================
@@ -180,8 +188,9 @@ df_patients <- df_hosp %>%
 
 # One row per patient and ventilator day, up to the first extubation, death or day 28.
 # Extubation is allowed on the day of the SAT or SBT, so that day is the last row.
-# Event: extub_live. A terminal extubation ends the rows but is no event, and death is
-# censoring here (code/helper/plan.R). Fine-Gray handles the competing risk.
+# Event: extub_live. An extubation followed by death or a discharge to hospice within 48 hours ends the
+# rows but is no event, and every other end of the ventilation is censoring here (code/helper/plan.R).
+# Fine-Gray handles the competing events.
 df_dt <- df_pp %>%
   group_by(hospitalization_id) %>%
   filter(vent_day <= min(vent_day[extubation_day == 1 | died_today == 1], 28, na.rm = TRUE)) %>%
@@ -224,7 +233,7 @@ a3_variance <- tibble(
   model_type = if_else(a3_dt$estimator == "binomial_glm", "glm_fallback", a3_dt$estimator), warnings = paste(a3_dt$warnings, collapse = "; ")
 )
 
-# Cumulative incidence of live extubation and death: whole days only, no individual times.
+# Cumulative incidence of the extubation and of its competing events: whole days only, no individual times.
 cif_data <- daily_incidence(a3_fg$data)
 
 # --- 3.5 Figure ---------------------------------------------------------------
@@ -246,6 +255,23 @@ a3_alternatives <- bind_rows(lapply(names(DAY_ALTERNATIVES), function(label) {
     select(-est_label)
 }))
 
+# --- 3.C Checks of the outcome: other rules for the end of the first ventilation (D-74) ---
+# Each changes one thing of the main rule (A3_CHECKS in code/helper/plan.R). The events of the same day rows and of
+# the same patients are decided again, and the three models are fitted on them.
+
+a3_outcome_checks <- bind_rows(lapply(names(A3_CHECKS), function(name) {
+  events   <- episode_events(df_hosp, name)
+  days     <- each_copy(model_days, function(d) day_events(d, events))
+  patients <- each_copy(imputed$patients, function(d) episode_events(d, name))
+  bind_rows(coefficients_of(fit_discrete_time(paste0("A3_discrete_time_", name), days)),
+            coefficients_of(fit_cox(paste0("A3_cox_", name), days)),
+            coefficients_of(fit_fine_gray(paste0("A3_finegray_", name), patients))) %>%
+    mutate(check = name, what_changes = A3_CHECKS[[name]], .before = 1)   # not `check`: inside mutate that is the new column
+}))
+
+# How the first ventilation ended, by the main rule: counts only.
+a3_endings <- count(df_hosp, A3_ending, A3_event, name = "n_hospitalizations")
+
 # --- 3.7 Without the hospital term (Section 7) -----------------------------------
 
 a3_dt_patient_only <- fit_discrete_time("A3_dt_patient_only_glm", model_days, hospital = FALSE)
@@ -259,6 +285,8 @@ export_csv(coefficients_of(a3_fg),  "A3_tte_outcomes/models", "A3_fg_secondary_c
 export_csv(cif_data,                "A3_tte_outcomes/models", "A3_fg_cumulative_incidence.csv")
 export_csv(cif_data,                "A3_tte_outcomes/figures", "A3_fig_cif_curves.csv")
 export_csv(a3_alternatives,         "A3_tte_outcomes/models", "A3_sensitivity_coefs.csv")
+export_csv(a3_outcome_checks,       "A3_tte_outcomes/models", "A3_outcome_checks_coefs.csv")
+export_csv(a3_endings,              "A3_tte_outcomes/models", "A3_endings.csv")
 export_csv(unknown_days,            "A3_tte_outcomes/models", "A3_days_left_out.csv")
 export_csv(coefficients_of(a3_dt_patient_only, adjustment = "patient_only_no_hospital_RE"),
            "A3_tte_outcomes/models", "A3_dt_patient_only_coefs.csv")

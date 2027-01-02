@@ -8,13 +8,32 @@
 # A model that cannot be fitted gives empty estimates and the reason. It does not stop the script.
 #
 # tests/test_models.R checks this file on synthetic patients.
+#
+# Why, with sources (PMID; docs/changes-r.md has the full list):
+#   - Day-level logistic model: on one row per patient and day it gives nearly the same effect as a Cox model
+#     with a time-dependent exposure (D'Agostino 1990, PMID 2281238).
+#   - Fine-Gray: a patient with a competing event stays in the risk set, and a wrong model of the censoring
+#     biases it (Donoghoe 2017, PMID 28376736). It cannot take a daily exposure (Austin 2019, PMID 31660633).
+#   - Cox with a gamma frailty for the hospital: a wrong frailty shape changes absolute risks more than hazard
+#     ratios (Gasparini 2019, PMID 31328285).
+#   - Few hospitals make the hospital variance uncertain (McNeish 2016, PMID 27802068). The ICC is on the latent
+#     scale, variance / (variance + pi^2 / 3) (Merlo 2006, PMID 16537344).
+#   - An infinite estimate (separation) is reported as "not estimable". Software often misses it (Mansournia
+#     2018, PMID 29020135), and the penalized estimate of Firth can still be biased and distort predicted rates
+#     (Heinze 2002, PMID 12210625; Gosho 2021, PMID 34565762).
+#   - No fixed limit of ten events per covariate: it has weak support for confounder adjustment (van Smeden
+#     2016, PMID 27881078; Vittinghoff 2007, PMID 17182981). Very few events still bias (Peduzzi 1996, PMID 8970487).
+#   - Ventilator-free days: death and duration are two things, so two parts (Yehya 2019, PMID 31034248). The
+#     negative binomial part fits skewed survivors poorly: alternatives are open (Granholm 2023, PMID 37316785;
+#     Renard Triche 2025, PMID 40537834). ICU stay is skewed and never zero (Harhay 2019, PMID 30664613).
+#   - The copies are pooled with Rubin's rules, and only when every copy could be fitted (White 2011, PMID 21225900).
 
 MIN_GROUP <- 10   # plan: a 0/1 covariate with fewer than 10 patients in the smaller group is dropped
 
 # What each response means. The coordinating center pools only models with the same definition.
 OUTCOME_DEFINITION <- c(
-  extub_live    = "live extubation: no death before it or within 12 h after it",
-  event_fg      = "live extubation within 28 days; death within 28 days competes",
+  extub_live    = "first extubation, not followed by death or a discharge to hospice within 48 h",
+  event_fg      = "that extubation within 28 days; death, hospice, tracheostomy and leaving on the ventilator compete",
   alive_28d     = "no death and no discharge to hospice within 28 days of intubation",
   alive_28d_deaths_only = "no death within 28 days of intubation",
   VFD_28        = "complete days alive after the final liberation of at least 48 h, by day 28; 0 after death or discharge to hospice",
@@ -357,11 +376,11 @@ hazard_pulls <- function(event, X, from, until) {
         X[before[chained], , drop = FALSE] - X[following[chained], , drop = FALSE])
 }
 
-# The times between which each row is at risk. In Fine-Gray a patient who died stays at risk.
+# The times between which each row is at risk. In Fine-Gray a patient with a competing event stays at risk.
 time_at_risk <- function(kind, model, data) {
   times <- as.matrix(model.response(model.frame(reformulate("1", model$response), data)))
   data.frame(from = if (ncol(times) == 3) times[, 1] else -Inf,
-             until = if_else(kind == "finegray" & data[[model$outcome]] == "died", Inf, times[, ncol(times) - 1]))
+             until = if_else(kind == "finegray" & data[[model$outcome]] == "competing", Inf, times[, ncol(times) - 1]))
 }
 
 # Text covariates get the same categories, and so the same reference, in every copy.
@@ -535,8 +554,34 @@ fit_copy <- function(kind, model, data) {
   c(result, copy[c("finite", "unknown", "n_certain")], list(messages = unname(messages)))
 }
 
-# The copies are independent, so they run at the same time. Windows cannot fork: one after the other there.
-N_CORES <- if (.Platform$OS.type == "windows") 1 else min(8, max(1, parallel::detectCores() - 1, na.rm = TRUE))
+# The copies are independent, so they run at the same time. How many at once follows from the machine:
+#   - its physical cores, less one for the system. A second thread on the same core adds little to a model fit;
+#   - its memory: each process fits its own copy, and 2 GB for each is a judgment, not a measurement.
+# The environment variable ABTRISE_CORES overrides both. Windows cannot fork: one after the other there.
+GB_PER_PROCESS <- 2
+
+# Memory of the machine in GB, or NA when the system does not say.
+memory_gb <- function() {
+  bytes <- tryCatch(switch(Sys.info()[["sysname"]],
+    Linux  = 1024 * as.numeric(gsub("\\D", "", grep("^MemTotal", readLines("/proc/meminfo"), value = TRUE))),
+    Darwin = as.numeric(system2("sysctl", c("-n", "hw.memsize"), stdout = TRUE)),
+    NA_real_), error = function(e) NA_real_)
+  bytes / 1024^3
+}
+
+cores_for <- function(cores, gb) {
+  limits <- c(cores - 1, floor(gb / GB_PER_PROCESS))
+  if (all(is.na(limits))) 1 else max(1, min(limits, na.rm = TRUE))
+}
+
+cores_to_use <- function(asked = Sys.getenv("ABTRISE_CORES"), windows = .Platform$OS.type == "windows") {
+  if (windows) return(1)
+  asked <- suppressWarnings(as.integer(asked))
+  if (!is.na(asked)) return(max(1, asked))
+  physical <- parallel::detectCores(logical = FALSE)
+  cores_for(if (is.na(physical)) parallel::detectCores() else physical, memory_gb())
+}
+N_CORES <- cores_to_use()
 in_parallel <- function(copies, one) {
   results <- parallel::mclapply(copies, one, mc.cores = min(N_CORES, length(copies)))
   lapply(results, function(r) if (is.list(r)) r else list(messages = "not fitted: the process of this copy ended early"))
@@ -596,7 +641,9 @@ fit_model <- function(name, kind, outcome, exposures, covariates, data, response
   # The plan's fallback for glm.nb. All copies change together, so that one kind of estimate is pooled.
   n_failed <- sum(vapply(fits, function(fit) is.null(fit$effects), logical(1)))
   if (kind == "nb_glm" && n_failed) {
-    messages <- c(messages, paste("glm.nb failed on", n_failed, "of", length(copies), "copies, quasi-Poisson used"))
+    why <- unique(unlist(lapply(fits, `[[`, "messages")))   # what glm.nb said, which the new fits would replace
+    messages <- c(messages, paste0("glm.nb failed on ", n_failed, " of ", length(copies), " copies, quasi-Poisson used",
+                                   if (length(why)) paste0(" (glm.nb: ", paste(why, collapse = "; "), ")")))
     kind <- "quasi_glm"
     fits <- fit_all(kind)
   }

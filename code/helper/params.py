@@ -6,11 +6,18 @@ pass a literal string: code/helper/sync_docs.py finds these calls to write the
 """
 import copy
 import json
+import sys
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+
+# Every step loads this file first. A Windows console is not UTF-8, and the tables that the steps print are:
+# without this a step run by hand stops there with a UnicodeEncodeError. run_all.ps1 sets the same for a whole run.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 PARAMS_PATH = ROOT / "config" / "abtrise_params.yaml"
 CONFIG_PATH = ROOT / "clif_config.json"
 
@@ -68,8 +75,19 @@ def validate(p: Params) -> None:
     for key in ("sat.eligibility_hours", "sbt.eligibility_hours", "sensitivity.eligibility_hours", "night_window.min_imv_hours"):
         if p(key) > window_hours:
             problems.append(f"{key} is longer than the night window ({window_hours} h)")
+    if not (p("sat.eligibility_in_a_row") and p("sbt.eligibility_in_a_row")):
+        problems.append("eligibility_in_a_row must be true for SAT and SBT: the sensitivity added_up is the other rule (D-81, D-82)")
     if p("sensitivity.eligibility_hours") != 5:
         problems.append("sensitivity.eligibility_hours: the columns are named *_5h, so it must be 5")
+    if p("sensitivity.paralytic_off_hours") != 24 or p("medications.carry_hours") > 24:
+        problems.append("sensitivity.paralytic_off_hours: the columns are named *_paralytic_24h, so it must be 24, "
+                        "and medications.carry_hours must not be longer")
+    if p("sensitivity.peep_max") != 5:
+        problems.append("sensitivity.peep_max: the columns are named *_trial_peep5 and *_night_peep5, so it must be 5")
+    if (p("first_extubation.cancel_hours"), p("first_extubation.cancel_hours_long")) != (48, 168) \
+            or p("first_extubation.reintubation_hours") != [48, 168] or p("first_extubation.follow_up_days") != 28:
+        problems.append("first_extubation: the columns are named *_48h and *_7d and R follows 28 days, "
+                        "so the windows must be 48 and 168 hours and the follow-up 28 days")
     unknown = set(p("cleaning.clifpy_outlier_tables")) - set(p("clif_tables"))
     if unknown:
         problems.append(f"cleaning.clifpy_outlier_tables: {sorted(unknown)} not in clif_tables")
@@ -86,9 +104,9 @@ def validate(p: Params) -> None:
         unknown = set(p(key)) - set(agents)
         if unknown:
             problems.append(f"{key}: {sorted(unknown)} not in any medication group")
-    not_sedatives = set(p("sensitivity.may_keep_running")) - set(p("medications.sedatives"))
+    not_sedatives = set(p("sat.may_keep_running")) - set(p("medications.sedatives"))
     if not_sedatives:
-        problems.append(f"sensitivity.may_keep_running: {sorted(not_sedatives)} not in medications.sedatives")
+        problems.append(f"sat.may_keep_running: {sorted(not_sedatives)} not in medications.sedatives")
     no_unit = set(p("medications.nee_weights")) - set(p("medications.preferred_units"))
     if no_unit:
         problems.append(f"medications: NEE agents without a preferred unit: {sorted(no_unit)}")

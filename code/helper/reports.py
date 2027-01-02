@@ -22,11 +22,16 @@ TABLE1 = [
 ]
 
 
+def level_name(column: str) -> pl.Expr:
+    """One name for a category at every site. CLIF 3.0 writes black_or_african_american."""
+    return pl.col(column).str.strip_chars().str.to_lowercase().str.replace_all("_", " ")
+
+
 def _summary(values: pl.Series, kind: str) -> dict:
     present = values.drop_nulls()
     out = {"n_missing": values.null_count(), "N": values.len()}
     if kind == "levels":
-        return {**out, "levels": dict(sorted(present.value_counts().iter_rows(), key=lambda r: -r[1]))}
+        return {**out, "levels": dict(sorted(present.value_counts().iter_rows(), key=lambda r: (-r[1], str(r[0]))))}   # ties by name, so each run gives the same order
     if kind == "yes":
         return {**out, "n": int(present.cast(pl.Int64).sum())}
     if present.is_empty():
@@ -47,7 +52,7 @@ def _text(s: dict) -> str:
 def table1(days: pl.DataFrame, cohort: pl.DataFrame, groups: dict[str, pl.Expr]) -> tuple[pl.DataFrame, dict]:
     """Table 1 over ventilator days: a printable table and the same numbers for pooling."""
     people = cohort.select(
-        ID, "sex_category", "race_category", "weight_kg", "height_cm", "bmi", "cci_score", "imv_duration_hours", "death_in_hosp",
+        ID, "sex_category", level_name("race_category"), "weight_kg", "height_cm", "bmi", "cci_score", "imv_duration_hours", "death_in_hosp",
         (pl.col("sex_category").str.to_lowercase() == "female").alias("female"),
         pl.col("ethnicity_category").str.to_lowercase().str.starts_with("hispanic").alias("hispanic"),
         (pl.col("language_category").str.to_lowercase() == "english").alias("english"),
@@ -90,6 +95,47 @@ def hospital_rates(days: pl.DataFrame, cohort: pl.DataFrame, flags: list[str], s
         .with_columns(pl.concat_str(pl.lit(f"{site}_"), pl.col("hospital_id").fill_null("unknown")).alias("Site_Hospital"))
         .sort("Site_Hospital")
     )
+
+
+def before_eligibility(days: pl.DataFrame, cohort: pl.DataFrame, trial: str) -> pl.DataFrame:
+    """What happened to patients before they were first eligible for 'sat' or 'sbt': counts for the limitations.
+
+    Nobody is excluded for it (team meeting of 2026-11-11). Eligibility needs the ventilator, so a patient whose
+    followed ventilation ended first is never eligible. The trials are those charted in the flowsheet on a ventilator
+    day, and their counts are empty at a site that charts none.
+    """
+    by_patient = days.filter("is_vent_day").group_by(ID).agg(
+        pl.col("eligible_time").filter("is_eligible").min().alias("first_eligible"),
+        pl.col("is_indeterminate").any().alias("unknown"),
+        pl.col(f"{trial}_first_delivery_time").min().alias("first_charted"))
+    patients = cohort.select(ID, "imv_outcome").join(by_patient, on=ID, how="left")
+    never = patients.filter(pl.col("first_eligible").is_null())
+    site_charts = by_patient["first_charted"].is_not_null().any()
+    outcomes = never["imv_outcome"].value_counts(sort=True).sort("count", "imv_outcome", descending=[True, False])
+
+    rows = [("in the cohort", patients.height), ("eligible on at least one day", patients.height - never.height),
+            ("never eligible", never.height),
+            *((f"never eligible: {outcome}", n) for outcome, n in outcomes.iter_rows()),
+            ("never eligible, but eligibility not known on at least one day", never["unknown"].sum()),
+            ("trial charted before the first eligible time",
+             patients.filter(pl.col("first_charted") < pl.col("first_eligible")).height if site_charts else None),
+            ("trial charted, never eligible", never["first_charted"].is_not_null().sum() if site_charts else None)]
+    return pl.DataFrame(rows, schema={"event": pl.Utf8, "hospitalizations": pl.Int64}, orient="row").select(
+        pl.lit(trial.upper()).alias("trial"), "event", "hospitalizations")
+
+
+def eligibility_switches(days: pl.DataFrame, trial: str, site: str) -> pl.DataFrame:
+    """D-82. Ventilator days by whether they are eligible with the hours in a row and with the hours added up.
+
+    reason_in_a_row says why the day is not eligible in the main rule. On a day that switches, `too_short` means
+    a break of the sedation or of the ventilation, and for the SBT `resp_unstable` or `hemo_unstable` names the
+    condition that broke the hours. Counts only, for the shared folder.
+    """
+    groups = [pl.col("is_eligible").alias("eligible_in_a_row"), pl.col(f"{trial}_eligible_added_up").alias("eligible_added_up"),
+              pl.col("eligibility_failure_reason").fill_null("eligible").alias("reason_in_a_row")]
+    return (days.filter("is_vent_day").group_by(groups).agg(pl.len().alias("n_days"))
+            .select(pl.lit(site).alias("site"), pl.lit(trial).alias("trial"), pl.all())
+            .sort("eligible_in_a_row", "eligible_added_up", "reason_in_a_row", descending=[True, True, False]))
 
 
 def agreement(days: pl.DataFrame, flags: list[str], reference: str) -> pl.DataFrame:

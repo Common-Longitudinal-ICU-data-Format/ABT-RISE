@@ -1,0 +1,281 @@
+# Decisions for review: what the code does, why, and who decided
+
+For the clinical collaborators, the data scientist and the statistician. This document lists every clinical decision in the code with its evidence, the recorded team meeting in which it was agreed, and its entry in the [decision log](DECISION_LOG.md). It describes the definitions version `2027-01-01-rules-7`.
+
+**What we ask you to decide or confirm**
+
+| You are | Please | Read |
+|---|---|---|
+| A clinical collaborator | Say which of the 14 PI decisions of 2027-01-01 you disagree with. No meeting has seen them in this form | Section 1.1 |
+| A clinical collaborator | Say whether you agree where the code differs from a recorded meeting or from the rules document | Section 1.2 |
+| The PI | Say where the decisions dated 2026-12-15, 2026-12-18 and 2026-12-29 were made | Section 1.3 |
+| Everyone | Note the six points that are still open | Section 1.4 |
+| The data scientist who reviews the Python code | Check the rules, the tests and the count tables | Section 3, then [changes-python.md](changes-python.md), part C |
+| The statistician who reviews the R code | Check the models, and answer the open questions | Section 4, then [changes-r.md](changes-r.md), sections 1.0, 2.2, 2.6, 2.9 and 5.1 |
+| A site that runs the code | Run from step 01 and look at the count tables | Section 5, then the [README](../README.md) |
+
+When you answer the PI, name each decision by its log ID, such as D-79. Section 2 has every clinical decision, for reference.
+
+**How each decision is sourced**
+
+- **Log** is the ID of the decision in the decision log. DEV- entries are deviations from the analysis plan. D- entries are all other decisions.
+- **Replaces** is the rule that held before. The log entry of that rule says that it was replaced.
+- **Evidence** is a published source, by its PubMed ID. "Judgment" means that no study sets the number. A source "by analogy" studied something close, not the rule itself.
+- **Meeting** is a recorded team meeting whose notes show the decision. The notes and transcripts are with the PI. They hold counts from site data, so this public repository repeats the decisions only.
+- **PI** means the principal investigator decided it outside a recorded meeting. These need the team's review most.
+- **Analysis plan** means the two Excel files of plan v8. IDs such as P26 are its rows.
+- **Rules document** means the team document "SAT/SBT definitions: final rules" of 2026-12-23.
+- The same reasons are in the code: above each number in `config/abtrise_params.yaml`, and at the top of each rule file in `code/helper/`.
+
+Recorded meetings used here: 2026-11-11, 2026-11-18, 2026-12-02, 2026-12-23 and 2026-12-30.
+
+## 1. What to review first
+
+### 1.1 PI decisions of 2027-01-01 that no meeting has discussed
+
+The PI made these 14 decisions (D-69 to D-82) on 2027-01-01. The PI stated that neither the PI nor the team had seen a result of an Analysis 3 model from any site. They change the main rules for the SBT and the SAT, the vasopressor screen and the outcome of Analysis 3. D-78 restores a rule of the team, and D-81 confirms one.
+
+**The SBT rules**
+
+| Log | Decision | Replaces | Evidence |
+|---|---|---|---|
+| D-69 | Full support also holds volume support, APRV, and the pressure support mode with a PEEP above 8. AVAPS is not full support | "A controlled mode, or pressure support above 8" (meetings of 2026-11-18 and 2026-12-02) | Modes of ventilation and of a trial: King 2026, PMID 42427835. Volume support and AVAPS: judgment |
+| D-70 | The mode category Blow by on a ventilator is a T-piece | A T-piece only by device or mode name (D-34) | CLIF 2.1 records a T-piece this way. No paper |
+| D-71 | APRV never passes the PEEP limit. In the mode category Other, eligibility is "not known" | The PEEP column was read in every mode | In APRV the low pressure is not a PEEP: Jain 2016, PMID 27207149 |
+
+**The SAT rule**
+
+| Log | Decision | Replaces | Evidence |
+|---|---|---|---|
+| D-78 | Dexmedetomidine may keep running during an SAT, and alone it does not make a day eligible. Ketamine must stop. The reverse is the sensitivity S3 | The PI decision of 2026-12-30 that it must stop (DEV-17). This restores the rule of the meeting of 2026-12-23 | Some protocols let it run (Boncyk 2024, doi:10.1136/bmjopen-2024-086946). The trials that showed a benefit stopped every sedative (Kress 2000, PMID 10816184; Girard 2008, PMID 18191684). No study compares the two: judgment |
+
+**The vasopressor dose in the SBT screen**
+
+| Log | Decision | Replaces | Evidence |
+|---|---|---|---|
+| D-79 | A dose charted without /kg is converted with a weight of the patient, in this order: the latest weight at or before the dose; the first later weight of the same hospitalization; the latest weight of an earlier hospitalization; the first weight of a later hospitalization. A weight of any age is used | Three steps, and no weight older than 365 days (D-46). Meeting of 2026-12-30: any weight of the stay | Judgment: the patient's own weight is closer than none. No study compares the orders |
+| D-80 | A patient without a weight in any hospitalization gets the median weight of the site, of the same sex where sex is charted. The dose is converted, and the day is not lost. `dose_conversion_counts_<site>.csv` counts these doses | The dose was "not known" (DEV-19). It is the first of the two options of the meeting of 2026-12-30; the other was a minimum dose. The statistician's test of the two is still due | Judgment: no study has tested a rule for a missing weight at this dose limit. One value for a missing one hides its uncertainty (Austin 2021, PMID 33276049). Accepted for one yes/no screen; the count is reported. A further check is open (section 1.4) |
+
+**The six eligible hours of the night**
+
+| Log | Decision | Replaces | Evidence |
+|---|---|---|---|
+| D-81 | Final: the six eligible hours of the night must be in a row, for SAT and SBT. A break restarts the clock | Nothing: it confirms rule 9 of the rules document. The notes of 2026-11-18 said added up (section 1.2) | No trial or guideline sets a night rule: they screen once in the morning (Ely 1996, PMID 8948561; Girard 2008, PMID 18191684). Judgment |
+| D-82 | Sensitivity S12: the eligible hours of the night are added up, and six hours in all are enough, for SAT and SBT. It runs in Analyses 2 to 5. Two tables count the days that differ | Nothing: it is new | One stray value fails six hours in a row; hourly vital signs often hold one (Maslove 2016, PMID 27509387). Consecutive or total changes who meets a definition (Macedo 2010, PMID 20562094) |
+
+**The outcome of Analysis 3**
+
+| Log | Decision | Replaces | Evidence |
+|---|---|---|---|
+| D-73 | Analysis 3 counts the first extubation unless death or a discharge to hospice follows within 48 hours | Three rules: 12 hours for a death (analysis plan, marked interim); hospice does not count in Analysis 3 (DEV-23); an extubation for comfort care counts (rules document) | Boles 2007, PMID 17470624; Torrini 2021, PMID 34782003. The 48 hours to hospice: judgment |
+| D-73 | A discharge to hospice on the ventilator, a tracheostomy and leaving the hospital on the ventilator are competing events | These patients were censored | Andersen 2012, PMID 22253319; Austin 2016, PMID 26858290; Yehya 2019, PMID 31034248 |
+| D-74 | Four checks of that outcome, each with one change: every extubation counts; death or hospice within 7 days; hospice never counts; a transfer on the ventilator ends the follow-up | Nothing: they are new. The first and the third keep the rules before D-73 visible | 7 days: Pham 2023, PMID 36693401 |
+| D-75 | Counts of what each rule moves, and a table of reintubation after the first extubation. No model. Small counts are shown as they are | Nothing: they are new | Esteban 1999, PMID 9927366; Boles 2007, PMID 17470624 |
+| D-77 | Step 05 decides once how the first ventilation ended, for the models, the counts and the reintubation table. An extubation that does not count is an event at the time of the extubation | R built the events from the death alone, and counted such an extubation at the time of the death | None needed: one definition. A discharge to hospice has no time of death |
+
+**Sensitivity analyses**
+
+| Log | Decision | Replaces | Evidence |
+|---|---|---|---|
+| D-72 | Two PEEP sensitivities: the trial at a PEEP of 5 or less (S10), and the night at 5 or less (S11) | One sensitivity with both at once (D-67; meeting of 2026-11-18) | Trials used a PEEP of 5 or less: Burns 2024, PMID 39382222 |
+| D-76 | S8 (an extubation soon after the stop counts as an SAT) has a rate and no model | It ran in Analyses 4 and 5 (D-57) | An exposure must not contain later information: Hernán 2016, PMID 27237061 |
+
+### 1.2 Where the code differs from a recorded meeting or from the rules document
+
+Each of these is a later decision of the PI. Please say whether you agree. The rows with a log ID from D-69 on are also in section 1.1.
+
+| Topic | The meeting | The code | Why, and the log |
+|---|---|---|---|
+| An infusion without a newer entry | 2026-12-23: proposed to count as running for 6 hours, to be confirmed by a colleague | 12 hours | No study sets the limit. 12 hours cover one entry per shift. PI, 2026-12-30, DEV-18. Still open (section 1.4) |
+| Full support before an SBT | 2026-11-18 and 2026-12-02: a controlled mode, or pressure support above 8 | Also volume support, APRV, and the pressure support mode with a PEEP above 8 | None of these are the settings of a trial. PI, 2027-01-01, D-69 |
+| The weight for a vasopressor dose charted without /kg | 2026-12-30: any weight of the stay | Any weight of the patient, also of another hospitalization, and of any age | The patient's own weight is closer than none. PI, 2027-01-01, D-79 |
+| A vasopressor dose of a patient without any weight | 2026-12-23: a dose that cannot be converted does not pass the SBT screen. 2026-12-30: two options to test, an imputed weight or a minimum dose | The median weight of the site and sex, which is the first option. The statistician has not tested the two yet | The day should not be lost. PI, 2027-01-01, D-80 |
+| A vasopressor dose whose unit cannot be read | 2026-12-23: as above, it does not pass the SBT screen | The dose is "not known". The day is neither eligible nor ineligible, and is counted apart | An inconclusive result is its own group (Shinkins 2013, doi:10.1136/bmj.f2778). PI, 2026-12-30, DEV-19 |
+| Minutes that make an SBT | 2026-11-18: two rows that span 30 minutes | 2 minutes is the primary, called "SBT initiation". 5 and 30 minutes are reported beside it | Rules document, rule 5. A nurse charts that a trial was started. 30 minutes are as good as 120 (Esteban 1999, PMID 9927366) |
+| The PEEP sensitivity | 2026-11-18: 8 for the primary analysis, and one sensitivity at 5 | Two sensitivities at 5: the trial alone (S10) and the night alone (S11) | A sensitivity should change one thing. PI, 2027-01-01, D-72 |
+| Six hours of eligibility | 2026-11-18: the notes say six hours, added up. They are an automatic summary, and the transcript no longer exists. The earliest eligible time they give fits both readings | Six hours in a row. Six hours added up is the sensitivity S12 | Analysis plan ("6 h continuous"); rules document, rule 9; PI, 2027-01-01, D-81 and D-82 |
+| Days on comfort care | 2026-12-02: a sensitivity without them, at sites that map the code status | They stay in. No sensitivity | The PI dropped it on 2026-12-23: these days cannot be identified reliably (D-62). Since 2027-01-01 the 48-hour rule of D-73 covers the outcome |
+| An extubation followed by death or hospice, in Analysis 3 | Rules document: an extubation for comfort care counts as an extubation. Until 2027-01-01 a discharge to hospice did not count in Analysis 3 (DEV-23) | The extubation does not count when death or a discharge to hospice follows within 48 hours | The rule needs no knowledge of why the tube was removed. PI, 2027-01-01, D-73. Two checks keep the earlier rules (D-74) |
+
+### 1.3 Log entries whose source is not a recorded meeting
+
+The log names "the study team" or "the PI" on 2026-12-15, 2026-12-18 and 2026-12-29. No meeting was recorded on those dates. The PI should say where each was decided: a message, an email or a call.
+
+| Log | Decision | What a recorded meeting does show |
+|---|---|---|
+| DEV-01 | The night is 22:00 to 05:00 | Agreed on 2026-12-02 |
+| DEV-02 | Nights outside the ICU count | Nothing |
+| DEV-03 | A ventilator day needs 5 ventilated hours of the night | Nothing |
+| DEV-04, DEV-05 | Only the first ventilation in the ICU is followed | 2026-12-23: the first episode for Analyses 3 to 6 |
+| DEV-06, DEV-11 | Six hours of that ventilation in one ICU stay. No minimum ICU stay | 2026-12-23: six hours on the ventilator and six hours in the ICU |
+| DEV-10 | A blank pressure support in the pressure support mode is CPAP, unless a high one is charted next | 2026-12-02: CPAP without a charted pressure support counts for the trial, not for the support before it |
+| DEV-13 | Full support is needed for one hour of the night, not for all six | 2026-12-23: one hour before 05:00 |
+| DEV-14 | A vasopressor without a usable dose fails the SBT screen. No longer the rule: DEV-19, D-79 and D-80 replaced it | See section 1.2: on 2026-12-23, a dose that cannot be converted does not pass the SBT screen |
+| DEV-16 | A return to the ventilator after a tracheostomy is a new episode | Nothing |
+
+Three technical entries have the same dates as their source: D-26 (when a drug counts as off), D-45 (an end of the ventilation that was not charted) and D-46 (the first weight order, which D-79 and D-80 extend).
+
+The PI also decided outside a meeting on 2026-12-30 and 2026-12-31. Section 2 marks these rows "PI": DEV-18 and DEV-19 (both also in section 1.2), DEV-27, D-49 and D-63.
+
+### 1.4 Still open
+
+| | Open point | Log or document |
+|---|---|---|
+| a | The infusion limit. The code carries a running dose for 12 hours. The meeting of 2026-12-23 proposed 6 hours, to be confirmed by a colleague. That answer has not come | DEV-18 |
+| b | Where the decisions dated 2026-12-15, 2026-12-18 and 2026-12-29 were made. No meeting was recorded on those dates | Section 1.3 |
+| c | Outcome models with the flowsheet trial as the exposure. They are not coded yet. They are the first item for the meeting with the statistician on 2027-01-06 | [changes-r.md](changes-r.md), section 1.0 |
+| d | Whether counts under 10 in the shared files must be hidden. The code shows them as they are | D-75; [changes-r.md](changes-r.md), question 27 |
+| e | A check of the median weight: the same doses treated as "not known", and a low and a high weight in place of the median. It will be added only if the counts at the sites are not small | D-80 |
+| f | How each site charts a T-piece: as a device, as a mode name or as the mode category Blow by | D-34, D-70 |
+
+## 2. Every clinical decision, with its evidence and its meeting
+
+One decision per row. "Meeting" names the recorded meeting, or "PI" with the date for a decision outside one. For a decision of 2027-01-01, section 1.1 says what it replaced.
+
+### Cohort and ventilation
+
+| Decision | Evidence | Meeting | Log |
+|---|---|---|---|
+| An intubation needs 15 minutes on the ventilator, an extubation 30 minutes off it | Judgment | 2026-11-11 (30 minutes), 2026-12-23 (15 and 30) | YAML: `imv.intubation_stable_min`, `imv.extubation_stable_min` |
+| The first ventilation must last 6 hours, with 6 hours in one ICU stay | Judgment. Trials asked for 24 hours (Burns 2024, PMID 39382222) | 2026-12-23 | DEV-06, DEV-11 |
+| The extubation must be in an ICU. The intubation can be anywhere | Judgment | 2026-12-23 | DEV-11 |
+| A tracheostomy or trach collar in the first 24 hours of the admission excludes the patient | A tracheostomy is continued ventilation (Yehya 2019, PMID 31034248). 24 hours: judgment | 2026-11-18 | DEV-24; YAML: `cohort.trach_exclusion_hours` |
+| Only the first ventilation is followed. VFD-28 and the ICU stay cover the whole stay | Judgment | 2026-12-23 | DEV-04, DEV-05 |
+| A ventilator day runs from 05:00 to 05:00, so an extubation at 03:00 belongs to the day before | King 2026, PMID 42427835 | 2026-12-23 | DEV-21 |
+
+### The night and the screen
+
+| Decision | Evidence | Meeting | Log |
+|---|---|---|---|
+| The night is 22:00 to 05:00, and a trial can start from 04:00 | The screen is done before morning rounds (King 2026, PMID 42427835; Burns 2019, PMID 31604480). The hours: judgment | 2026-11-11 and 2026-11-18 (to 06:00), 2026-12-02 (to 05:00) | DEV-01 |
+| Six eligible hours in a row, for SAT and SBT. A break restarts the clock | Judgment. No trial or guideline sets a night rule (Ely 1996, PMID 8948561; Girard 2008, PMID 18191684) | 2026-12-02 (six hours). In a row: rules document, rule 9, and PI, 2027-01-01. Differs from the notes of 2026-11-18: section 1.2 | D-81; YAML: `sat.eligibility_hours`, `sat.eligibility_in_a_row`, and the same two for `sbt` |
+| No paralytic, for SAT and SBT | Pham 2023, PMID 36693401 | 2026-11-18 | Analysis plan, P26 and P29 |
+| A paralytic without a charted stop makes the day "not known" | Judgment | PI, 2026-12-31 | DEV-27 |
+| A value never charted makes the day "not known", not eligible | Shinkins 2013, doi:10.1136/bmj.f2778 | Rules document, rule 11 | DEV-25 |
+| No exclusion for agitation, or after cardiac arrest | CLIF does not record them | 2026-11-18 | None |
+
+### SAT
+
+| Decision | Evidence | Meeting | Log |
+|---|---|---|---|
+| Eligible: on a continuous sedative or opioid in the night | Kress 2000, PMID 10816184 | 2026-12-02 | Analysis plan, P26 |
+| Primary SAT: all sedatives and opioids off for 30 minutes. Modified: opioids may run | Girard 2008, PMID 18191684. 30 minutes: judgment | 2026-11-18, 2026-12-02 | Analysis plan, P27 |
+| Ketamine is a sedative that must stop. Dexmedetomidine may keep running, and alone it does not make a day eligible | Ketamine: King 2026, PMID 42427835. Dexmedetomidine: judgment; some protocols let it run (Boncyk 2024, doi:10.1136/bmjopen-2024-086946) | 2026-12-23. PI, 2027-01-01, for dexmedetomidine | DEV-17 (ketamine), D-78 (dexmedetomidine); YAML: `sat.may_keep_running` |
+| A dose is carried 12 hours without a newer entry | Judgment | PI, 2026-12-30. Differs from 2026-12-23: section 1.2 | DEV-18; YAML: `medications.carry_hours` |
+| No RASS in the definition. Awake is a RASS of 0 or higher within 4 hours, as a description only | Sessler 2002, PMID 12421743; the 4 hours of the ABC trial (Alkhateeb, PMID 37981753) | 2026-11-18, 2026-12-02 | DEV-28 |
+
+### SBT
+
+| Decision | Evidence | Meeting | Log |
+|---|---|---|---|
+| Screen: FiO2 of 0.5 or less, SpO2 of 88% or more | ABC trial: Girard 2008, PMID 18191684 | Analysis plan | Analysis plan, P28 |
+| Screen: PEEP of 8 or less | Judgment. An EHR phenotype used 7.5 (King 2026, PMID 42427835) | 2026-11-18 | Analysis plan, P28. The sensitivity S11 uses 5 (D-72) |
+| Screen: APRV never passes the PEEP limit. In the mode category Other, eligibility is "not known" | In APRV the low pressure is not a PEEP: Jain 2016, PMID 27207149 | PI, 2027-01-01 | D-71; YAML: `sbt.modes_without_peep`, `sbt.unreadable_modes` |
+| Screen: norepinephrine equivalents of 0.2 mcg/kg/min or less | Pham 2023, PMID 36693401. Conversion: Goradia 2021, PMID 33220576 | Analysis plan | Analysis plan, P28 |
+| The weight for a vasopressor dose charted without /kg: the latest weight at or before the dose; else the first later weight of the same hospitalization; else the latest weight of an earlier hospitalization; else the first weight of a later one. A weight of any age is used | Judgment: the patient's own weight is closer than none | 2026-12-30 (any weight of the stay). PI, 2027-01-01. Differs from the meeting: section 1.2 | D-79, which extends D-46; YAML: `medications.weight_fallbacks` |
+| A patient without any weight gets the median weight of the site, of the same sex where sex is charted. The dose is converted and counted | Judgment. One value for a missing one hides its uncertainty (Austin 2021, PMID 33276049) | 2026-12-30 (two options to test). PI, 2027-01-01. The statistician's test is still due | D-80; YAML: `medications.impute_missing_weight` |
+| A vasopressor dose whose unit cannot be read makes the day "not known" | Shinkins 2013, doi:10.1136/bmj.f2778 | PI, 2026-12-30. Differs from 2026-12-23: section 1.2 | DEV-19 |
+| A trial is pressure support of 8 or less with PEEP of 8 or less, CPAP, or a T-piece | Boles 2007, PMID 17470624; Subirà 2019, PMID 31184740 | 2026-11-18 | Analysis plan, P31 |
+| The mode category Blow by on a ventilator is a T-piece | CLIF 2.1 records a T-piece this way. No paper | PI, 2027-01-01 | D-70; YAML: `sbt.t_piece_modes` |
+| A trial is a step down from full support. A patient already on trial settings when the hours are reached has no trial that day | Judgment | 2026-11-11, 2026-12-23 | DEV-22 |
+| Full support: a controlled mode, volume support, APRV, pressure support above 8, or the pressure support mode with a PEEP above 8. AVAPS is not full support | Modes: King 2026, PMID 42427835. Volume support and AVAPS: judgment | 2026-11-18 and 2026-12-02 (a controlled mode, or pressure support above 8). PI, 2027-01-01, for the rest: section 1.2 | D-69; YAML: `sbt.controlled_modes` |
+| Full support must have run 60 minutes without a break before the step, and for 60 minutes of the night | By analogy: Fernandez 2017, PMID 28936675 | 2026-12-23 | DEV-13, DEV-20 |
+| The trial lasts 2 minutes (primary), 5 or 30 | Esteban 1999, PMID 9927366. 2 and 5 minutes: judgment | Differs from 2026-11-18: section 1.2 | Rules document, rule 5; YAML: `sbt.delivery_min_primary` |
+
+### Outcomes
+
+| Decision | Evidence | Meeting | Log |
+|---|---|---|---|
+| VFD-28 counts from the last liberation, needs 48 hours off the ventilator, and is 0 after a death by day 28. A death after day 28 keeps the days | Yehya 2019, PMID 31034248; Schoenfeld 2002, PMID 12163791 | 2026-12-30 | DEV-15 |
+| A discharge to hospice counts as a death for 28-day survival, VFD-28 and the mortality of Analysis 5 | Kozar 2014, PMID 24553529; Prescott 2025, PMID 40202753; Law 2026, PMID 41849433 | 2026-12-02 | DEV-23 |
+| The death comes from two sources, the discharge and the death record | Curtis 2018, PMID 29756355 | PI, 2026-12-30 | D-49 |
+| Analysis 3 counts the first extubation in the study hospital within 28 days, unless death or a discharge to hospice follows within 48 hours | Boles 2007, PMID 17470624; Torrini 2021, PMID 34782003. The 48 hours to hospice: judgment | PI, 2027-01-01. Differs from the rules document: section 1.2 | D-73; YAML: `first_extubation.cancel_hours` |
+| In Analysis 3 an ending that makes the extubation impossible is a competing event, not censoring: death on the ventilator, a discharge to hospice on the ventilator, an extubation that does not count, a tracheostomy, leaving the hospital on the ventilator | Andersen 2012, PMID 22253319; Austin 2016, PMID 26858290; Yehya 2019, PMID 31034248 | PI, 2027-01-01 | D-73 |
+| Step 05 decides once how the first ventilation ended. An extubation that does not count is an event at the time of the extubation | None needed | PI, 2027-01-01 | D-77 |
+| Agreement with the flowsheet uses only hospital-years in which at least 10% of hospitalizations have the trial charted. Sites without a flowsheet stay in the other analyses | Verification bias: Begg 1983, PMID 6871349. 10%: judgment | 2026-11-11 | D-61 |
+| What happened before a patient was first eligible is counted, and nobody is excluded for it | None needed | 2026-11-11 | D-68 |
+
+### Sensitivity analyses, checks and counts
+
+There are 12 sensitivity definitions of the trials, S1 to S12. [outcomes.md](outcomes.md) has the column of each. S1 to S7 and S9 to S12 run in Analyses 2 to 5. S8 has a rate and no model.
+
+| Decision | Evidence | Meeting | Log |
+|---|---|---|---|
+| S1: the modified SAT, in which opioids may run | Set by the analysis plan | Analysis plan | Analysis plan, P27 |
+| S2: an SBT of 5 minutes | Set by the analysis plan | Analysis plan | YAML: `sbt.delivery_min_sensitivity` |
+| S3: dexmedetomidine must stop like every other sedative, and alone it makes a day eligible | The trials that showed a benefit stopped every sedative (Kress 2000, PMID 10816184; Girard 2008, PMID 18191684) | PI, 2027-01-01. Until then S3 was the reverse, from the rules document | D-57, D-78 |
+| S4: an SBT of 30 minutes | Esteban 1999, PMID 9927366 | Rules document | D-57 |
+| S5: 5 hours of eligibility in place of 6, for both trials | None cited | Rules document | D-57; DEV-09, withdrawn |
+| S6: the modified SAT on days with a sedative running in the night | None cited | Rules document | D-57 |
+| S7: a setting that was never charted passes, as in the analysis plan | None cited | Rules document, rule 11 | D-57, DEV-25 |
+| S8: an extubation within 30 minutes after the stop counts as an SAT. A rate only, no model | An exposure must not contain later information: Hernán 2016, PMID 27237061 | Rules document. PI, 2027-01-01, for "no model" | D-57, D-76 |
+| S9: a paralytic without a charted stop counts as off 24 hours after its last entry | Judgment: no study gives a limit | PI, 2026-12-31 | D-63 |
+| S10: a trial needs a PEEP of 5 or less, on the eligible days of the main rule | Trials used a PEEP of 5 or less: Burns 2024, PMID 39382222 | 2026-11-18 (one sensitivity at 5). PI, 2027-01-01 | D-72, which replaces D-67 |
+| S11: the night needs a PEEP of 5 or less, with the trial of the main rule | As S10 | 2026-11-18 (one sensitivity at 5). PI, 2027-01-01 | D-72, which replaces D-67 |
+| S12: the six eligible hours of the night are added up, for both trials. Two tables count the days that differ from the main rule | Maslove 2016, PMID 27509387; Macedo 2010, PMID 20562094 | PI, 2027-01-01 | D-82; count tables `sat_eligibility_hours_<site>.csv`, `sbt_eligibility_hours_<site>.csv` |
+| Four checks of the outcome of Analysis 3: every extubation counts; death or hospice within 7 days; hospice never counts; a transfer on the ventilator ends the follow-up | 7 days: Pham 2023, PMID 36693401 | PI, 2027-01-01 | D-74 |
+| Counts of what each rule of 2027-01-01 moves, and a table of reintubation after the first extubation. No model | Esteban 1999, PMID 9927366; Boles 2007, PMID 17470624 | PI, 2027-01-01 | D-75 |
+| The 28-day outcomes and the mortality of Analysis 5 are also given with deaths only, without hospice | None cited | Rules document, rule 10 | DEV-23, D-57 |
+
+## 3. For the data scientist: review of the Python code
+
+**What changed on 2027-01-01.** [changes-python.md](changes-python.md), part C, has one entry for each change (C1 to C11), with the function and its test.
+
+| Check | Where |
+|---|---|
+| The row rules for the SBT: full support, low support, T-piece, "not known" (D-69 to D-71) | `code/helper/sbt.py`: `full_support`, `low_support`, `on_t_piece_mode`, `respiratory_stable`, `support_unknown`. Tests: `tests/test_sbt.py` |
+| The two PEEP sensitivities, and the counts of what each rule moves (D-72, D-75) | `sbt.py`: `sensitivities`, `stricter_trial`, `rule_flags` |
+| Dexmedetomidine may keep running, and the sensitivity `dex_off` (D-78) | `code/helper/sat.py`: `drugs_of`, `sensitivities`. Setting: `sat.may_keep_running`. Tests: `tests/test_sat.py` |
+| The weight for a vasopressor dose, and the median weight (D-79, D-80) | `code/helper/cohort_tables.py`: `stand_in_weights`, `name_stand_in_weights`, `conversion_counts`. Settings: `medications.weight_fallbacks`, `medications.impute_missing_weight`. Tests: `tests/test_cohort.py` |
+| Six hours in a row, and the sensitivity `added_up`, S12 (D-81, D-82) | `code/helper/trials.py`: `held_in_night`, `night_eligibility`. `sat.py` and `sbt.py`: `sensitivities`. `code/helper/reports.py`: `eligibility_switches`. Settings: `sat.eligibility_in_a_row`, `sbt.eligibility_in_a_row`; the run stops when one is `false`. Tests: `tests/test_sat.py`, `tests/test_sbt.py`, `tests/test_analysis_files.py` |
+| How the first ventilation ended, and its four checks (D-73, D-74, D-77) | `code/helper/first_extubation.py`. Tests: `tests/test_first_extubation.py` |
+| The search for stretches of time no longer sorts: the wide table must be sorted by hospitalization and time | `trials.py`: `spells`. Steps 03 and 04 sort once after reading |
+| New columns of File 2 for R | `A3_ending`, `A3_event`, `A3_time`, `A3_extubation_cancelled`, and the last three for each check. For S12: `SAT_prop_final_primary_added_up`, `SBT_prop_final_2min_added_up` |
+| New columns of File 1 for S12 | `SAT_eligible_added_up`, `SAT_elig_unknown_added_up`, `SAT_delivered_primary_added_up`, `SBT_eligible_added_up`, `SBT_elig_unknown_added_up`, `SBT_delivered_2min_added_up` |
+
+**Run the tests:** `uv run --locked pytest`, then the whole pipeline on synthetic data, as the README describes. CI runs the tests on Linux, macOS and Windows.
+
+**Please confirm on site data, as counts only:**
+
+1. `sbt_rule_counts_<site>.csv`: how many days the mode category Other makes "not known", and how many trials come only from Blow by.
+2. `a3_endings_<site>.csv`: how many patients left on the ventilator with no tracheostomy charted. A large number means the site does not chart the tracheostomy.
+3. Whether the site's mode names for a T-piece are in `sbt.t_piece_names` of the YAML.
+4. `dose_conversion_counts_<site>.csv`: the two new columns `n_rows_median_weight` and `n_hospitalizations_median_weight`. They count the doses converted with the median weight, and their hospitalizations. When they are not small, the check of section 1.4, point e, is needed.
+5. `sat_eligibility_hours_<site>.csv` and `sbt_eligibility_hours_<site>.csv`: ventilator days by `eligible_in_a_row`, `eligible_added_up` and `reason_in_a_row`. They show how many days the choice between the two rules moves.
+
+## 4. For the statistician: review of the R code
+
+[changes-r.md](changes-r.md) is the full record. For this round:
+
+| Read | For |
+|---|---|
+| Section 1.0 | The first item for the meeting of 2027-01-06: the outcome models with the flowsheet trial, which the aim of the paper needs. Not coded |
+| Section 2.2 | The outcome of Analysis 3: what the three models now count |
+| Section 2.6 | Analysis 2: the lines 2S7 to 2S18 for the other definitions of the trials. 2S17 and 2S18 are the SAT and the SBT with the hours added up (S12) |
+| Section 2.9 | The decisions of 2027-01-01, the four checks, the new files, and three questions for you |
+| Section 5.1 | The 12 definitions S1 to S12. S3 is now "dexmedetomidine must stop". S8 has no model. S10 and S11 replace one PEEP sensitivity. S12 is new |
+
+**What changed in the R files**
+
+- `code/helper/plan.R`: `episode_events()` and `day_events()` read the events that step 05 decides. The third level of `event_fg` is `competing`. `A3_CHECKS` names the four checks.
+- `code/helper/plan.R`: `DAY_ALTERNATIVES` holds the 11 definitions with a model, S1 to S7 and S9 to S12. `S3_dex_off_SAT` and `S12_hours_added_up` are new names. `UNKNOWN_DAYS` gives S12 its own days with an eligibility that is not known.
+- `code/ABTRISE_02_criterion_c.R`: the lines 2S15 to 2S18 of Analysis 2. 2S17 and 2S18 are S12 for the SAT and the SBT.
+- `code/ABTRISE_345_outcomes_c.R`: section 3.C fits the three models for each check.
+- `code/helper/models.R`: the number of processes follows from the machine's cores and memory.
+- `code/helper/imputation.R`: the predictors use the new names (`ended_today`, `hazard_competing`).
+- Each helper says why its methods were chosen, with PubMed IDs.
+
+**Still due from you:** the test of the two options for a patient without any weight, an imputed weight or a minimum dose (D-80), and your answer on small counts in shared files (question 27).
+
+**The coordinating center** must read `2027-01-01-rules-7` as the version, and `competing` in the cumulative incidence files.
+
+## 5. For a site that runs the code
+
+- Use a fresh clone and run from step 01. Files of an earlier version are refused. The version is `2027-01-01-rules-7`.
+- The first files to look at are named in the README, and in section 3 above.
+- New count tables of 2027-01-01, all in `output_to_share/`:
+  - `dose_conversion_counts_<site>.csv` has two new columns, `n_rows_median_weight` and `n_hospitalizations_median_weight`: the doses converted with the median weight of the site (D-80).
+  - `sat_standard/sat_eligibility_hours_<site>.csv` and `sbt_both_stabilities/sbt_eligibility_hours_<site>.csv`: ventilator days that are eligible with the six hours in a row, with the six hours added up, or with both (D-82).
+  - `sbt_both_stabilities/sbt_rule_counts_<site>.csv`, `a3_endings_<site>.csv`, `a3_death_records_<site>.csv`, `a3_trials_followed_<site>.csv` and `a3_reintubation_<site>.csv` (D-75).
+- Please tell the PI how your site charts a T-piece: as a device, as a mode name or as the mode category Blow by (section 1.4, point f).
+- Share counts only, and review small counts before sharing: the code does not hide them. Do not put results of a site in this repository, an issue or a pull request.

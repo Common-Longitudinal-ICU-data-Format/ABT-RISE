@@ -3,6 +3,17 @@
 # None of these replaces a model of the plan. ABTRISE_345_outcomes_c.R calls them in
 # section 4.7. tests/test_outcomes.R checks them on synthetic data.
 #
+# Why, with sources (PMID):
+#   - Landmark. A proportion of days with a trial is known only after the follow-up has begun, so patients who
+#     are ventilated longer look more treated: immortal time (Hernan 2016, PMID 27237061; Jones 2016, PMID 27546771).
+#     Counting the exposure up to a landmark and starting the follow-up there removes it, at a cost in power
+#     (Dafni 2011, PMID 21586725; Mi 2016, PMID 27350312).
+#   - Ventilator-free days are counted from the last liberation, need 48 hours off the ventilator and are 0 after
+#     a death by day 28 (Yehya 2019, PMID 31034248; Schoenfeld 2002, PMID 12163791).
+#   - A discharge to hospice counts with the deaths: it tracks 30-day mortality better than in-hospital death
+#     alone (Prescott 2025, PMID 40202753; Law 2024, PMID 38819826; Kozar 2014, PMID 24553529).
+#   - The daily states on and off the ventilator follow the Aalen-Johansen estimate (Hajage 2025, PMID 40315144).
+#
 # File 2 columns used here (step 05):
 #   <exposure>_28d, <exposure>_landmark   delivery counted over the whole VFD period,
 #                                         or up to landmark_hours after intubation

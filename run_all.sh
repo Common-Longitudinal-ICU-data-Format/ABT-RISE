@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ABT-RISE pipeline runner (macOS/Linux)
 #
-# Runs 5 Python steps then the R orchestrator. Tees everything to
+# Runs 6 Python steps then the R orchestrator. Tees everything to
 # run_log_YYYYMMDD_HHMM.log at the repo root. Skips R gracefully and
 # prints RStudio fallback instructions if Rscript is not on PATH.
 #
@@ -59,7 +59,7 @@ echo
 FAILED=0
 PASSED=0
 STEP=0
-TOTAL=6
+TOTAL=7
 
 RED=$'\033[1;31m'
 RESET=$'\033[0m'
@@ -86,6 +86,7 @@ run_step() {
 
 run_step "01 Cohort"             uv run python code/01_cohort.py
 run_step "02 Wide dataset"       uv run python code/02_wide_dataset.py
+run_step "02b SOFA"              uv run python code/02b_sofa.py
 run_step "03 SAT"                uv run python code/03_sat.py
 run_step "04 SBT"                uv run python code/04_sbt_both.py
 run_step "05 Analysis dataset"   uv run python code/05_analysis_dataset.py

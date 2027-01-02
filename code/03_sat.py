@@ -19,32 +19,27 @@ def _():
     import polars as pl
 
     from helper import cohort as cohort_rules
-    from helper import consort, reports, trials, versions
+    from helper import consort, reports, sofa, trials, versions
     from helper import sat as rules
-    from helper.localtime import instant
     from helper.params import ROOT, load_params, load_site_config
-    from helper.sofa import BATCH_SIZE, worst_sofa
 
     P, cfg = load_params(), load_site_config()
     SITE, PHI, SHARE = cfg["site_name"], ROOT / "output_phi", ROOT / "output_to_share"
     (SHARE / "sat_standard").mkdir(parents=True, exist_ok=True)
     return (
-        BATCH_SIZE,
         P,
         PHI,
         SHARE,
         SITE,
-        cfg,
         cohort_rules,
         consort,
-        instant,
         json,
         pl,
         reports,
         rules,
+        sofa,
         trials,
         versions,
-        worst_sofa,
     )
 
 
@@ -63,7 +58,8 @@ def _(P, PHI, pl, versions):
         PHI / "wide_dataset.parquet",
         columns=["hospitalization_id", "recorded_dttm", "icu_day", "device_category", "max_paralytics", "nee", "rass",
                  "gcs_total", "fio2_set", "peep_set", "nee_unconverted", "expiry_row"]
-        + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics"))
+        + P("medications.sedatives") + P("medications.opioids") + P("medications.paralytics")
+    ).sort("hospitalization_id", "recorded_dttm")   # the rules need this order
     assessments = pl.read_parquet(
         PHI / "assessments_cohort.parquet",
         columns=["hospitalization_id", "recorded_dttm", "assessment_category", "numerical_value", "categorical_value"])
@@ -99,15 +95,9 @@ def _(P, assessments, cohort, eligible, icu_days, pl, rules, trials, wide):
 
 
 @app.cell
-def _(BATCH_SIZE, P, PHI, cfg, instant, pl, sat, trials, versions, wide, worst_sofa):
-    # Prior calendar day (P35-P41): SOFA from clifpy, the rest from the wide table
-    _midnight = pl.col("icu_day_date").cast(pl.Datetime("us"))
-    _tz = cfg["timezone"]
-    _sofa = worst_sofa(
-        sat.select("hospitalization_id", "hosp_id_icu_day", instant(_midnight, _tz).alias("start_dttm"),
-                   instant(_midnight + pl.duration(days=1), _tz).alias("end_dttm")),
-        "hosp_id_icu_day", str(PHI / "clif_cohort"), _tz, cfg.get("sofa_batch_size", BATCH_SIZE),
-    )
+def _(P, PHI, pl, sat, sofa, trials, versions, wide):
+    # Prior calendar day (P35-P41): SOFA from step 02b, the rest from the wide table
+    _sofa = sofa.read_sofa(PHI / sofa.DAYS_FILE, sat["hosp_id_icu_day"], P)
     _sofa_prior = (
         sat.select("hospitalization_id", "hosp_id_icu_day", "icu_day")
         .join(_sofa.select("hosp_id_icu_day", pl.col("sofa_total").alias("sofa_prior")), on="hosp_id_icu_day")
@@ -151,6 +141,9 @@ def _(P, SHARE, SITE, cohort, cohort_rules, consort, json, pl, reports, rules, s
 
     _rates = reports.hospital_rates(sat_days, cohort, _flags + ["sat_ground_truth"], SITE)
     _rates.write_csv(SHARE / "sat_standard" / f"sat_stats_{SITE}.csv")
+    # Days that are eligible with the hours added up and not with the hours in a row, and the reverse (D-82)
+    _switches = reports.eligibility_switches(sat_days, "SAT", SITE)
+    _switches.write_csv(SHARE / "sat_standard" / f"sat_eligibility_hours_{SITE}.csv")
     with pl.Config(tbl_rows=60, tbl_cols=12, fmt_str_lengths=50):
         print(_table)
         print(_rates)

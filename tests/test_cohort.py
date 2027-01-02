@@ -2,6 +2,7 @@
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import clifpy
 import polars as pl
 import pytest
 
@@ -260,7 +261,8 @@ def test_going_back_on_the_ventilator_counts_also_after_a_tracheostomy(after, co
     ({"now": [(-30, 50.0), (-2, 80.0), (3, 90.0)], "before": [(-900, 40.0)]}, "asof", 0.1),           # latest before the dose
     ({"now": [(3, 100.0), (9, 50.0)], "before": [(-900, 40.0)]}, "same_hosp_earliest", 0.08),         # charted after the dose
     ({"now": [], "before": [(-2000, 50.0), (-900, 40.0)]}, "prior_hosp_latest", 0.2),                 # earlier stay, latest one
-    ({"now": [], "before": [(-24 * 366, 40.0)]}, None, None),                                         # more than a year old
+    ({"now": [], "before": [(-24 * 366, 40.0)], "after": [(900, 80.0)]}, "prior_hosp_latest", 0.2),   # of any age (D-79)
+    ({"now": [], "before": [], "after": [(900, 80.0), (950, 160.0)]}, "later_hosp_earliest", 0.1),    # only a later stay (D-79)
     ({"now": [], "before": []}, None, None),
 ])
 def test_weight_for_the_dose_conversion(weights, source, dose):
@@ -274,17 +276,46 @@ def test_weight_for_the_dose_conversion(weights, source, dose):
                    "med_dose_unit": "mcg/min"}], "admin_dttm")
     stays = frame([{"hospitalization_id": "now", "patient_id": "P1", "admission_dttm": t(18)},
                    {"hospitalization_id": "before", "patient_id": "P1", "admission_dttm": t(1) - timedelta(days=400)},
+                   {"hospitalization_id": "after", "patient_id": "P1", "admission_dttm": t(18) + timedelta(days=30)},
                    {"hospitalization_id": "someone else", "patient_id": "P2", "admission_dttm": t(1)}], "admission_dttm")
     out, _ = convert_dose_units_by_med_category(
         med_df=meds, vitals_df=frame(rows, "recorded_dttm"), preferred_units={"norepinephrine": "mcg/kg/min"},
-        weight_fallbacks=tuple(P("medications.weight_fallbacks")), hospitalization_df=stays,
-        weight_max_staleness_days=P("medications.weight_max_age_days"), override=True)
+        weight_fallbacks=tuple(P("medications.weight_fallbacks")), hospitalization_df=stays, override=True)
     row = out.row(0, named=True)
     assert row["_weight_source"] == source
     if source:
         assert row["_convert_status"] == "success" and row["med_dose_converted"] == pytest.approx(dose)
     else:
         assert row["_convert_status"] != "success"
+
+
+def test_a_patient_without_any_weight_gets_the_median_weight_of_the_cohort():
+    """D-80: of the same sex, from the first weight of each hospitalization. The dose is converted and the row says so."""
+    from clifpy.utils.unit_converter import convert_dose_units_by_med_category
+
+    from helper.cohort_tables import STAND_IN, conversion_counts, name_stand_in_weights, stand_in_weights
+    people = [("W1", "Female", [60.0, 65.0]), ("W2", "Female", [70.0]), ("W3", "Female", [100.0]), ("M1", "Male", [90.0]),
+              ("W0", "Female", []), ("M0", "Male", []), ("X0", None, []), ("old", "Male", []), ("elsewhere", "Male", [40.0])]
+    stays = frame([{"hospitalization_id": h, "patient_id": "the same man" if h in ("old", "elsewhere") else h,
+                    "admission_dttm": t(2), "sex_category": sex} for h, sex, _ in people], "admission_dttm")
+    weights = frame([{"hospitalization_id": h, "recorded_dttm": t(3, hour), "vital_category": "weight_kg", "vital_value": kg}
+                     for h, _, charted in people for hour, kg in enumerate(charted)], "recorded_dttm")
+    cohort_ids = [h for h, _, _ in people if h != "elsewhere"]
+
+    stand_ins = stand_in_weights(weights, stays, cohort_ids, P)
+    assert dict(stand_ins.select("hospitalization_id", "vital_value").iter_rows()) == {"W0": 70.0, "M0": 90.0, "X0": 80.0}
+    assert stand_in_weights(weights, stays, cohort_ids, P.replace(medications__impute_missing_weight=False)).is_empty()
+
+    meds = frame([{"hospitalization_id": h, "admin_dttm": t(4), "med_category": "norepinephrine", "med_dose": 9.0,
+                   "med_dose_unit": "mcg/min"} for h in ("M0", "M1")], "admin_dttm")
+    converted, _ = convert_dose_units_by_med_category(
+        med_df=meds, vitals_df=pl.concat([weights, stand_ins]), preferred_units={"norepinephrine": "mcg/kg/min"},
+        weight_fallbacks=tuple(P("medications.weight_fallbacks")), hospitalization_df=stays, override=True)
+    rows = {r["hospitalization_id"]: r for r in name_stand_in_weights(converted, stand_ins).iter_rows(named=True)}
+    assert rows["M0"]["_weight_source"] == STAND_IN and rows["M0"]["med_dose_converted"] == pytest.approx(0.1)
+    assert rows["M1"]["_weight_source"] == "asof"
+    counts = conversion_counts(name_stand_in_weights(converted, stand_ins)).row(0, named=True)
+    assert counts["n_rows"] == 2 and counts["n_rows_median_weight"] == 1 and counts["n_hospitalizations_median_weight"] == 1
 
 
 def test_medication_units_lists_every_incoming_unit():
@@ -339,3 +370,19 @@ def test_a_summer_night_is_the_same_on_shifted_dates(intubated, status_of_day):
         assert [(x.hour, x.minute) for x in local["night_start"]] == [(22, 0)] * days.height
         seen.append(days.select("icu_day", "day_status", "vent_day", pl.col("icu_day_date").dt.strftime("%m-%d")))
     assert seen[0].equals(seen[1])
+
+
+# -- impossible values (V6) --------------------------------------------------------
+def test_impossible_values_become_blank_and_the_limits_themselves_stay(tmp_path):
+    """Step 01 calls clifpy for this. Blank means not known: NaN would compare as a very high value in the SBT rules."""
+    assert set(P("cleaning.clifpy_outlier_tables")) == {"respiratory_support", "vitals"}
+    charted = {"fio2_set": [0.21, 1.0, 0.2, 40.0], "peep_set": [0.0, 30.0, -1.0, 50.0], "pressure_support_set": [0.0, 50.0, 8.0, 80.0]}
+    vital = {"vital_category": ["spo2", "spo2", "spo2", "map"], "vital_value": [50.0, 100.0, 140.0, 900.0]}
+    rows = {"hospitalization_id": ["H1"] * 4, "recorded_dttm": [t(1, h) for h in range(4)]}
+    kept = {}
+    for table, values in ((clifpy.RespiratorySupport, charted), (clifpy.Vitals, vital)):
+        loaded = table(data=pl.DataFrame({**rows, **values}), output_directory=str(tmp_path))
+        clifpy.apply_outlier_handling(loaded)
+        kept.update(loaded.data.select(*values).to_dict(as_series=False))
+    assert kept["fio2_set"] == [0.21, 1.0, None, None] and kept["peep_set"] == [0.0, 30.0, None, None]
+    assert kept["pressure_support_set"] == [0.0, 50.0, 8.0, None] and kept["vital_value"] == [50.0, 100.0, None, None]

@@ -43,6 +43,13 @@
 #     minimum 3 hospitals with flowsheet data required
 #   - Caterpillar plot (main figure) + funnel plot (supplemental)
 #
+# WHY, WITH SOURCES (PMID; code/helper/models.R has those of the models):
+#   Hospitals are compared for one reference patient, so that a hospital with sicker patients is not
+#   judged by them (Shahian 2008, PMID 18391106). The funnel widens for small hospitals, whose rates vary
+#   by chance (Spiegelhalter 2005, PMID 15568194). Agreement of the two rates per hospital is measured with
+#   the concordance correlation (Lin 1989, PMID 2720055) and the limits of agreement (Bland 1986, PMID 2868172):
+#   a plain correlation would be high even if one rate were always twice the other.
+#
 # COORDINATING CENTER: Rush
 # =============================================================================
 

@@ -17,8 +17,12 @@
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
 #   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
-#     2S7 to 2S12 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
+#     2S7 to 2S18 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
 #   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
+#
+# WHY, WITH SOURCES (PMID): code/helper/agreement.R. The flowsheet is the reference because it is what a
+#   nurse charted at the bedside. It is not a gold standard: trials are often done and not charted, and an
+#   earlier EHR phenotype used chart review as its reference (King 2026, PMID 42427835).
 #
 # COORDINATING CENTER: Rush
 # =============================================================================
@@ -73,62 +77,12 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   cat("  Cluster unit: hospitalization_id (= IMV episode)\n\n")
   
   # --- Helper: compute all 8 metrics from a 2x2 table -----------------------
-  # reference = flowsheet (rows), index = algorithm (cols)
-  # Returns named numeric vector; NA with note for undefined MCC
-  
+  # reference = flowsheet, index = algorithm. Only complete pairs are used.
+  # The metrics themselves are in code/helper/agreement.R.
   compute_a2_metrics <- function(ref, idx) {
-    # ref and idx are integer vectors of 0/1
-    # Only complete pairs used
     keep  <- !is.na(ref) & !is.na(idx)
-    ref   <- ref[keep]
-    idx   <- idx[keep]
-    n     <- length(ref)
-    if (n == 0L) {
-      return(c(sensitivity = NA_real_, specificity = NA_real_,
-               PPV = NA_real_, NPV = NA_real_, accuracy = NA_real_,
-               F1 = NA_real_, MCC = NA_real_, kappa = NA_real_,
-               TP = 0L, TN = 0L, FP = 0L, FN = 0L, n_pairs = 0L))
-    }
-    
-    TP <- sum(ref == 1L & idx == 1L)
-    TN <- sum(ref == 0L & idx == 0L)
-    FP <- sum(ref == 0L & idx == 1L)
-    FN <- sum(ref == 1L & idx == 0L)
-    
-    sens     <- if ((TP + FN) > 0) TP / (TP + FN) else NA_real_
-    spec     <- if ((TN + FP) > 0) TN / (TN + FP) else NA_real_
-    ppv      <- if ((TP + FP) > 0) TP / (TP + FP) else NA_real_
-    npv      <- if ((TN + FN) > 0) TN / (TN + FN) else NA_real_
-    acc      <- (TP + TN) / n
-    f1       <- if ((2*TP + FP + FN) > 0)
-      (2 * TP) / (2*TP + FP + FN) else NA_real_
-    
-    
-    TP_n <- as.numeric(TP); TN_n <- as.numeric(TN)
-    FP_n <- as.numeric(FP); FN_n <- as.numeric(FN)
-    mcc_denom <- sqrt((TP_n+FP_n) * (TP_n+FN_n) * (TN_n+FP_n) * (TN_n+FN_n))
-    mcc       <- if (is.finite(mcc_denom) && mcc_denom > 0)
-      (TP_n*TN_n - FP_n*FN_n) / mcc_denom else NA_real_
-    
-    # Cohen's kappa
-    p_obs     <- (TP + TN) / n
-    p_yes_ref <- (TP + FN) / n
-    p_yes_idx <- (TP + FP) / n
-    p_no_ref  <- (TN + FP) / n
-    p_no_idx  <- (TN + FN) / n
-    p_chance  <- p_yes_ref * p_yes_idx + p_no_ref * p_no_idx
-    kappa     <- if ((1 - p_chance) > 0)
-      (p_obs - p_chance) / (1 - p_chance) else NA_real_
-    
-    c(sensitivity = sens,
-      specificity  = spec,
-      PPV          = ppv,
-      NPV          = npv,
-      accuracy     = acc,
-      F1           = f1,
-      MCC          = mcc,
-      kappa        = kappa,
-      TP = TP, TN = TN, FP = FP, FN = FN, n_pairs = n)
+    cells <- colSums(day_cells(ref[keep], idx[keep]))
+    c(agreement_metrics(rbind(cells))[1, ], cells, n_pairs = sum(keep))
   }
   
   # --- Helper: BCa bootstrap CI for a metric vector -------------------------
@@ -258,56 +212,14 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     
     # --- BCa Bootstrap ------------------------------------------------------
     
-    # Strategy: build a list where each element is the integer row indices
-    # for one hospitalization - much faster than map_dfr. Each rep samples IDs, retrieves row indices
-    # via list lookup, concatenates, and slices ref/idx vectors directly.
-    
-    hosp_ids   <- unique(df_a2$hospitalization_id)
-    n_hosp_b   <- length(hosp_ids)
-    
-    # Build row-index lookup list (one entry per unique hospitalization)
-    hosp_row_idx <- split(seq_len(nrow(df_a2)), df_a2$hospitalization_id)
-    # Pre-extract ref/idx as plain vectors for fast indexing
-    ref_vec <- df_a2$ref
-    idx_vec <- df_a2$idx
-    cat("    Running BCa bootstrap (B =", B_BOOTSTRAP, ")...\n")
+    # A metric needs only the four counts of its 2x2 table. So the days of each hospitalization are counted once,
+    # and each replicate adds up the counts of the sampled hospitalizations (code/helper/agreement.R).
+    # Reading all days again for each replicate gives the same numbers, but takes hours at a large site.
+    hosp_cells <- hospitalization_cells(df_a2$ref, df_a2$idx, df_a2$hospitalization_id)
+    cat("    Running BCa bootstrap (B =", B_BOOTSTRAP, ") and jackknife (n =", n_hosp, "clusters)...\n")
     set.seed(20250402)  # reproducible; date-stamped
-    
-    boot_metrics <- matrix(NA_real_,
-                           nrow = B_BOOTSTRAP,
-                           ncol = length(metric_names),
-                           dimnames = list(NULL, metric_names))
-    
-    for (b in seq_len(B_BOOTSTRAP)) {
-      # Progress marker every 100 reps
-      if (b %% 100 == 0)
-        cat("    Bootstrap rep", b, "of", B_BOOTSTRAP, "\n")
-      
-      # Resample hospitalization IDs with replacement (cluster bootstrap)
-      sampled_ids <- sample(hosp_ids, size = n_hosp_b, replace = TRUE)
-      
-      # Expand to row indices: unlist preserves all days within each sampled
-      # hospitalization, including duplicates when a hosp is drawn >1 time
-      boot_rows <- unlist(hosp_row_idx[sampled_ids], use.names = FALSE)
-      
-      bm <- compute_a2_metrics(ref_vec[boot_rows], idx_vec[boot_rows])
-      for (m in metric_names) boot_metrics[b, m] <- bm[[m]]
-    }
-    
-    cat("    Bootstrap complete.\n")
-    
-    # --- Leave-one-cluster-out jackknife for BCa acceleration (a-hat) -------
-    cat("    Computing jackknife replicates for BCa a-hat (n =",
-        n_hosp_b, "clusters)...\n")
-    jack_metrics <- matrix(NA_real_, nrow = n_hosp_b,
-                           ncol = length(metric_names),
-                           dimnames = list(NULL, metric_names))
-    for (j in seq_len(n_hosp_b)) {
-      jack_rows <- unlist(hosp_row_idx[hosp_ids[-j]], use.names = FALSE)
-      jm <- compute_a2_metrics(ref_vec[jack_rows], idx_vec[jack_rows])
-      for (m in metric_names) jack_metrics[j, m] <- jm[[m]]
-    }
-    cat("    Jackknife complete.\n")
+    boot_metrics <- agreement_metrics(bootstrap_cells(hosp_cells, B_BOOTSTRAP))
+    jack_metrics <- agreement_metrics(jackknife_cells(hosp_cells))   # for the BCa acceleration (a-hat)
     
     # --- BCa CIs ------------------------------------------------------------
     ci_df <- bca_ci(boot_metrics, obs, metric_names, jack_mat = jack_metrics)
@@ -434,12 +346,20 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   
   # The other definitions, each on its own eligible days.
   OTHER_DEFINITIONS <- list(
-    `2S7_dex_ok_SAT`         = c("SAT", "SAT_delivered_dex_ok", "SAT_eligible_dex_ok"),
+    `2S7_dex_off_SAT`        = c("SAT", "SAT_delivered_dex_off", "SAT_eligible_dex_off"),
     `2S8_30min_SBT`          = c("SBT", "SBT_delivered_30min", "SBT_eligible"),
     `2S9_5h_eligible_SAT`    = c("SAT", "SAT_delivered_primary_5h", "SAT_eligible_5h"),
     `2S10_5h_eligible_SBT`   = c("SBT", "SBT_delivered_2min_5h", "SBT_eligible_5h"),
     `2S11_sedative_only_SAT` = c("SAT", "SAT_delivered_modified_sedative", "SAT_eligible_sedative"),
-    `2S12_missing_ok_SBT`    = c("SBT", "SBT_delivered_2min_missing_ok", "SBT_eligible_missing_ok")
+    `2S12_missing_ok_SBT`    = c("SBT", "SBT_delivered_2min_missing_ok", "SBT_eligible_missing_ok"),
+    `2S13_paralytic_24h_SAT` = c("SAT", "SAT_delivered_primary_paralytic_24h", "SAT_eligible_paralytic_24h"),
+    `2S14_paralytic_24h_SBT` = c("SBT", "SBT_delivered_2min_paralytic_24h", "SBT_eligible_paralytic_24h"),
+    # PEEP of 5: for the trial alone, on the eligible days of the main rule, and for the night (D-72).
+    `2S15_trial_peep5_SBT`   = c("SBT", "SBT_delivered_2min_trial_peep5", "SBT_eligible"),
+    `2S16_night_peep5_SBT`   = c("SBT", "SBT_delivered_2min_night_peep5", "SBT_eligible_night_peep5"),
+    # The eligible hours of the night added up; the main rule needs them in a row (D-81, D-82).
+    `2S17_hours_added_up_SAT` = c("SAT", "SAT_delivered_primary_added_up", "SAT_eligible_added_up"),
+    `2S18_hours_added_up_SBT` = c("SBT", "SBT_delivered_2min_added_up", "SBT_eligible_added_up")
   )
   for (label in names(OTHER_DEFINITIONS)) {
     trial <- OTHER_DEFINITIONS[[label]][1]

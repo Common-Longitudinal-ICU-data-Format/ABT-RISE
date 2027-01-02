@@ -3,8 +3,11 @@ from datetime import date, datetime, timedelta
 
 import polars as pl
 import pytest
+from clifpy.schemas import load_schema
 
 from helper import analysis_files as rules
+from helper import first_extubation
+from helper.elements import canonical_value
 from helper.params import load_params
 
 P = load_params()
@@ -17,6 +20,16 @@ def other_definitions(trial):
     flags = [d.day_flag for d in rules.SENSITIVITY if d.trial == trial]
     marks = [name for name in rules.OTHER_ELIGIBLE + rules.OTHER_UNKNOWN if name.startswith(trial)]
     return {**dict.fromkeys(flags), **dict.fromkeys(marks, False)}
+
+
+def test_the_hours_added_up_have_their_columns_in_both_files():
+    """D-82: S12, for both trials."""
+    sat = [sat_day(eligible=False, SAT_eligible_added_up=True, SAT_delivered_primary_added_up=1)]
+    sbt = [sbt_day(eligible=False, SBT_eligible_added_up=True, SBT_delivered_2min_added_up=0, SBT_elig_unknown_added_up=False)]
+    f1, f2 = build(sat, sbt)
+    assert (f1["SAT_eligible_added_up"].item(), f1["SBT_eligible_added_up"].item(), f1["SBT_elig_unknown_added_up"].item()) == (1, 1, 0)
+    row = f2.row(0, named=True)
+    assert (row["SAT_prop_final_primary_added_up"], row["SBT_prop_final_2min_added_up"]) == (1, 0)
 
 
 def sat_day(hosp="H1", day=1, vent=True, eligible=True, primary=None, modified=None, outcome=0, **extra):
@@ -49,7 +62,7 @@ def frame(rows):
 
 def cohort(*hosps, **extra):
     base = {"hospital_id": "A", "hospital_type": "academic", "location_type": "medical_icu", "intubation_time": INTUBATION,
-            "imv_outcome_time": INTUBATION + timedelta(days=3.4), "index_episode_num": 1, "age_at_admission": 60, "sex_category": "Female", "cci_score": 2,
+            "imv_outcome": "extubated", "imv_outcome_time": INTUBATION + timedelta(days=3.4), "index_episode_num": 1, "age_at_admission": 60, "sex_category": "Female", "cci_score": 2,
             "mv_count_in_whole_hospitalization": 1, "mv_count_in_index_icu_stay": 1, "first_icu_los_hours": 72.0,
             "death_flag": 0, "days_to_death": None, "extubation_flag": 1, "time_to_extubation": 3.4, "death_in_hosp": 0, "died_or_hospice": 0,
             "discharge_category": "Home", "admission_dttm": INTUBATION, "death_dttm": None,
@@ -67,7 +80,8 @@ def build(sat_rows, sbt_rows, hosps=("H1",), first=None, p=P, **extra):
                                                 ("SOFA_24h", "FiO2_24h", "PEEP_24h", "vaso_24h", "sedation_24h")}})
     episodes = co.select("hospitalization_id", pl.col("intubation_time").alias("episode_start"),
                          (pl.col("intubation_time") + pl.duration(hours=81, minutes=36)).alias("episode_end"))
-    days = rules.outcomes(episodes, co, p)[0].join(rules.deaths_only(episodes, co, p), on="hospitalization_id")
+    days = (rules.outcomes(episodes, co, p)[0].join(rules.deaths_only(episodes, co, p), on="hospitalization_id")
+            .join(first_extubation.file2_columns(co, p), on="hospitalization_id"))
     return f1, rules.file2(f1, co, sat, sbt, first, days, p)
 
 
@@ -116,9 +130,9 @@ def test_a_day_with_unknown_sbt_eligibility_is_not_eligible_and_is_marked():
 
 def test_a_day_with_unknown_sat_eligibility_is_marked_in_the_same_way():
     """DEV-27."""
-    f1, _ = build([sat_day(eligible=False, is_indeterminate=True, SAT_elig_unknown_dex_ok=True)], [sbt_day()])
+    f1, _ = build([sat_day(eligible=False, is_indeterminate=True, SAT_elig_unknown_dex_off=True)], [sbt_day()])
     assert (f1["SAT_eligible"].item(), f1["SAT_elig_unknown"].item(), f1["SAT_delivered_primary"].item()) == (0, 1, 0)
-    assert (f1["SAT_elig_unknown_dex_ok"].item(), f1["SAT_elig_unknown_5h"].item(), f1["SBT_elig_unknown"].item()) == (1, 0, 0)
+    assert (f1["SAT_elig_unknown_dex_off"].item(), f1["SAT_elig_unknown_5h"].item(), f1["SBT_elig_unknown"].item()) == (1, 0, 0)
 
 
 def test_each_sensitivity_definition_has_its_own_days():
@@ -129,7 +143,7 @@ def test_each_sensitivity_definition_has_its_own_days():
     assert f1["SAT_eligible_5h"].to_list() == [1, 1] and f1["SAT_delivered_primary_5h"].to_list() == [1, 0]
     row = f2.row(0, named=True)
     assert (row["SAT_prop_final_primary"], row["SAT_prop_final_primary_5h"], row["SAT_prop_final_or_extubated"]) == (0, 0.5, 1)
-    assert (row["SBT_prop_final_2min"], row["SBT_prop_final_30min"], row["SAT_prop_final_dex_ok"]) == (1, 0.5, 0)
+    assert (row["SBT_prop_final_2min"], row["SBT_prop_final_30min"], row["SAT_prop_final_dex_off"]) == (1, 0.5, 0)
 
 
 def test_flowsheet_documented():
@@ -162,6 +176,19 @@ def test_file2_survival_and_opportunity():
     assert f2["SAT_eligible_28d"].item() == 0
     assert f2["SBT_eligible_28d"].item() == 1
     assert f2["death_28d"].item() == 0
+
+
+@pytest.mark.parametrize("version", ["2.1", "3.0"])
+def test_every_known_discharge_closes_the_stay(version):
+    """A category that is not known here would leave the patient without a 28-day outcome."""
+    names = next(c["permissible_values"] for c in load_schema("hospitalization", version)["columns"] if c["name"] == "discharge_category")
+    known = {canonical_value(name, "discharge_category", P) for name in names}
+    assert known - rules.CLOSED == {"still admitted", "missing"}
+
+
+def test_a_discharge_category_that_is_not_known_is_reported():
+    stays = pl.DataFrame({"discharge_category": ["home", "Expired", "nursing home", "nursing home", None]})
+    assert rules.without_an_outcome(stays) == {"nursing home": 2, "missing": 1}
 
 
 def at(hours):
@@ -362,4 +389,4 @@ def test_window_contract_cannot_silently_drift():
 def test_only_a_sedative_may_keep_running_in_the_sensitivity():
     from helper.params import validate
     with pytest.raises(ValueError, match="may_keep_running"):
-        validate(P.replace(sensitivity__may_keep_running=["fentanyl"]))
+        validate(P.replace(sat__may_keep_running=["fentanyl"]))

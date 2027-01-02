@@ -21,6 +21,7 @@ dependencies = [
     { name = "polars" },
     { name = "pyyaml" },
     { name = "scikit-learn" },
+    { name = "tzdata" },
     { name = "upsetplot" },
 ]
 
@@ -37,6 +38,7 @@ requires-dist = [
     { name = "polars", specifier = ">=1.38.1" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "scikit-learn", specifier = ">=1.8.0" },
+    { name = "tzdata", specifier = ">=2025.2" },
     { name = "upsetplot", specifier = ">=0.9" },
 ]
 

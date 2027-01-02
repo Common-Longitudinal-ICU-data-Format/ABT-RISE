@@ -18,7 +18,7 @@ def _():
 
     from helper import cohort as rules
     from helper import cohort_tables as tables
-    from helper import consort, versions
+    from helper import consort, sofa, versions
     from helper.comorbidity import calculate_cci
     from helper.elements import (
         AUDIT_SCHEMA,
@@ -26,8 +26,6 @@ def _():
         names_at_site,
         site_wall_clock,
         standardize,
-        with_missing_columns,
-        without_nan,
     )
     from helper.params import ROOT, all_medications, load_params, load_site_config
 
@@ -39,6 +37,7 @@ def _():
     CLIF_COHORT = PHI / "clif_cohort"  # cohort rows, needed columns only; read by clifpy SOFA
     SHARE.mkdir(exist_ok=True)
     CLIF_COHORT.mkdir(parents=True, exist_ok=True)
+    sofa.discard(PHI)  # the scores of an earlier cohort
     # Arguments shared by every clifpy from_file() call
     SOURCE = {
         "data_directory": cfg["data_directory"], "filetype": cfg["filetype"], "timezone": cfg["timezone"],
@@ -66,11 +65,10 @@ def _():
         pl,
         rules,
         site_wall_clock,
+        sofa,
         standardize,
         tables,
         versions,
-        with_missing_columns,
-        without_nan,
     )
 
 
@@ -85,8 +83,8 @@ def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, pl, rules, standardi
     _stays = standardize(_hosp.data, "hospitalization", P, audit)
     _candidates, _nodes = rules.select_cohort(_stays, adt, resp_all, P, SITE)
     _patient = clifpy.Patient.from_file(columns=columns_at_site("patient", cfg, P), **SOURCE)
-    _candidates = _candidates.join(
-        rules.local_death_time(standardize(_patient.data, "patient", P, audit), cfg["timezone"]), on="patient_id", how="left")
+    _patients = standardize(_patient.data, "patient", P, audit)
+    _candidates = _candidates.join(rules.local_death_time(_patients, cfg["timezone"]), on="patient_id", how="left")
 
     # The first ICU ventilation, followed from intubation to its outcome (P5-P8, P30)
     _table = clifpy.RespiratorySupport.from_file(
@@ -104,17 +102,18 @@ def _(P, SITE, SOURCE, audit, cfg, clifpy, columns_at_site, pl, rules, standardi
     cohort_ids = members["hospitalization_id"].to_list()
     resp, episodes, index_episode, resp_source = (
         x.filter(pl.col("hospitalization_id").is_in(cohort_ids)) for x in (resp, episodes, index_episode, resp_source))
-    # Every hospitalization of these patients: an earlier one can give the weight for a dose (P9)
+    # Every hospitalization of these patients: another one can give the weight for a dose (P9, D-79)
     patient_stays = (_stays.filter(pl.col("patient_id").is_in(members["patient_id"].unique().implode()))
-                     .select("hospitalization_id", "patient_id", "admission_dttm"))
+                     .select("hospitalization_id", "patient_id", "admission_dttm")
+                     .join(_patients.select("patient_id", "sex_category").unique("patient_id"), on="patient_id", how="left"))
     print(f"Cohort: {members.height:,} hospitalizations")
     return adt, cohort_ids, consort_nodes, episodes, index_episode, members, patient_stays, resp, resp_all, resp_source
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_source, rules, site_wall_clock, without_nan):
+def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_source, rules, site_wall_clock, sofa):
     # Ventilation episodes, intubation and extubation (P5-P8, P30)
-    without_nan(resp_source).write_parquet(CLIF_COHORT / "clif_respiratory_support.parquet")
+    sofa.source_rows(resp_source, "respiratory_support", P).write_parquet(CLIF_COHORT / "clif_respiratory_support.parquet")
     resp.write_parquet(PHI / "resp_waterfall_cohort.parquet")
     site_wall_clock(
         episodes.join(index_episode.select("hospitalization_id", "imv_episode_num", pl.lit(True).alias("is_index_episode")),
@@ -140,13 +139,13 @@ def _(CLIF_COHORT, P, PHI, episodes, index_episode, members, pl, resp, resp_sour
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, rules, site_wall_clock, standardize, without_nan):
+def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, rules, site_wall_clock, sofa, standardize):
     # Vitals (P9, IN6)
     _wanted = P("vitals.wide_categories") + [P("vitals.weight_category"), P("vitals.height_category")]
     _table = clifpy.Vitals.from_file(
         columns=columns_at_site("vitals", cfg, P),
         filters={"hospitalization_id": cohort_ids, "vital_category": names_at_site("vitals", _wanted, cfg, P)}, **SOURCE)
-    without_nan(_table.data).write_parquet(CLIF_COHORT / "clif_vitals.parquet")
+    sofa.source_rows(_table.data, "vitals", P).write_parquet(CLIF_COHORT / "clif_vitals.parquet")
     if "vitals" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     vitals = standardize(_table.data, "vitals", P, audit, _wanted)
@@ -157,13 +156,13 @@ def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_si
 
 
 @app.cell
-def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, site_wall_clock, standardize, without_nan):
+def _(CLIF_COHORT, P, PHI, SOURCE, audit, cfg, clifpy, cohort_ids, columns_at_site, names_at_site, site_wall_clock, sofa, standardize):
     # SOFA labs (IN9)
     _wanted = P("labs.wide_categories")
     _table = clifpy.Labs.from_file(
         columns=columns_at_site("labs", cfg, P),
         filters={"hospitalization_id": cohort_ids, "lab_category": names_at_site("labs", _wanted, cfg, P)}, **SOURCE)
-    without_nan(_table.data).write_parquet(CLIF_COHORT / "clif_labs.parquet")
+    sofa.source_rows(_table.data, "labs", P).write_parquet(CLIF_COHORT / "clif_labs.parquet")
     if "labs" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     _labs = standardize(_table.data, "labs", P, audit, _wanted)
@@ -191,10 +190,10 @@ def _(
     patient_stays,
     pl,
     site_wall_clock,
+    sofa,
     standardize,
     tables,
     vitals,
-    without_nan,
 ):
     # Continuous medications in common units (P10, P11, C9)
     _wanted = all_medications(P)
@@ -202,7 +201,7 @@ def _(
         columns=columns_at_site("medication_admin_continuous", cfg, P),
         filters={"hospitalization_id": cohort_ids,
                  "med_category": names_at_site("medication_admin_continuous", _wanted, cfg, P)}, **SOURCE)
-    without_nan(_table.data).write_parquet(CLIF_COHORT / "clif_medication_admin_continuous.parquet")
+    sofa.source_rows(_table.data, "medication_admin_continuous", P).write_parquet(CLIF_COHORT / "clif_medication_admin_continuous.parquet")
     if "medication_admin_continuous" in P("cleaning.clifpy_outlier_tables"):
         clifpy.apply_outlier_handling(_table)
     # Weights (P9): this hospitalization, and the other hospitalizations of the same patients
@@ -215,16 +214,16 @@ def _(
         clifpy.apply_outlier_handling(_other)
     _weights = pl.concat([vitals, standardize(_other.data, "vitals", P, [])], how="diagonal_relaxed").filter(
         pl.col("vital_category") == _weight)
+    _stand_ins = tables.stand_in_weights(_weights, patient_stays, cohort_ids, P)   # no weight anywhere (D-80)
     _converted, _ = convert_dose_units_by_med_category(
         med_df=standardize(_table.data, "medication_admin_continuous", P, audit, _wanted),
-        vitals_df=_weights,
+        vitals_df=pl.concat([_weights, _stand_ins], how="diagonal_relaxed"),
         preferred_units=P("medications.preferred_units"),
         weight_fallbacks=tuple(P("medications.weight_fallbacks")),
         hospitalization_df=patient_stays,
-        weight_max_staleness_days=P("medications.weight_max_age_days"),
         override=True,
     )
-    _meds = tables.null_failed_doses(_converted, P)
+    _meds = tables.null_failed_doses(tables.name_stand_in_weights(_converted, _stand_ins), P)
     site_wall_clock(_meds).write_parquet(PHI / "meds_cohort.parquet")
     _counts = tables.conversion_counts(_meds)
     _counts.write_csv(SHARE / f"dose_conversion_counts_{SITE}.csv")
@@ -249,10 +248,9 @@ def _(
     columns_at_site,
     names_at_site,
     site_wall_clock,
+    sofa,
     standardize,
     tables,
-    with_missing_columns,
-    without_nan,
 ):
     # SAT / SBT flowsheets, RASS and GCS (P12, C5)
     _wanted = P("assessments.flowsheet_categories") + P("assessments.score_categories")
@@ -261,8 +259,7 @@ def _(
         filters={"hospitalization_id": cohort_ids,
                  "assessment_category": names_at_site("patient_assessments", _wanted, cfg, P)}, **SOURCE)
     _charted = standardize(_table.data, "patient_assessments", P, audit, _wanted)
-    # Source rows for SOFA. A column that the site does not have is added empty, because SOFA asks for it.
-    with_missing_columns(without_nan(_table.data), "patient_assessments", P).write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
+    sofa.source_rows(_table.data, "patient_assessments", P).write_parquet(CLIF_COHORT / "clif_patient_assessments.parquet")
     tables.charting_matrix(_charted, P, SITE).write_csv(SHARE / f"flowsheet_charting_matrix_{SITE}.csv")
     tables.flowsheet_names(_charted, P).write_csv(SHARE / "sat_sbt_assessment_category_name_counts.csv")
     _assessments = tables.read_flowsheets(_charted, P, SITE)
@@ -280,7 +277,7 @@ def _(P, SHARE, SITE, SOURCE, audit, calculate_cci, cfg, clifpy, cohort_ids, col
     (
         _dx.group_by("diagnosis_code_format")
         .agg(pl.len().alias("n_rows"), pl.col("hospitalization_id").n_unique().alias("n_hospitalizations"))
-        .sort("n_rows", descending=True)
+        .sort("n_rows", "diagnosis_code_format", descending=[True, False])
         .write_csv(SHARE / f"diagnosis_code_formats_{SITE}.csv")
     )
     charlson = calculate_cci(_dx, P)

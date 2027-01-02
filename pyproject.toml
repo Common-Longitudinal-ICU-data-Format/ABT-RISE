@@ -3,6 +3,7 @@ name = "abt-rise"
 version = "0.1.0"
 description = "Awakening and Breathing Trial Rule-based ICU Signature from EHR: a federated CLIF study"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
     "clifpy>=3.0.1",
@@ -11,6 +12,7 @@ dependencies = [
     "polars>=1.38.1",
     "pyyaml>=6.0.3",
     "scikit-learn>=1.8.0",
+    "tzdata>=2025.2",   # Windows has no time zone database of its own: helper/localtime.py needs this one
     "upsetplot>=0.9",
 ]
 

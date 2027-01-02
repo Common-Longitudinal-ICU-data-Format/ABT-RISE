@@ -134,14 +134,15 @@ export_png <- function(plot_obj, subfolder, filename, width = 10, height = 6) {
 # models.R      fit_model(): one way to fit, pool and record every model
 # imputation.R  multiple imputation of missing covariates
 # flowsheet.R   coverage and alternative references of Analysis 2
+# agreement.R   metrics, bootstrap and jackknife of Analysis 2
 # outcomes.R    sensitivities beyond the plan
 
-for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R"))
+for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.R", "agreement.R"))
   source(here::here("code", "helper", helper))
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2026-12-31-rules-2"
+SPEC_VERSION <- "2027-01-01-rules-7"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -218,7 +219,7 @@ df_hosp_raw <- read_analysis_file("file2_hospitalization_level.parquet")
 #                This is the outcome of the analysis plan v8 (A4).
 #   disposition  expired discharge within 28 days: the endpoint shared with CLIF Compass.
 # In both, a discharge to hospice within 28 days counts as a death on that date (rule 10, DEV-23). The versions
-# _deaths_only do not count it: they are the sensitivity, and the deaths of Analysis 3.
+# _deaths_only do not count it: they are the sensitivity. Analysis 3 has its own events (code/helper/plan.R).
 # The plan's models use the linked endpoint. Its count model (A4 Part 2) needs whole
 # days, so VFD_28 is the number of complete ventilator-free days.
 df_hosp_raw <- df_hosp_raw %>%
@@ -342,8 +343,8 @@ waterfall <- log_step(waterfall, "2_zero_vent_exclusion",
 #         - ICU_LOS upper cap: no cap applied -- LOS = 400 is a real patient,
 #           just not flagged as an error. Lower bound (>= 1) enforced in
 #           Analysis 5 dataset build as a structural cohort constraint.
-#         - time_to_extubation > 28: capped at 28 in Fine-Gray construction
-#           (Section 3.4 of ABTRISE_345_outcomes_c.R), not a data error
+#         - time_to_extubation > 28: the follow-up of Analysis 3 ends at day 28
+#           (step 05, code/helper/first_extubation.py), not a data error
 #         - days_to_death > 28: real patients who die after follow-up window;
 #           handled as censoring in survival models, not dropped here
 #         - VFD_28 > 28: definitionally impossible (kept below -- this IS
@@ -441,7 +442,7 @@ export_csv(impossible_all, "diagnostics", "impossible_values.csv")
 # --- 2.4 Person-period file prep (File 1) ------------------------------------
 cat("-- 2.4 Person-period file preparation\n")
 
-# The events of Analysis 3 (live extubation, death) and the ICU type indicators: code/helper/plan.R
+# The events of Analysis 3 (the first extubation and its competing events) and the ICU type indicators: code/helper/plan.R
 df_hosp_raw <- episode_events(df_hosp_raw) %>%
   mutate(icu_type = icu_type(location_type), sex = known_sex(sex)) %>%
   add_icu_indicators()
@@ -485,6 +486,7 @@ cat("File 1 after prep:", nrow(df_pp), "person-days,",
 cat("Extubation events:", sum(df_pp$extubated,            na.rm = TRUE),
     "of which live:", sum(df_pp$extub_live, na.rm = TRUE), "\n")
 cat("Death events:     ", sum(df_pp$died_today,           na.rm = TRUE), "\n")
+cat("Extubations that do not count (death or hospice within 48 h):", sum(df_pp$extubation_day == 1 & df_pp$extubation_cancelled, na.rm = TRUE), "\n")
 cat("SAT-eligible days:", sum(df_pp$SAT_eligible == 1,    na.rm = TRUE), "\n")
 cat("SBT-eligible days:", sum(df_pp$SBT_eligible == 1,    na.rm = TRUE), "\n")
 cat("Median vent_day:  ", median(df_pp$vent_day,          na.rm = TRUE),
@@ -522,12 +524,12 @@ death_window <- tribble(
   "Death after day 28",                                  sum(after_day_28),
   "Death recorded, time not usable",                     sum(df_hosp$death_flag == 1 & is.na(df_hosp$days_to_death_linked), na.rm = TRUE),
   "VFD-28 above 0 with a death after day 28",            sum(after_day_28 & df_hosp$VFD_28 > 0, na.rm = TRUE),
-  "Terminal extubation",                                 sum(df_hosp$extubation_flag == 1 & df_hosp$terminal_extub, na.rm = TRUE),
+  "First extubation that does not count: death or hospice within 48 h", sum(df_hosp$extubation_cancelled, na.rm = TRUE),
   "Death before the extubation",                         sum(hours_to_death <= 0, na.rm = TRUE),
   "Death 0-12 h after the extubation",                   in_hours(0, 12),
   "Death 12-24 h after the extubation",                  in_hours(12, 24),
   "Death 24-48 h after the extubation",                  in_hours(24, 48),
-  "Left out of Fine-Gray: 28-day outcome not known",     sum(is.na(df_hosp$event_fg))
+  "Left out of Fine-Gray: the end of the first ventilation is not known", sum(is.na(df_hosp$event_fg))
 )
 export_csv(death_window, "diagnostics", "death_window_28d.csv")
 
@@ -1020,6 +1022,16 @@ delivery_rates <- df_pp %>%
     rate_SBT_2min          = round(n_SBT_2min / n_SBT_eligible * 100, 1),
     rate_SBT_5min          = round(n_SBT_5min / n_SBT_eligible * 100, 1),
     rate_SBT_30min         = round(n_SBT_30min / n_SBT_eligible * 100, 1),
+    # A PEEP limit of 5 in place of 8 (D-72). For the trial alone, on the eligible days of the main rule:
+    n_SBT_2min_trial_peep5    = sum(SBT_delivered_2min_trial_peep5, na.rm = TRUE),
+    rate_SBT_2min_trial_peep5 = round(n_SBT_2min_trial_peep5 / n_SBT_eligible * 100, 1),
+    # For the night, with the trial of the main rule, on its own eligible days:
+    n_SBT_eligible_night_peep5 = sum(SBT_eligible_night_peep5,       na.rm = TRUE),
+    n_SBT_2min_night_peep5     = sum(SBT_delivered_2min_night_peep5, na.rm = TRUE),
+    rate_SBT_2min_night_peep5  = round(n_SBT_2min_night_peep5 / n_SBT_eligible_night_peep5 * 100, 1),
+    # S8: an extubation within 30 minutes after the stop counts as an SAT. A rate only, no model (D-76).
+    n_SAT_or_extubated     = sum(SAT_delivered_or_extubated, na.rm = TRUE),
+    rate_SAT_or_extubated  = round(n_SAT_or_extubated / n_SAT_eligible * 100, 1),
     # Eligibility is not known: counted as not eligible, and not in the daily models of A3.
     n_SAT_elig_unknown     = sum(SAT_elig_unknown),
     n_SBT_elig_unknown     = sum(SBT_elig_unknown),

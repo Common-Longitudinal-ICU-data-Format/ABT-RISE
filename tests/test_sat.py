@@ -196,20 +196,26 @@ def propofol_stops_while(other_drug):
     return [("1 21:00", "imv", both), ("2 05:30", "imv", both), ("2 09:00", "imv", other_only), ("2 12:00", "imv", other_only)]
 
 
-@pytest.mark.parametrize("still_running", ["ketamine", "midazolam", "lorazepam", "dexmedetomidine"])
-def test_every_sedative_must_stop(still_running):
-    """DEV-17."""
+@pytest.mark.parametrize("still_running", ["ketamine", "midazolam", "lorazepam"])
+def test_every_other_sedative_must_stop(still_running):
+    """DEV-17: ketamine is a sedative like the others."""
     out = result(*propofol_stops_while(still_running))
     assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (0, 0)
+
+
+def test_dexmedetomidine_may_keep_running_during_an_sat():
+    """D-78, team meeting of 2026-12-23: a patient on it can be woken."""
+    out = result(*propofol_stops_while("dexmedetomidine"))
+    assert (out["is_eligible"], out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (True, 1, 1)
 
 
 DEX, DEX_OFF = {"dexmedetomidine": 0.7}, {"dexmedetomidine": 0.0}
 
 
-def test_dexmedetomidine_alone_makes_a_day_eligible():
+def test_dexmedetomidine_alone_does_not_make_a_day_eligible():
+    """D-78: nothing that an SAT would stop is running."""
     out = result(("1 21:00", "imv", DEX), ("2 09:00", "imv", DEX_OFF), ("2 12:00", "imv", DEX_OFF))
-    assert (out["is_eligible"], out["opioid_only"]) == (True, False)
-    assert (out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (1, 1)
+    assert (out["is_eligible"], out["SAT_primary_delivery"], out["SAT_modified_delivery"]) == (False, None, None)
 
 
 # -- sensitivity definitions -------------------------------------------------------
@@ -219,25 +225,76 @@ def other_definitions(*rows, extubated=None, episode_end=None):
     return rules.sensitivities(wide, rules.delivery(wide, rules.eligibility(wide, days, P), P), days, P).row(0, named=True)
 
 
-def test_dexmedetomidine_may_keep_running_in_the_sensitivity():
-    """There it is no sedative: it need not stop, and alone it does not make a day eligible."""
+def test_dexmedetomidine_must_stop_in_the_sensitivity():
+    """There it is a sedative like the others: it must stop, and alone it makes a day eligible."""
     out = other_definitions(*propofol_stops_while("dexmedetomidine"))
-    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (True, 1)
+    assert (out["SAT_eligible_dex_off"], out["SAT_delivered_dex_off"]) == (True, 0)
     out = other_definitions(*propofol_stops_while("ketamine"))
-    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (True, 0)
+    assert (out["SAT_eligible_dex_off"], out["SAT_delivered_dex_off"]) == (True, 0)
     out = other_definitions(("1 21:00", "imv", DEX), ("2 09:00", "imv", DEX_OFF), ("2 12:00", "imv", DEX_OFF))
-    assert (out["SAT_eligible_dex_ok"], out["SAT_delivered_dex_ok"]) == (False, None)
+    assert (out["SAT_eligible_dex_off"], out["SAT_delivered_dex_off"]) == (True, 1)
 
 
 def test_each_sensitivity_has_its_own_unknown_days():
-    """Rocuronium lapses at 21:30. Propofol runs from 23:30: 5.5 hours of the night. Dexmedetomidine ran before."""
+    """Rocuronium lapses at 21:30. Propofol runs from 23:30: 5.5 hours of the night, so the day is unknown with
+    5 hours and not eligible with 6. Dexmedetomidine ran before: where it counts as a sedative, the 6 hours are there."""
     out = other_definitions(("1 20:00", "imv", {**DEX, **ROCURONIUM}), ("1 21:30", "imv", DEX), ("1 23:30", "imv", PROP), ("2 05:30", "imv", PROP))
-    assert (out["SAT_elig_unknown_5h"], out["SAT_elig_unknown_dex_ok"]) == (True, False)
+    assert (out["SAT_elig_unknown_5h"], out["SAT_elig_unknown_dex_off"], out["SAT_elig_unknown_paralytic_24h"]) == (True, True, False)
 
 
 def test_five_hours_instead_of_six():
     out = other_definitions(("1 23:30", "imv", PROP), ("2 05:30", "imv", PROP), ("2 09:00", "imv", OFF), ("2 12:00", "imv", OFF))
     assert (out["SAT_eligible_5h"], out["SAT_delivered_primary_5h"]) == (True, 1)
+
+
+@pytest.mark.parametrize("breaks, eligible, reached", [
+    ([("2 01:00", "2 01:10")], True, "2 04:10"),                       # 10 minutes off: 6 h 50 min of the night
+    ([("2 00:00", "2 01:00")], True, "2 05:00"),                       # one hour off: exactly 6 hours
+    ([("2 00:00", "2 00:40"), ("2 03:00", "2 03:21")], False, None),   # 61 minutes off, in two pieces
+])
+def test_the_hours_of_the_night_can_be_added_up(breaks, eligible, reached):
+    """D-82: a break no longer restarts the clock. With the hours in a row (D-81) none of these days is eligible."""
+    rows = [NIGHT[0], *(row for off, on in breaks for row in ((off, "imv", OFF), (on, "imv", PROP))), NIGHT[1]]
+    assert not result(*rows)["is_eligible"]
+    out = result(*rows, p=P.replace(sat__eligibility_in_a_row=False))
+    assert (out["is_eligible"], out["eligible_time"]) == (eligible, t(reached) if reached else None)
+
+
+def test_the_sensitivity_with_the_hours_added_up():
+    out = other_definitions(NIGHT[0], ("2 01:00", "imv", OFF), ("2 01:10", "imv", PROP), NIGHT[1], ("2 09:00", "imv", OFF), ("2 12:00", "imv", OFF))
+    assert (out["SAT_eligible_added_up"], out["SAT_elig_unknown_added_up"], out["SAT_delivered_primary_added_up"]) == (True, False, 1)
+    assert (out["SAT_eligible_5h"], out["SAT_delivered_primary_5h"]) == (False, None)   # 5 hours in a row are not there either
+
+
+def test_days_that_switch_between_the_two_rules_are_counted():
+    """D-82: ventilator days by both rules, with the reason of the main rule."""
+    days = pl.DataFrame({"is_vent_day": [True, True, True, True, False], "is_eligible": [True, False, False, False, None],
+                         "SAT_eligible_added_up": [True, True, True, False, None],
+                         "eligibility_failure_reason": [None, "too_short", "too_short", "no_sedation", "not_vent_day"]})
+    out = reports.eligibility_switches(days, "SAT", "here")
+    found = {(r["eligible_in_a_row"], r["eligible_added_up"], r["reason_in_a_row"]): r["n_days"] for r in out.iter_rows(named=True)}
+    assert found == {(True, True, "eligible"): 1, (False, True, "too_short"): 2, (False, False, "no_sedation"): 1}
+    assert (out["site"].unique().to_list(), out["trial"].unique().to_list()) == (["here"], ["SAT"])
+
+
+@pytest.mark.parametrize("lapse, eligible, unknown", [
+    ("1 10:00", True, False),    # last entry at 22:00 the evening before: off from 22:00 on, for all 7 hours of the night
+    ("1 11:00", True, False),    # off from 23:00 on: exactly 6 hours
+    ("1 11:01", False, True),    # one minute less
+])
+def test_a_paralytic_counts_as_off_24_hours_after_its_last_entry_in_the_sensitivity(lapse, eligible, unknown):
+    """It lapses 12 hours after the last entry, so 12 more hours follow. Nothing is charted when the 24 hours end."""
+    out = other_definitions(("1 09:00", "imv", {**PROP, **ROCURONIUM}), (lapse, "imv", PROP), ("2 05:30", "imv", PROP),
+                            ("2 09:00", "imv", OFF), ("2 12:00", "imv", OFF))
+    assert (out["SAT_eligible_paralytic_24h"], out["SAT_elig_unknown_paralytic_24h"]) == (eligible, unknown)
+    assert out["SAT_delivered_primary_paralytic_24h"] == (1 if eligible else None)
+    assert (out["SAT_eligible_5h"], out["SAT_elig_unknown_5h"]) == (False, True)   # no limit in the other definitions
+
+
+def test_a_paralytic_that_is_given_again_runs_again_in_the_sensitivity():
+    out = other_definitions(("1 01:00", "imv", {**PROP, **ROCURONIUM}), ("1 02:00", "imv", PROP), ("1 23:30", "imv", {**PROP, **ROCURONIUM}),
+                            ("2 05:30", "imv", {**PROP, **ROCURONIUM}))
+    assert (out["SAT_eligible_paralytic_24h"], out["SAT_elig_unknown_paralytic_24h"]) == (False, False)
 
 
 def test_the_modified_sat_on_days_with_a_sedative():
@@ -438,8 +495,9 @@ def test_flowsheet_entries_of_one_day_are_not_reduced_to_the_last():
         "numerical_value": pl.Float64, "categorical_value": pl.Utf8})
     out = trials.flowsheet_days(charted, day_table(), "sat", P).row(0, named=True)
     assert (out["sat_screen_done"], out["sat_delivery_count"], out["sat_delivery_pass_fail_count"]) == (1, 2, 1)
+    assert out["sat_first_delivery_time"] == t("2 09:00")
     nothing = trials.flowsheet_days(charted.clear(), day_table(), "sat", P).row(0, named=True)
-    assert (nothing["sat_screen_done"], nothing["sat_delivery_count"]) == (0, 0)
+    assert (nothing["sat_screen_done"], nothing["sat_delivery_count"], nothing["sat_first_delivery_time"]) == (0, 0, None)
 
 
 def day_outcome(p=P, **changes):

@@ -18,6 +18,15 @@ CATEGORY = {
     "medication_admin_continuous": ("med_category", "med_dose"),
     "patient_assessments": ("assessment_category", "numerical_value"),
 }
+# The time that places a row in the stay.
+ROW_TIME = {
+    "adt": "in_dttm",
+    "respiratory_support": "recorded_dttm",
+    "vitals": "recorded_dttm",
+    "labs": "lab_result_dttm",
+    "medication_admin_continuous": "admin_dttm",
+    "patient_assessments": "recorded_dttm",
+}
 # Discrete fields that are used as matching keys in pipeline rules. Do not
 # normalize demographic/display categories (for example, sex_category): R
 # reports preserve their site labels and do not use them as vocabulary keys.
@@ -95,14 +104,22 @@ def without_nan(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(cs.float().fill_nan(None))
 
 
+def with_standard_names(df: pl.DataFrame, p: Params) -> pl.DataFrame:
+    """One spelling for every site: lower case, no spaces around it, CLIF 2.1 names."""
+    return df.with_columns(_standard(c, p).alias(c) for c in df.columns if c in STANDARD_COLUMNS)
+
+
+def usable(df: pl.DataFrame, table: str) -> pl.DataFrame:
+    """The rows and values that the rules and SOFA can use. A row without its time cannot be placed in the stay."""
+    df = without_nan(df).with_columns(pl.col(pl.Datetime).dt.cast_time_unit("us"))
+    return df.drop_nulls(ROW_TIME[table]) if table in ROW_TIME else df
+
+
 def standardize(df: pl.DataFrame, table: str, p: Params, audit: list, wanted: list[str] = ()) -> pl.DataFrame:
     """Add missing optional columns as null, apply the vocabulary, and log availability."""
     spec = p("clif_tables")[table]
     absent = [c for c in spec["required"] + spec["optional"] if c not in df.columns]
-    df = with_missing_columns(df, table, p)
-    df = df.with_columns(_standard(c, p).alias(c) for c in df.columns if c in STANDARD_COLUMNS)
-    df = df.with_columns(pl.col(pl.Datetime).dt.cast_time_unit("us"))
-    df = without_nan(df)
+    df = without_nan(with_standard_names(with_missing_columns(df, table, p), p))
 
     for c in spec["required"] + spec["optional"]:
         n = df.height - df[c].null_count()
@@ -112,6 +129,7 @@ def standardize(df: pl.DataFrame, table: str, p: Params, audit: list, wanted: li
             "status": "column missing" if c in absent else "ok" if n else "all null",
             "n_rows": n, "pct_of_rows": round(100 * n / df.height, 1) if df.height else None,
         })
+    df = usable(df, table)   # after the count, so the audit shows how many rows have no time
     if wanted:
         category, value = CATEGORY[table]
         found = {r[category]: r for r in df.group_by(category).agg(
