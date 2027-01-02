@@ -1,6 +1,6 @@
 # Coordinating center: read, check and pool what the sites share.
 #
-# Each site runs the pipeline on its own data and shares one folder of aggregate files, output_to_share/.
+# Each site runs the pipeline on its own data and shares one folder of aggregate files, output/final_no_phi/.
 # The functions here read those folders, compare the sites with each other, and pool. Each function does one
 # thing and gives a table back. None needs patient data, and a file that looks like patient data is refused.
 # None checks a site's small counts: that is the review a site makes before it shares its folder.
@@ -205,18 +205,18 @@ hidden_folder <- function(name) grepl("^([.]|__)", name)
 # The manifests that lie directly in a folder.
 manifests_in <- function(folder) list.files(folder, pattern = "_shared_files_manifest[.]csv$")
 
-# A site's folder holds the shared files itself, or one folder output_to_share with them.
+# A site's folder holds the shared files itself, or one folder final_no_phi with them.
 shared_folder <- function(folder) {
-  inner <- file.path(folder, "output_to_share")
+  inner <- file.path(folder, "final_no_phi")
   if (dir.exists(inner)) inner else folder
 }
 
-# Where the shared files may be: the folder, output_to_share in it, and the same one level deeper.
-# A site that sends "upload/<site>/output_to_share" is then still found.
+# Where the shared files may be: the folder, final_no_phi in it, and the same one level deeper.
+# A site that sends "upload/<site>/final_no_phi" is then still found.
 candidate_folders <- function(folder) {
   deeper <- list.dirs(folder, recursive = FALSE)
   here <- c(folder, deeper[!hidden_folder(basename(deeper))])
-  all <- unique(c(here, file.path(here, "output_to_share")))
+  all <- unique(c(here, file.path(here, "final_no_phi")))
   all[dir.exists(all)]
 }
 
@@ -1649,17 +1649,37 @@ with_model_counts <- function(pooled, specs) {
   pooled
 }
 
-# The hospitalizations with a ventilator day in the flow diagram of a site: the last box of its file of
-# ventilator days. NA when the file or the number is not there, or when it cannot be read.
+# One flow diagram of a site as a table: one row for each line of each box, from top to bottom. n is NA where the site
+# hid the number. NULL when the file is not there or cannot be read.
+#   diagram  "cohort", "vent_days", "sat_days" or "sbt_days"
+flow_rows <- function(folder, site, diagram) {
+  path <- file.path(folder, "flow_diagrams", paste0("consort_", diagram, "_", site, ".json"))
+  if (!file.exists(path) || !requireNamespace("jsonlite", quietly = TRUE)) return(NULL)
+  file <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+  one_line <- function(node, line) data.frame(site = site, diagram = diagram, kind = node$kind, step = node$id, line = line$id, label = line$label,
+                                              n = if (is.numeric(line$n)) as.numeric(line$n) else NA_real_, stringsAsFactors = FALSE)
+  bind_rows(lapply(file$nodes, function(node) bind_rows(lapply(node$lines, function(line) one_line(node, line)))))
+}
+
+# The hospitalizations with a ventilator day in the flow diagram of a site. NA when the file or the number is not there.
 flow_diagram_count <- function(folder, site) {
-  path <- file.path(folder, paste0("consort_vent_days_", site, ".json"))
-  if (!file.exists(path) || !requireNamespace("jsonlite", quietly = TRUE)) return(NA_real_)
-  diagram <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
-  for (node in diagram$nodes) {
-    if (!identical(node$id, "vent_days")) next
-    for (line in node$lines) if (identical(line$id, "hospitalizations") && is.numeric(line$n)) return(as.numeric(line$n))
-  }
-  NA_real_
+  rows <- flow_rows(folder, site, "vent_days")
+  n <- rows$n[rows$step == "vent_days" & rows$line == "hospitalizations"]
+  if (length(n) == 1) n else NA_real_
+}
+
+# Adds up the flow diagrams of the sites, line by line. A number that a site hid makes the sum unknown (n is NA), and
+# n_shown is then the sum of the other sites. Stops when the sites do not have the same lines.
+pool_flow <- function(rows) {
+  keys <- c("diagram", "kind", "step", "line", "label")
+  id <- do.call(paste, c(rows[keys], sep = "\r"))
+  sites <- tapply(rows$site, rows$diagram, function(site) length(unique(site)))
+  n_rows <- table(id)
+  if (any(n_rows[id] != sites[rows$diagram])) stop("The flow diagrams of the sites do not have the same steps")
+  pooled <- rows[!duplicated(id), keys]
+  sum_by <- function(x) as.numeric(tapply(x, id, sum)[unique(id)])
+  data.frame(pooled, n = sum_by(rows$n), n_shown = sum_by(ifelse(is.na(rows$n), 0, rows$n)), n_sites = as.numeric(sites[pooled$diagram]),
+             n_sites_hidden = sum_by(is.na(rows$n)), row.names = NULL, stringsAsFactors = FALSE)
 }
 
 # Do two numbers agree? "not compared" when one of them is hidden or missing.

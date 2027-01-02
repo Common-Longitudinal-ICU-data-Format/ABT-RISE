@@ -169,8 +169,7 @@ def results(tmp_path):
     write(folder, "diagnostics/X_fig_a.png", "picture")
     write(folder, "export_metadata_X.json", json.dumps({"definitions_version": "v9", "git_commit": "abc", "git_uncommitted_changes": False}))
     write(folder, "run_status.json", json.dumps({"ABTRISE_01_setup_c.R": "success"}))
-    (folder / "consort").mkdir()
-    consort.save(flow(7), folder)
+    consort.save(flow(7), folder / "flow_diagrams")
     return folder
 
 
@@ -179,8 +178,8 @@ def test_the_shared_folder_holds_protected_tables_and_a_manifest(results, tmp_pa
     write(share, "X_old_file.csv", "left from an earlier run\n")
     disclosure.build_share(results, share, "X")
     files = {str(path.relative_to(share)).replace("\\", "/") for path in share.rglob("*") if path.is_file()}
-    assert files == {"diagnostics/X_delivery_counts_by_hospital.csv", "export_metadata_X.json", "consort_cohort_X.json",
-                     "consort_cohort_X.png", "X_shared_files_manifest.csv"}
+    assert files == {"diagnostics/X_delivery_counts_by_hospital.csv", "export_metadata_X.json", "flow_diagrams/consort_cohort_X.json",
+                     "flow_diagrams/consort_cohort_X.png", "X_shared_files_manifest.csv"}
     with open(share / "X_shared_files_manifest.csv", encoding="utf-8", newline="") as handle:
         manifest = list(csv.DictReader(handle))
     assert {row["file"] for row in manifest} == files - {"X_shared_files_manifest.csv"}
@@ -216,11 +215,12 @@ def test_a_column_with_an_identifier_stops_the_step_and_leaves_nothing(results, 
 
 
 def test_a_new_run_starts_with_empty_folders_and_keeps_the_old_results(tmp_path):
-    phi, share = tmp_path / "output_phi", tmp_path / "output_to_share"
+    phi, share = tmp_path / "output/intermediate_phi", tmp_path / "output/final_no_phi"
     write(phi / "results", "X_old.csv", "n\n500\n")
     write(share, "X_old.csv", "n\n500\n")
     disclosure.start_run(phi, share)
-    assert not share.exists() and list((phi / "results").iterdir()) == []
+    assert not share.exists() and not any(path.is_file() for path in (phi / "results").rglob("*"))
+    assert (phi / "results" / "data_checks").is_dir() and (phi / "results" / "outcome_counts").is_dir()     # the steps write to them
     assert [path.name for path in (phi / "earlier_results").rglob("*.csv")] == ["X_old.csv"]
     disclosure.start_run(phi, share)                                 # nothing to keep: no second folder
     assert len(list((phi / "earlier_results").iterdir())) == 1

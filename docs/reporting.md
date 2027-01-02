@@ -37,23 +37,23 @@ General principles for validating algorithms in routinely collected data: Ehrens
 
 ## 3. Where the code produces what the paper reports
 
-All files are in `output_phi/results/` at the site. `output_to_share/` holds those that leave it, with counts of 1 to 10 hidden and without most figures (D-93). The names of the R files start with `<site>_`.
+All files are in `output/intermediate_phi/results/` at the site. `output/final_no_phi/` holds those that leave it, with counts of 1 to 10 hidden and without most figures (D-93). The names of the R files start with `<site>_`. [output/README.md](../output/README.md) lists every shared file with the table or figure of the paper it goes into, and `code/coordinating/manuscript.R` makes those tables and figures from the pooled results (D-99).
 
 | Section of the paper | What it reports | Guideline item | Where the code produces it |
 |---|---|---|---|
-| Methods: setting and data sources | Which data elements each site has, and the code version, definitions version and settings of each run | STROBE 5 and 8 | `data_element_audit_<site>.csv`, `export_metadata_<site>.json` |
+| Methods: setting and data sources | Which data elements each site has, and the code version, definitions version and settings of each run | STROBE 5 and 8 | `data_checks/data_element_audit_<site>.csv`, `export_metadata_<site>.json` |
 | Methods: the cohort | The rules that select the hospitalizations | STROBE 6; RECORD 6.1 | `config/abtrise_params.yaml`, `docs/DECISION_LOG.md` |
 | Methods: the definitions | Every rule, threshold and code list for the SAT, the SBT, the outcomes and the covariates | STROBE 7; RECORD 7.1 | `config/abtrise_params.yaml`, `docs/DECISION_LOG.md`, `docs/variable_crosswalk.csv` |
-| Methods: data cleaning | Values outside the CLIF ranges, and rows without a time | RECORD 12.2 | `docs/DECISION_LOG.md` (D-09, D-64), `data_element_audit_<site>.csv` |
+| Methods: data cleaning | Values outside the CLIF ranges, and rows without a time | RECORD 12.2 | `docs/DECISION_LOG.md` (D-09, D-64), `data_checks/data_element_audit_<site>.csv` |
 | Methods: the models | What each model was: its outcome, exposures, covariates, rows and hospitals | STROBE 12 | `diagnostics/model_specs_a345.csv` |
 | Methods: how the sites are combined | The checks of the site folders, the pooling model, the heterogeneity between sites, and which sites and models are behind each pooled number | STROBE 12. No guideline covers federated pooling | `code/coordinating/README.md` (D-92, a draft). From the coordinating center's run: `methods_as_run.txt` and `disposition.csv` |
 | Methods and Results: missing data | How much is missing, in the full cohort and in each analysis | STROBE 12(c) and 14(b) | `diagnostics/missingness_full_cohort.csv`, `diagnostics/missingness_analytic.csv`, `diagnostics/missingness_analysis_level_summary.csv` |
-| Results: participants | The numbers at each step, with the reasons, and the flow diagrams | STROBE 13; RECORD 13.1; STARD 19 for part A | `consort_cohort_<site>.json/.png`, `consort_vent_days_<site>.*`, `consort_sat_days_<site>.*`, `consort_sbt_days_<site>.*`, `diagnostics/exclusion_waterfall.csv`, `diagnostics/exclusion_waterfall_a345.csv`, `diagnostics/fig_consort_file1.png`, `diagnostics/fig_consort_file2.png` |
-| Methods and Results: days with an eligibility that is not known | How such days are handled, and how many there are | STARD 15 | `consort_sat_days_<site>.*`, `consort_sbt_days_<site>.*` |
-| Results: the patients | Table 1 | STROBE 14(a); STARD 20 for part A | `diagnostics/table1_cohort_characteristics.csv`. For the pooled table: `diagnostics/table1_pooling.csv` (D-91) and `diagnostics/table1_ranges.csv` (D-95) |
-| Results, part A | The hospital-years that chart the flowsheet, the cross tabulation of signature and flowsheet, and the estimates with their intervals | STARD 23 and 24 | `diagnostics/flowsheet_documented_years.csv`, `A2_criterion/`. For each hospital: `A2_criterion/models/A2_confusion_by_hospital.csv` (D-91) |
-| Results, part B | The outcomes, the main estimates and the sensitivity analyses | STROBE 15, 16 and 17 | `A3_tte_outcomes/`, `A4_VFD_outcomes/`, `A5_mort_outcomes/`. The two proposed additions: `A3_tte_outcomes/models/A3_known_effect_tests.csv` (D-87) and `A5_mort_outcomes/models/A345_landmark_coefs.csv` (D-88). For pooled distributions: `A4_vfd_counts.csv` and `A5_los_counts.csv` (D-91) |
-| Results, part C | Delivery in each hospital, and the differences between hospitals | STROBE 16; the clustered-data items of TRIPOD-Cluster, by analogy | `diagnostics/delivery_rates_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv` (D-91), `A6_benchmark_outcomes/`. The hospitals of all sites: the second round (D-97) |
+| Results: participants | The numbers at each step, with the reasons, and the flow diagrams | STROBE 13; RECORD 13.1; STARD 19 for part A | Figure 1 and eTable 1 of the paper. At the site, in `flow_diagrams/`: `consort_cohort_<site>.json/.png`, `consort_vent_days_<site>.*`, `consort_sat_days_<site>.*`, `consort_sbt_days_<site>.*`. Also `diagnostics/exclusion_waterfall.csv`, `diagnostics/exclusion_waterfall_a345.csv`, `diagnostics/fig_consort_file1.png`, `diagnostics/fig_consort_file2.png` |
+| Methods and Results: days with an eligibility that is not known | How such days are handled, and how many there are | STARD 15 | `flow_diagrams/consort_sat_days_<site>.*`, `flow_diagrams/consort_sbt_days_<site>.*` |
+| Results: the patients | Table 1, and the patients with and without a trial found (eTables 2 to 4) | STROBE 14(a); STARD 20 for part A | `diagnostics/table1_cohort_characteristics.csv`. For the pooled table: `diagnostics/table1_pooling.csv` (D-91) and `diagnostics/table1_ranges.csv` (D-95) |
+| Results, part A | The hospital-years that chart the flowsheet, the cross tabulation of signature and flowsheet, and the estimates with their intervals | STARD 23 and 24 | Table 2 and eTable 5. `diagnostics/flowsheet_documented_years.csv`, `A2_criterion/`. For each hospital: `A2_criterion/models/A2_confusion_by_hospital.csv` (D-91) |
+| Results, part B | The outcomes, the main estimates and the sensitivity analyses | STROBE 15, 16 and 17 | Table 3, eTables 7 to 11 and the eFigures. `A3_tte_outcomes/`, `A4_VFD_outcomes/`, `A5_mort_outcomes/`. The two proposed additions: `A3_tte_outcomes/models/A3_known_effect_tests.csv` (D-87) and `A5_mort_outcomes/models/A345_landmark_coefs.csv` (D-88). For pooled distributions: `A4_vfd_counts.csv` and `A5_los_counts.csv` (D-91) |
+| Results, part C | Delivery in each hospital, and the differences between hospitals | STROBE 16; the clustered-data items of TRIPOD-Cluster, by analogy | Figure 2, eTable 6 and eFigure 1. `diagnostics/delivery_rates_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv` (D-91), `A6_benchmark_outcomes/`. The hospitals of all sites: the second round (D-97) |
 | Discussion: limitations | The six statements of section 1 | STROBE 19 and 21; RECORD 19.1; STARD 26 for part A | Text of the paper |
 | Other information | Where to find the code | RECORD 22.1 | This repository. `export_metadata_<site>.json` holds the code version of each run |
 
@@ -104,5 +104,8 @@ The analysis plan is version 8 of 2026-12-08. "Added" means added after it, with
 | Mortality as a secondary outcome | Changed: the plan gave it the same weight | 2027-01-01 | D-89 |
 | Counts of what each rule does, started trials, and the days that two rules count differently | Added, counts without a model | 2027-01-01 | D-75, D-82, D-85 |
 | How the sites are pooled | Added, a draft: the statistician decides | 2027-01-01 | D-92 |
+| Patients with and without a trial found, described without a test | Added, from the first draft of the paper | 2027-01-01 | D-99 |
+| The factors that go with delivery, pooled from the models of Analysis 6 | Added, from the first draft of the paper | 2027-01-01 | D-99 |
+| F1 score of the agreement | Added, from the first draft of the paper | 2027-01-01 | D-99 |
 | The hospitals of all sites compared in a second round | Added, after the CLIF proning study | 2027-01-01 | D-97 |
 | One reference patient for Analysis 6 at every site | Changed: the plan has the site medians as an interim rule | 2027-01-01 | D-96 |

@@ -105,7 +105,7 @@ else
   echo "    1. Start a new R session in RStudio."
   echo "    2. Run:  setwd(\"$PROJECT_ROOT\")"
   echo "    3. Run:  source(\"code/ABTRISE_run_all.R\")"
-  echo "    4. Then, in this terminal:  uv run python code/07_share.py   (makes output_to_share/)"
+  echo "    4. Then, in this terminal:  uv run python code/07_share.py   (makes output/final_no_phi/)"
   echo
   echo "  That single source() will run all four analysis scripts in order:"
   echo "    - code/ABTRISE_01_setup_c.R          (auto-sourced by the next three)"

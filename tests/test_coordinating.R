@@ -542,17 +542,17 @@ write_manifest <- function(folder, site, version) {
 checks <- file.path(tempfile("coordinating_checks_"))
 small <- data.frame(group = "Both", VFD_28 = 3, n = 12)
 for (site in c("A", "B", "C")) {
-  folder <- file.path(checks, paste0("from_", site), "output_to_share")
+  folder <- file.path(checks, paste0("from_", site), "final_no_phi")
   write_file(small, folder, paste0("counts_", site, ".csv"))
   write_file(small, folder, paste0("other_", site, ".csv"))
   if (site == "B") write_file(data.frame(hospitalization_id = 1, recorded_dttm = "2020-01-01 10:00", n = 1), folder, "rows_B.csv")
   write_manifest(folder, site, if (site == "C") "rules-7" else "rules-8")
 }
-write_file(transform(small, n = 13), file.path(checks, "from_A", "output_to_share"), "other_A.csv")       # changed after the run
+write_file(transform(small, n = 13), file.path(checks, "from_A", "final_no_phi"), "other_A.csv")       # changed after the run
 sites <- site_folders(checks)
 checked <- check_sites(sites, c("counts_{site}.csv", "other_{site}.csv", "absent_{site}.csv", "rows_{site}.csv"), expected_sites = c("A", "B", "C", "D"))
 status <- function(site, item) checked$status[checked$site == site & checked$item == item]
-stopifnot(identical(sites$site, c("A", "B", "C")), all(basename(sites$folder) == "output_to_share"),
+stopifnot(identical(sites$site, c("A", "B", "C")), all(basename(sites$folder) == "final_no_phi"),
           status("A", "counts_{site}.csv") == "received", status("A", "other_{site}.csv") == "checksum differs",
           status("A", "absent_{site}.csv") == "missing", status("A", "manifest") == "received",
           status("B", "rows_{site}.csv") == "refused", grepl("hospitalization_id, recorded_dttm", checked$reason[checked$status == "refused"]),
@@ -730,10 +730,26 @@ stopifnot(identical(unique(agree$check), c("flow diagram = Table 1", "no model h
           result_of("B", "no model has more hospitalizations than Table 1") == "agree",
           result_of("C", "no model has more hospitalizations than Table 1") == "differ", nrow(agree) == 8)
 # The number of the flow diagram is read from the site's file of ventilator days.
-diagram <- list(diagram = "vent_days", nodes = list(list(kind = "box", id = "icu_days", lines = list(list(id = "days", n = 9000))),
-                                                    list(kind = "box", id = "vent_days", lines = list(list(id = "days", n = 4000), list(id = "hospitalizations", n = 300)))))
-writeLines(jsonlite::toJSON(diagram, auto_unbox = TRUE), file.path(reading, "A", "consort_vent_days_A.json"))
+flow_line <- function(id, label, n) list(id = id, label = label, n = n)
+flow_file <- function(site_folder, site, few, left, diagram = "vent_days") {
+  nodes <- list(list(kind = "box", id = "icu_days", lines = list(flow_line("days", "Days in the ICU", 9000))),
+                list(kind = "exclusion", id = "not_vent_day", lines = list(flow_line("total", "Excluded", 9000 - left), flow_line("few", "A rare reason", few))),
+                list(kind = "box", id = "vent_days", lines = list(flow_line("days", "Ventilator days", left), flow_line("hospitalizations", "Hospitalizations", 300))))
+  folder <- file.path(site_folder, "flow_diagrams")
+  dir.create(folder, recursive = TRUE, showWarnings = FALSE)
+  writeLines(jsonlite::toJSON(list(diagram = diagram, nodes = nodes), auto_unbox = TRUE, null = "null"), file.path(folder, paste0("consort_", diagram, "_", site, ".json")))
+}
+flow_file(file.path(reading, "A"), "A", 20, 4000)
 stopifnot(flow_diagram_count(file.path(reading, "A"), "A") == 300, is.na(flow_diagram_count(file.path(reading, "B"), "B")))
+
+# The flow diagrams are added up line by line. A number that one site hid makes the sum unknown, and the sum of the others is kept.
+flow_file(file.path(reading, "B"), "B", NULL, 5000)
+both <- bind_rows(flow_rows(file.path(reading, "A"), "A", "vent_days"), flow_rows(file.path(reading, "B"), "B", "vent_days"))
+flow <- pool_flow(both)
+stopifnot(identical(flow$line, c("days", "total", "few", "days", "hospitalizations")), identical(flow$n, c(18000, 9000, NA, 9000, 600)),
+          identical(flow$n_shown, c(18000, 9000, 20, 9000, 600)), identical(flow$n_sites_hidden, c(0, 0, 1, 0, 0)), all(flow$n_sites == 2),
+          is.null(flow_rows(file.path(reading, "C"), "C", "vent_days")),
+          inherits(try(pool_flow(both[-1, ]), silent = TRUE), "try-error"))        # the sites must have the same steps
 
 # ---- the figures: each one is drawn once and saved at its final size ------------------------------------
 figures <- tempfile("coordinating_figures_")
@@ -826,6 +842,12 @@ write_site <- function(root, site, log_sat, version = checkout_version(), site_c
   write_file(by_tens[-1], folder, paste0("diagnostics/", site, "_table1_ranges.csv"))
   write_file(data.frame(group = c("Both", "Neither"), from = c(20, 0), to = c(20, 0), n = c(30, 12)), folder, paste0("A4_VFD_outcomes/models/", site, "_A4_vfd_counts.csv"))
   if (site != "C") write_file(stays[stays$site == "A", -1], folder, paste0("A5_mort_outcomes/models/", site, "_A5_los_counts.csv"))
+  for (diagram in names(FLOW_FILES)) flow_file(folder, site, 20, 4000, diagram)
+  for (trial in c("SAT", "SBT")) {
+    factors <- c("(Intercept)", "age", if (trial == "SBT") "sedation_prior")                    # every SAT-eligible day has a sedative: no estimate
+    write_file(transform(model_rows_of("", log_sat)[seq_along(factors), ], term = factors, trial = trial, model = NULL), folder,
+               paste0("A6_benchmark_outcomes/models/", site, "_A6_", trial, "_glmm_coefs.csv"))
+  }
   writeLines(sprintf('{"site": "%s", "definitions_version": "%s"}', site, version), file.path(folder, paste0("export_metadata_", site, ".json")))
   write_manifest(folder, site, version)
 }
@@ -837,7 +859,7 @@ invisible(capture.output(run <- main(input, output)))
 BAYES_TAU_PRIOR_SCALE <- NA
 
 read_output <- function(file) read.csv(file.path(output, file), stringsAsFactors = FALSE)
-expected <- c("disposition.csv", "table1_pooled.csv", "agreement_pooled.csv", "outcome_models_pooled.csv", "outcome_models_by_site.csv",
+expected <- c("disposition.csv", "flow_pooled.csv", "delivery_factors_pooled.csv", "table1_pooled.csv", "agreement_pooled.csv", "outcome_models_pooled.csv", "outcome_models_by_site.csv",
               "definitions_pooled.csv", "known_effect_pooled.csv", "landmark_pooled.csv", "delivery_pooled.csv", "delivery_by_hospital.csv",
               "vfd_los_pooled.csv", "methods_as_run.txt")
 figure_files <- list.files(file.path(output, "figures"))
@@ -887,15 +909,16 @@ stopifnot(stops(main(input, output)))
 # A site that sends none of the count files: those products are skipped with the reason, and the run ends.
 only_models <- tempfile("coordinating_models_only_")
 for (i in 1:2) write_site(only_models, c("A", "B")[i], y[i])
-count_files <- FILES[c("table1", "agreement", "delivery", "vfd_counts", "los_counts")]
+count_files <- c(FILES[c("table1", "agreement", "delivery", "vfd_counts", "los_counts")], FLOW_FILES)
 for (site in c("A", "B")) unlink(site_file(file.path(only_models, site), site, count_files))
 output_models <- tempfile("coordinating_output_models_")
 invisible(capture.output(second <- main(only_models, output_models)))
-stopifnot(length(second$skipped) == 6, all(vapply(unname(count_files), function(file) any(grepl(file, second$skipped, fixed = TRUE)), logical(1))),
+stopifnot(length(second$skipped) == 7, any(grepl("no site sent a flow diagram", second$skipped)),
+          all(vapply(unname(FILES[c("table1", "agreement", "delivery", "vfd_counts", "los_counts")]), function(file) any(grepl(file, second$skipped, fixed = TRUE)), logical(1))),
           file.exists(file.path(output_models, c("outcome_models_pooled.csv", "disposition.csv", "methods_as_run.txt"))),
           nrow(read.csv(file.path(output_models, "outcome_models_leave_one_out.csv"))) == 0,        # two sites: nobody to leave out
           !file.exists(file.path(output_models, c("table1_pooled.csv", "delivery_pooled.csv", "vfd_los_pooled.csv"))),
-          any(grepl("^SKIPPED \\(6\\)", readLines(file.path(output_models, "methods_as_run.txt")))))
+          any(grepl("^SKIPPED \\(7\\)", readLines(file.path(output_models, "methods_as_run.txt")))))
 
 # The sites must have run the definitions version of this checkout: the one in config/abtrise_params.yaml, which
 # script 01 carries as SPEC_VERSION. Sites with another version are set aside, and nothing of theirs is pooled.
@@ -989,7 +1012,7 @@ stopifnot(trouble_sat$sites == "G1; G2; K", near(trouble_sat$estimate, exp(mean(
 trouble_methods <- readLines(file.path(output_trouble, "methods_as_run.txt"))
 said <- function(text) any(grepl(text, trouble_methods, fixed = TRUE))
 settings_in_script <- sub(" <-.*$", "", grep("^[A-Z][A-Z0-9_]+ <- ", readLines("code/coordinating/combine_sites.R", warn = FALSE), value = TRUE))
-settings_in_script <- setdiff(settings_in_script, c("MODEL_FILES", "FILES", "EXPECTED_FILES", "COEFFICIENT_COLUMNS", "REQUIRED_COLUMNS", "COORDINATING", "SETTINGS"))
+settings_in_script <- setdiff(settings_in_script, c("MODEL_FILES", "FILES", "FLOW_FILES", "EXPECTED_FILES", "COEFFICIENT_COLUMNS", "REQUIRED_COLUMNS", "COORDINATING", "SETTINGS"))
 stopifnot(said(paste("Input folder:", normalizePath(trouble))), said("Commit of this checkout:"),
           any(grepl("^  G1: .*manifest written 2027-01-01 12:00:00.*md5 of the manifest [0-9a-f]{32}", trouble_methods)),
           setequal(settings_in_script, SETTINGS), all(vapply(SETTINGS, function(name) said(paste0("  ", name, " <- ")), logical(1))),
@@ -1010,6 +1033,40 @@ stopifnot(is.na(trouble_sat$pi.low), nrow(left_out) == 6, setequal(left_out$site
 # Every product is made. The prediction interval is there, and so are the estimate without each site in turn, the
 # estimate over all sites whatever their covariates, the mixed model of 24 hospitals and the bivariate model of agreement.
 # (The Bayesian sensitivity takes 3 seconds for each estimate of 12 sites: the run of three sites above checks it.)
+# They send what the paper needs as well: Table 1 from the code of the sites (code/helper/site_summaries.R), a check of the
+# outcome models, and whole flow diagrams.
+site_code <- new.env()
+for (file in c("outcomes.R", "site_summaries.R")) sys.source(file.path("code", "helper", file), site_code)
+paper <- new.env()
+sys.source(file.path("code", "coordinating", "paper_tables.R"), paper)
+paper_files <- function(folder, site, n = 400) {
+  lines <- paper$TABLE1_LINES
+  variables <- data.frame(variable = lines$variable, kind = ifelse(lines$show == "median", "continuous", "categorical"), column = lines$variable)
+  values <- function(variable, show) switch(show, median = sample(site_code$TABLE1_GRIDS[[variable]]$from, n, TRUE), yes = site_code$yes_no(rbinom(n, 1, 0.4)),
+                                            levels = factor(sample(c("first", "second"), n, TRUE)))
+  patients <- data.frame(Map(values, lines$variable, lines$show))
+  names(patients) <- lines$variable
+  patients$share <- runif(n) * rbinom(n, 1, 0.5)
+  groups <- list(Overall = patients, `SAT-Eligible` = patients[1:300, ], `SBT-Eligible` = patients[101:400, ])
+  groups <- c(groups, site_code$split_by_trial(groups[[2]], "share", "SAT"), site_code$split_by_trial(groups[[3]], "share", "SBT"))
+  write_file(site_code$table1_pooling(groups, variables), folder, paste0("diagnostics/", site, "_table1_pooling.csv"))
+  write_file(site_code$table1_ranges(groups, variables), folder, paste0("diagnostics/", site, "_table1_ranges.csv"))
+  write_file(model_rows_of("A5_mortality_anydeath", 0.1), folder, paste0("A5_mort_outcomes/models/", site, "_A5_mortality_anydeath_coefs.csv"))
+
+  box <- function(id, ..., kind = "box") list(kind = kind, id = id, lines = list(...))
+  trial_days <- function(delivery) list(
+    box("vent_days", flow_line("days", "Ventilator days", 4000)),
+    box("not_eligible", flow_line("total", "Excluded", 2500), flow_line("early", "First day", 1500), flow_line("other", "Another reason", 1000), kind = "exclusion"),
+    box("eligible", flow_line("days", "Eligible days", 1500), flow_line("hospitalizations", "Hospitalizations", 300)),
+    box(delivery, flow_line("delivered", "Trial found", 600), flow_line("none", "No trial", 900), kind = "panel"))
+  diagrams <- list(
+    cohort = list(box("all", flow_line("hospitalizations", "Hospitalizations", 900), flow_line("patients", "Patients", 800)),
+                  box("age", flow_line("total", "Excluded", 400), flow_line("young", "Younger than 18 y", 400), kind = "exclusion"),
+                  box("cohort", flow_line("hospitalizations", "Hospitalizations", 500), flow_line("patients", "Patients", 450))),
+    vent_days = list(box("vent_days", flow_line("days", "Ventilator days", 4000), flow_line("hospitalizations", "Hospitalizations", n), flow_line("patients", "Patients", 380))),
+    sat_days = trial_days("primary_delivery"), sbt_days = trial_days("SBT_delivery_2min_primary"))
+  for (diagram in names(diagrams)) writeLines(jsonlite::toJSON(list(diagram = diagram, nodes = diagrams[[diagram]]), auto_unbox = TRUE), site_file(folder, site, FLOW_FILES[[diagram]]))
+}
 study <- tempfile("coordinating_study_")
 study_sites <- sprintf("S%02d", 1:12)
 study_log_sat <- round(rnorm(12, 0.3, 0.25), 3)
@@ -1022,6 +1079,9 @@ for (i in 1:12) {
                               eligible_column = "SBT_eligible", n_vent_days = 900, n_eligible_days = eligible,
                               n_delivered = rbinom(2, eligible, plogis(rnorm(2, -0.5, 0.7))))
   write_site(study, study_sites[i], study_log_sat[i], site_cells = two_hospitals, site_delivery = two_delivered)
+  paper_files(file.path(study, study_sites[i]), study_sites[i])
+  change_file(file.path(study, study_sites[i]), study_sites[i], FILES[["specifications"]], function(table) rbind(table, transform(table[1, ], model = "A5_mortality_anydeath")))
+  write_manifest(file.path(study, study_sites[i]), study_sites[i], version)
 }
 change_file(file.path(study, "S12"), "S12", FILES[["specifications"]], function(table) transform(table, covariates_used = "age; sex"))   # other covariates
 write_manifest(file.path(study, "S12"), "S12", version)
@@ -1034,6 +1094,9 @@ eleven <- pool_estimates(study_log_sat[1:11], rep(se, 11), study_sites[1:11], se
 twelve <- pool_estimates(study_log_sat, rep(se, 12), study_sites)$summary
 study_agreement <- read_study("agreement_pooled.csv")
 study_delivery <- read_study("delivery_pooled.csv")
+study_factors <- read_study("delivery_factors_pooled.csv")
+study_found <- subset(read_study("table1_pooled.csv"), variable == "Sex" & level == "first")
+of_group <- function(group) study_found$n[study_found$group == group]
 stopifnot(length(studied$skipped) == 0, file.exists(file.path(output_study, c(expected, "outcome_models_leave_one_out.csv"))),
           study_sat$n_sites == 11, near(study_sat$estimate, exp(eleven$estimate), 1e-5),                               # S12 has other covariates
           near(c(study_sat$pi.low, study_sat$pi.high), exp(c(eleven$pi.low, eleven$pi.high)), 1e-5),                   # 11 sites: a prediction interval
@@ -1042,7 +1105,21 @@ stopifnot(length(studied$skipped) == 0, file.exists(file.path(output_study, c(ex
           all(study_agreement$n_hospitals[study_agreement$metric != "Kappa"] == 24), study_delivery$n_hospitals == 24,
           grepl("mixed model", study_delivery$method), !is.na(study_delivery$tau2),
           all(!is.na(study_agreement$bivariate_share[study_agreement$metric %in% two])),
-          study_seconds < 30)
+          # The factors of delivery are pooled like the outcome models, without the intercept. All 12 sites have one model.
+          identical(study_factors$term, c("age", "age", "sedation_prior")), identical(study_factors$trial, c("SAT", "SBT", "SBT")),
+          all(study_factors$n_sites == 12), near(study_factors$estimate[1], exp(0.2), 1e-5), all(study_factors$measure == "Odds ratio"),
+          of_group("SAT-Found") + of_group("SAT-Not found") == of_group("SAT-Eligible"),
+          study_seconds < 40)
+
+# The tables and figures of the paper come from the pooled results with the script manuscript.R, as the coordinating
+# center runs it. tests/test_manuscript.R checks the numbers in them.
+if (requireNamespace("flextable", quietly = TRUE)) {
+  paper <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", "code/coordinating/manuscript.R", shQuote(output_study)), stdout = TRUE, stderr = TRUE))
+  cat(grep("NOT MADE|Error", paper, value = TRUE), sep = "\n")
+  stopifnot(is.null(attr(paper, "status")), any(paper == "Every table and figure was made."),
+            file.exists(file.path(output_study, "manuscript_tables", c("main_tables.docx", "supplement_tables.docx", "results_text.docx", "table_3.csv", "etable_3.csv"))),
+            file.exists(file.path(output_study, "manuscript_figures", c("figure_1.pdf", "figure_2.png", "figure_legends.docx"))))
+} else cat("The package flextable is not installed: manuscript.R was not run\n")
 
 # The output folder is checked before anything is written: not inside the input, and nothing is created when the run stops early.
 given_twice <- tempfile("coordinating_given_twice_")

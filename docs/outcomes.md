@@ -156,7 +156,7 @@ S8 has no model: the extubation would be part of the exposure and of the outcome
 
 For S12, two tables from Python count the ventilator days that are eligible by one rule and not by the other: `sat_eligibility_hours_<site>.csv` and `sbt_eligibility_hours_<site>.csv` (D-82).
 
-S13 is built from a second table of step 02, `output_phi/wide_dataset_carry_6h.parquet`, which is row-level and never shared. For the SBT screen, a vasopressor whose dose has lapsed no longer counts as running, so with 6 hours some days pass the vasopressor screen sooner. For the SAT, a sedative that has lapsed no longer counts as running, so fewer days are eligible. `dose_entry_gaps_<site>.csv` shows how often the running doses of a site go 6, 12 and 24 hours without a newer entry (D-83).
+S13 is built from a second table of step 02, `output/intermediate_phi/wide_dataset_carry_6h.parquet`, which is row-level and never shared. For the SBT screen, a vasopressor whose dose has lapsed no longer counts as running, so with 6 hours some days pass the vasopressor screen sooner. For the SAT, a sedative that has lapsed no longer counts as running, so fewer days are eligible. `dose_entry_gaps_<site>.csv` shows how often the running doses of a site go 6, 12 and 24 hours without a newer entry (D-83).
 
 In S14 the SAT keeps its primary definition. The limit of 0.2 of the main rule says who could be considered for weaning, and 0.1 is nearer to who is safe to extubate (D-84).
 

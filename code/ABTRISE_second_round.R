@@ -2,10 +2,10 @@
 # ABT-RISE: the second round of the comparison of hospitals (D-97)
 #
 # WHEN: after the first run (run_all.sh), when the coordinating center has sent the file global_coefficients.csv.
-#       It uses File 1 and File 2 of the first run, which stay in output_phi/. Do not run the first run again in between.
+#       It uses File 1 and File 2 of the first run, which stay in output/intermediate_phi/. Do not run the first run again in between.
 # RUN:  Rscript --vanilla code/ABTRISE_second_round.R <path of global_coefficients.csv>
 #       uv run python code/08_share_second_round.py
-# GIVES output_to_share_second_round/, with one small table: for each hospital and trial the eligible days, the trials, and
+# GIVES output/final_no_phi_second_round/, with one small table: for each hospital and trial the eligible days, the trials, and
 #       the rate expected with the coefficients of all sites. Small counts are hidden as in the first run (D-93).
 # WHY:  code/helper/second_round.R. It follows the proning study of the CLIF consortium.
 # =============================================================================
@@ -14,7 +14,7 @@ if (length(arguments) != 1 || !file.exists(arguments[1])) stop("Usage: Rscript -
 
 suppressPackageStartupMessages(library(here))
 source(here::here("code", "ABTRISE_config.R"))
-results_dir <- here::here("output_phi", "second_round")
+results_dir <- here::here("output", "intermediate_phi", "second_round")
 unlink(results_dir, recursive = TRUE)                        # nothing of an earlier second round stays
 metadata_file <- file.path(out_dir, paste0("export_metadata_", site_id, ".json"))
 if (!file.exists(metadata_file)) stop("The results of the first run are not in ", out_dir)

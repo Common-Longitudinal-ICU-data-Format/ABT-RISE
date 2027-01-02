@@ -11,7 +11,7 @@
 #      abtrise_output_dir). No edits needed in this file.
 #   2. Open this file in RStudio
 #   3. Click Source (or Ctrl+Shift+Enter)
-#   4. The full results appear in output_phi/results/. Step 07 (code/07_share.py) then makes output_to_share/
+#   4. The full results appear in output/intermediate_phi/results/. Step 07 (code/07_share.py) then makes output/final_no_phi/
 #
 # SCRIPTS RUN IN ORDER:
 #   1. ABTRISE_01_setup_c.R       -- data load, diagnostics, Table 1
@@ -23,7 +23,7 @@
 #   - Each script is wrapped in tryCatch so a failure in one script does
 #     not prevent the others from running
 #   - Errors are logged to the console with the script name and message
-#   - Run step 07 after this script, and check output_to_share/ before you send it
+#   - Run step 07 after this script, and check output/final_no_phi/ before you send it
 #
 # RUN TIME:
 #   Plan for hours at a large site. Most models are fitted on 20 imputed copies,

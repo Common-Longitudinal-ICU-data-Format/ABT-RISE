@@ -1,4 +1,4 @@
-"""The folder that leaves the site: output_to_share/, built from the full results in output_phi/results/ (D-93).
+"""The folder that leaves the site: output/final_no_phi/, built from the full results in output/intermediate_phi/results/ (D-93).
 
 CLIF asks for at least 10 patients behind every shared number (CLIF-Project-Template, README and output/README.md).
 The rules here, in the order in which they are applied to a table:
@@ -265,21 +265,21 @@ SHARED = {
     "diagnostics/sedation_*.csv": Rule(parts=(("n_days", "n_total_days"),)),
     "diagnostics/zero_*_profile.csv": Rule(shares=tuple((name, "n") for name in ("pct_extubated", "pct_death", "pct_vfd28"))),
     # Counts of the Python steps
-    "a3_death_records.csv": Rule(),
-    "a3_endings.csv": Rule(sums=(("n_with_sbt", "n_without_sbt", "n_hospitalizations"),),
+    "outcome_counts/a3_death_records.csv": Rule(),
+    "outcome_counts/a3_endings.csv": Rule(sums=(("n_with_sbt", "n_without_sbt", "n_hospitalizations"),),
                            over=(("rule",), ("n_hospitalizations", "n_with_sbt", "n_without_sbt"))),
-    "a3_reintubation.csv": Rule(sums=(("n_reintubated_48h", "n_died_or_hospice_48h", "n_neither_48h", "n_extubations"),),
+    "outcome_counts/a3_reintubation.csv": Rule(sums=(("n_reintubated_48h", "n_died_or_hospice_48h", "n_neither_48h", "n_extubations"),),
                                 parts=(("n_reintubated_7d", "n_extubations"), ("n_discharged_48h", "n_extubations"), ("n_discharged_7d", "n_extubations"))),
-    "a3_trials_followed.csv": Rule(parts=(("n_death_or_hospice_48h", "n_trials"), ("n_cancelled_extubation_48h", "n_trials"))),
-    "before_eligibility.csv": Rule(),
-    "analysis_files_columns.csv": Rule(),
-    "data_element_audit.csv": Rule(drop=("min", "max")),                         # one patient's value
-    "diagnosis_code_formats.csv": Rule(),
-    "dose_conversion_counts.csv": Rule(),
-    "dose_entry_gaps.csv": Rule(),
-    "flowsheet_charting_matrix.csv": Rule(),
-    "medication_units.csv": Rule(),
-    "sat_sbt_assessment_category_name_counts.csv": Rule(),
+    "outcome_counts/a3_trials_followed.csv": Rule(parts=(("n_death_or_hospice_48h", "n_trials"), ("n_cancelled_extubation_48h", "n_trials"))),
+    "outcome_counts/before_eligibility.csv": Rule(),
+    "data_checks/analysis_files_columns.csv": Rule(),
+    "data_checks/data_element_audit.csv": Rule(drop=("min", "max")),                         # one patient's value
+    "data_checks/diagnosis_code_formats.csv": Rule(),
+    "data_checks/dose_conversion_counts.csv": Rule(),
+    "data_checks/dose_entry_gaps.csv": Rule(),
+    "data_checks/flowsheet_charting_matrix.csv": Rule(),
+    "data_checks/medication_units.csv": Rule(),
+    "data_checks/sat_sbt_assessment_category_name_counts.csv": Rule(),
     "s?t_*/s?t_eligibility_hours.csv": Rule(over=((), ("n_days",))),
     "s?t_*/s?t_stats.csv": Rule(
         parts=(("eligible_event_count", "total_vent_days"),
@@ -342,17 +342,18 @@ def require_complete_run(results: Path) -> None:
 
 
 def start_run(phi: Path, share: Path) -> None:
-    """Empty folders for a new run. The results of the run before go to output_phi/earlier_results/."""
+    """Empty folders for a new run. The results of the run before go to output/intermediate_phi/earlier_results/."""
     results = phi / "results"
-    if results.exists() and any(results.iterdir()):
+    if any(path.is_file() for path in results.rglob("*")):
         (phi / "earlier_results").mkdir(exist_ok=True)
         shutil.move(results, phi / "earlier_results" / datetime.now().strftime("%Y-%m-%d_%H%M%S"))
     shutil.rmtree(share, ignore_errors=True)
-    results.mkdir(parents=True, exist_ok=True)
+    for folder in ("data_checks", "outcome_counts"):
+        (results / folder).mkdir(parents=True, exist_ok=True)
 
 
 def build_share(results: Path, share: Path, site: str) -> dict:
-    """Write output_to_share/ anew. Returns what was hidden in each file and which files stayed. Any error leaves no folder."""
+    """Write output/final_no_phi/ anew. Returns what was hidden in each file and which files stayed. Any error leaves no folder."""
     shutil.rmtree(share, ignore_errors=True)
     require_complete_run(results)
     try:
@@ -377,12 +378,12 @@ def _build_share(results: Path, share: Path, site: str) -> dict:
             header += [column for column in (protected[0] if protected else ()) if column not in header]
             write_table(protected, header, share / name)
             hidden[name] = sum(row[c] == "" != full[c] for row, full in zip(protected, table, strict=False) for c in row) if rule.ranges is None else 0
-        elif fnmatch(general, "consort_*.json"):
-            consort.save(protect_diagram(json.loads(path.read_text(encoding="utf-8"))), share)      # draws the picture again
+        elif fnmatch(general, "flow_diagrams/consort_*.json"):
+            consort.save(protect_diagram(json.loads(path.read_text(encoding="utf-8"))), share / "flow_diagrams")      # draws the picture again
         elif any(fnmatch(general, pattern) for pattern in AS_THEY_ARE):
             (share / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, share / name)
-        elif not fnmatch(general, "consort_*.png") and name != "run_status.json":
+        elif not fnmatch(general, "flow_diagrams/consort_*.png") and name != "run_status.json":
             stayed.append(name)
     write_manifest(results, share, site)
     return {"hidden": {name: n for name, n in hidden.items() if n}, "stayed": stayed}

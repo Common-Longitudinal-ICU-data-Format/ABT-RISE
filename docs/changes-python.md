@@ -130,7 +130,7 @@ R, V and S are the numbers of the work list for the rules document. P1 to P3 are
 | C13 | A sensitivity with a vasopressor limit of 0.1 for the SBT screen | sensitivity (added) | D-84 |
 | C14 | Started trials are counted by how they went on. None is called "failed" | output (added) | D-85 |
 | C15 | File 1 says which started SBTs the end of the ventilation cut short, for the known-effect test in R | column (added) | D-85, D-87 |
-| C16 | A last step makes the folder to share and hides small counts. All steps write to `output_phi/results/` | output | D-93 |
+| C16 | A last step makes the folder to share and hides small counts. All steps write to `output/intermediate_phi/results/` | output | D-93 |
 | C17 | File 2 has the ICU stay after the landmark, and race, ethnicity and language for the description of the patients | columns (added) | D-94, D-95 |
 
 D-86 fixes the bounds of a later check of the median weight. It is not coded, so it has no entry (section 9, point 3). D-87 is a proposed addition to the outcome analysis in R, for the statistician's review: C15 is its Python part. D-88, the episode models from the landmark, and D-89, mortality as a secondary outcome and the reporting guidelines, change no Python code. D-88 reads the `*_landmark` columns that File 2 has since A13. [changes-r.md](changes-r.md), section 2.10, has all three. D-90 and D-91 change the R output only: sections 2.11 and 2.12 there.
@@ -139,7 +139,7 @@ Part C also has three small changes without a decision, for Windows and for a si
 
 ## 2. Map of the pipeline
 
-Every step is a marimo file with little logic. The rules are in `code/helper/`, the numbers and lists in `config/abtrise_params.yaml`. "Private" is `output_phi/` (patient rows, never shared). "Shared" is `output_phi/results/` (counts only), from which step 07 makes `output_to_share/` (C16).
+Every step is a marimo file with little logic. The rules are in `code/helper/`, the numbers and lists in `config/abtrise_params.yaml`. "Private" is `output/intermediate_phi/` (patient rows, never shared). "Shared" is `output/intermediate_phi/results/` (counts only), from which step 07 makes `output/final_no_phi/` (C16).
 
 | Step | Reads | Writes, private | Writes, shared | Rules in |
 |---|---|---|---|---|
@@ -150,11 +150,11 @@ Every step is a marimo file with little logic. The rules are in `code/helper/`, 
 | 04 `04_sbt_both.py` | As step 03, without `sofa_days`, plus the day file of step 03 | `sbt_both_stabilities/sbt_day_level` | The same for SBT, and the counts of C6 and C14 | `sbt.py`, `trials.py`, `trial_contract.py`, `reports.py` |
 | 05 `05_analysis_dataset.py` | `cohort`, both day files, `wide_dataset`, `resp_waterfall_cohort`, `sofa_first_hours` | `analysis/file1_person_period`, `analysis/file2_hospitalization_level`, `analysis/imv_states` | Six count tables | `analysis_files.py`, `first_extubation.py`, `reports.py` |
 
-Private files are parquet. Steps 03 and 04 also put a copy of their day file under `output_phi/analysis/` for R.
+Private files are parquet. Steps 03 and 04 also put a copy of their day file under `output/intermediate_phi/analysis/` for R.
 
 **Every file that the steps write to the shared folder.** The entry in brackets added the file. A file without one was there at `0882f68`.
 
-| Step | Files in `output_phi/results/` |
+| Step | Files in `output/intermediate_phi/results/` |
 |---|---|
 | 01 | `consort_cohort_<site>` and `consort_vent_days_<site>` (each `.json` and `.png`), `data_element_audit_<site>.csv`, `dose_conversion_counts_<site>.csv` (two more columns, C10), `medication_units_<site>.csv`, `flowsheet_charting_matrix_<site>.csv`, `sat_sbt_assessment_category_name_counts.csv`, `diagnosis_code_formats_<site>.csv`, `export_metadata_<site>.json` |
 | 02 | `dose_entry_gaps_<site>.csv` (A21) |
@@ -1084,7 +1084,7 @@ No Python change. Python still writes `SAT_delivered_or_extubated` and its propo
 - **Now:** 12 hours is final (D-83). After the limit the dose is not known to run, and that moment is never read as a stop. A new sensitivity, `carry_6h`, runs the same rules with every running dose, of every drug, carried for 6 hours. It changes both trials. It is S13 in R.
 - **What differs:** for the SBT screen, a vasopressor whose dose has lapsed no longer counts as running, so with 6 hours some days pass the vasopressor screen sooner. For the SAT, a sedative that has lapsed no longer counts as running, so fewer days are eligible.
 - **Why:** PI, 2027-01-01. The team meeting of 2026-12-23 proposed 6 hours, to be confirmed by a colleague; that answer never came. No study or charting standard sets either number: judgment. With 6 hours, a dose charted once before 22:00 lapses before 04:00, so that night cannot reach its 6 eligible hours, and eligibility would follow how often a unit charts. 12 hours covers a unit that charts an unchanged infusion once per shift. So 12 hours is the main rule and 6 hours is shown beside it.
-- **Where:** `02_wide_dataset.py` writes a second table, `output_phi/wide_dataset_carry_6h.parquet`, built by the same functions with the 6-hour limit. It is row-level and never shared. `03_sat.py` and `04_sbt_both.py` read it. `sat.py` and `sbt.py`: `sensitivities` takes it as the new argument `wide_6h` and runs the same rules on it.
+- **Where:** `02_wide_dataset.py` writes a second table, `output/intermediate_phi/wide_dataset_carry_6h.parquet`, built by the same functions with the 6-hour limit. It is row-level and never shared. `03_sat.py` and `04_sbt_both.py` read it. `sat.py` and `sbt.py`: `sensitivities` takes it as the new argument `wide_6h` and runs the same rules on it.
 - **Switch:** `sensitivity.carry_hours`. It must be 6: the run stops otherwise, because the column names end in `_carry_6h`. `medications.carry_hours` must be longer.
 - **Columns:** File 1 has six more and File 2 two more (section 4). No new table: `dose_entry_gaps_<site>.csv` (A21) shows how often the running doses of a site go 6, 12 and 24 hours without a newer entry.
 - **Test:** `test_sat.py`: `test_a_dose_carried_for_six_hours_only`. `test_sbt.py`: `test_the_table_with_doses_carried_for_six_hours_has_its_own_columns`. `test_analysis_files.py`: `test_the_six_hour_carry_and_the_lower_vasopressor_limit_have_their_columns`.
@@ -1127,8 +1127,8 @@ No Python change. Python still writes `SAT_delivered_or_extubated` and its propo
 
 ### C16. The folder to share is made in one last step
 
-- **Before:** every step wrote to `output_to_share/`, small counts were shown as they are, and files of an earlier run stayed in the folder.
-- **Now:** every step writes to `RESULTS`, `output_phi/results/`. Step 07, `code/07_share.py`, makes `SHARE`, `output_to_share/`, with the rules of `code/helper/disclosure.py`: `protect()` for a table, `protect_diagram()` for a flow diagram, `merge_ranges()` for a table of ranges, and the list `SHARED` of what leaves the site. A new shared file needs a line there, or it stays at the site.
+- **Before:** every step wrote to the folder to share, then `output_to_share/`, small counts were shown as they are, and files of an earlier run stayed in the folder.
+- **Now:** every step writes to `RESULTS`, `output/intermediate_phi/results/`. Step 07, `code/07_share.py`, makes `SHARE`, `output/final_no_phi/`, with the rules of `code/helper/disclosure.py`: `protect()` for a table, `protect_diagram()` for a flow diagram, `merge_ranges()` for a table of ranges, and the list `SHARED` of what leaves the site. A new shared file needs a line there, or it stays at the site.
 - **Why:** PI, 2027-01-01 (D-93), after the rule of the CLIF project template.
 - **Test:** `tests/test_disclosure.py`.
 

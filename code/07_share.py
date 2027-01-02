@@ -6,7 +6,7 @@ app = marimo.App(width="full")
 
 @app.cell
 def _():
-    # Step 07: the folder that leaves the site, output_to_share/, from the full results in output_phi/results/.
+    # Step 07: the folder that leaves the site, output/final_no_phi/, from the full results in output/intermediate_phi/results/.
     # It hides counts of 1 to 10, and a second count where a total would give a hidden one back (D-93).
     # It runs last, and only after every script finished. The rules and the list of shared files: helper/disclosure.py.
     from helper import disclosure
@@ -20,7 +20,7 @@ def _():
 def _(SHARE, report):
     for _name, _n in report["hidden"].items():
         print(f"  {_n:>5} numbers hidden in {_name}")
-    print(f"Stay at the site, in output_phi/results/: {len(report['stayed'])} files (pictures, text tables, details of this site)")
+    print(f"Stay at the site, in output/intermediate_phi/results/: {len(report['stayed'])} files (pictures, text tables, details of this site)")
     print(f"Folder to share: {SHARE}. Look through it before you send it.")
     return
 

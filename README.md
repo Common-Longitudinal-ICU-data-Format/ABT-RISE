@@ -164,47 +164,26 @@ Fourteen other definitions of the trials, S1 to S14, run beside the main ones. E
 
 ## Expected results
 
-Two folders appear in the project folder. Git ignores both.
+The results go into two folders. Git ignores both.
 
 | Folder | Content | Share? |
 |---|---|---|
-| `output_phi/` | Row-level data: one row per patient, per day or per charted time. The working files of the steps, such as `wide_dataset.parquet` and `wide_dataset_carry_6h.parquet` of step 02, and File 1 and File 2 in `output_phi/analysis/`. Also the **full results** in `output_phi/results/`, with every table, figure and small count, for your own use, and those of earlier runs in `output_phi/earlier_results/` | **Never.** It must not leave your site |
-| `output_to_share/` | Aggregate tables and model results, made by the last step from the full results. Counts of 1 to 10 are hidden | Yes, after [your check](#5-check-and-share-the-results) |
+| `output/intermediate_phi/` | Row-level data: one row per patient, per day or per charted time. The working files of the steps, such as `wide_dataset.parquet` and `wide_dataset_carry_6h.parquet` of step 02, and File 1 and File 2 in `output/intermediate_phi/analysis/`. Also the **full results** in `output/intermediate_phi/results/`, with every table, figure and small count, for your own use, and those of earlier runs in `output/intermediate_phi/earlier_results/` | **Never.** It must not leave your site |
+| `output/final_no_phi/` | Aggregate tables and model results, made by the last step from the full results. Counts of 1 to 10 are hidden | Yes, after [your check](#5-check-and-share-the-results) |
 
-An empty cell in `output_to_share/` is a number that was hidden. `NA` is one that was never known. Pictures (except the four flow diagrams) and the text versions of Table 1 stay in `output_phi/results/`, because their numbers cannot be hidden.
+An empty cell in `output/final_no_phi/` is a number that was hidden. `NA` is one that was never known. Pictures (except the four flow diagrams) and the text versions of Table 1 stay in `output/intermediate_phi/results/`, because their numbers cannot be hidden.
 
-In the file names, `<site>` is your `site_name`. Steps 01 to 05 write these files to `output_phi/results/`:
+[output/README.md](output/README.md) lists every file that leaves the site, what it holds, and which table or figure of the paper it goes into. The layout is that of the CLIF project template:
 
-| Files | Step | Content |
+| Folder in `results/` and in `final_no_phi/` | Steps | Content |
 |---|---|---|
-| `consort_cohort_<site>`, `consort_vent_days_<site>` (`.json`, `.png`) | 01 | Flow diagrams of the cohort and of the ventilator days |
-| `data_element_audit_<site>.csv` | 01 | Which columns and categories your site has |
-| `flowsheet_charting_matrix_<site>.csv`, `sat_sbt_assessment_category_name_counts.csv` | 01 | What your SAT and SBT flowsheets hold |
-| `dose_conversion_counts_<site>.csv`, `medication_units_<site>.csv` | 01 | Medication checks: units, and doses that could not be converted. In the first file, `n_rows_median_weight` and `n_hospitalizations_median_weight` count the doses and hospitalizations converted with the median weight of the site, because the patient has no weight |
-| `diagnosis_code_formats_<site>.csv` | 01 | Diagnosis formats |
-| `export_metadata_<site>.json` | 01 | Code version, definitions version, settings and run time |
-| `dose_entry_gaps_<site>.csv` | 02 | How long running doses go without a newer entry |
-| `consort_sat_days_<site>` (`.json`, `.png`) | 03 | Flow diagram of the SAT days |
-| `sat_standard/`: `table1.csv`, `table1.json`, `sat_stats_<site>.csv`, `delivery_concordance_summary.csv` | 03 | Table 1 over ventilator days, rates per hospital and agreement with the flowsheet. The agreement file is written only when the site charts SAT delivery |
-| `sat_standard/sat_eligibility_hours_<site>.csv` | 03 | Ventilator days that are SAT-eligible with the six hours in a row, with the six hours added up (S12), or with both, and the reason for which the main rule does not count a day |
-| `consort_sbt_days_<site>` (`.json`, `.png`) | 04 | Flow diagram of the SBT days |
-| `sbt_both_stabilities/`: `table1.csv`, `table1.json`, `sbt_stats_<site>.csv`, `delivery_concordance_summary.csv` | 04 | The same for the SBT |
-| `sbt_both_stabilities/sbt_eligibility_hours_<site>.csv` | 04 | The same count as for the SAT, for the SBT |
-| `sbt_both_stabilities/sbt_rule_counts_<site>.csv` | 04 | The days and hospitalizations that each rule for the modes and the PEEP moves |
-| `sbt_both_stabilities/sbt_started_trials_<site>.csv` | 04 | Per hospital, the SBTs that started (2 minutes), by how they went on: held 30 minutes, ended with the ventilation before 30 minutes, or started, not sustained to 30 minutes. No trial is called "failed" |
-| `a3_endings_<site>.csv` | 05 | How the first ventilation ended, for the main rule and for 7 days, with and without an SBT (Analysis 3) |
-| `a3_death_records_<site>.csv` | 05 | The limits of the death records: whether the site sees deaths after a discharge |
-| `a3_trials_followed_<site>.csv` | 05 | Trials of the rules, trials found only by the mode Blow by, and flowsheet trials: how many were followed within 48 hours by death or a discharge to hospice |
-| `a3_reintubation_<site>.csv` | 05 | Reintubation after the first extubation, in three groups. A table, no model |
-| `before_eligibility_<site>.csv` | 05 | What happened before a patient was first eligible for an SAT or SBT |
-| `analysis_files_columns_<site>.csv` | 05 | Every column of File 1 and File 2, and how often it is empty |
-
-Step 06, the R analysis, writes these folders. Every file name there starts with `<site>_`.
-
-| Folder | Content |
-|---|---|
-| `diagnostics/` | Table 1, missing data, exclusions, delivery rates per hospital, model records (`model_specs`, `covariate_checks`, `model_vcov`), `session_info` and `<site>_flowsheet_documented_years.csv` |
-| `A2_criterion/`, `A3_tte_outcomes/`, `A4_VFD_outcomes/`, `A5_mort_outcomes/`, `A6_benchmark_outcomes/` | `models/`, `tables/` and `figures/` of each analysis. `tables/` can be empty. `A2_criterion/` has no results at a site without flowsheets |
+| `flow_diagrams/` | 01, 03, 04 | Four flow diagrams (`.json` with the numbers, `.png` with the drawing): the cohort, the ventilator days, the SAT days and the SBT days |
+| `data_checks/` | 01, 02, 05 | What your site charts: columns and categories, flowsheets, units and doses, diagnosis formats, gaps between dose entries, empty columns |
+| `sat_standard/`, `sbt_both_stabilities/` | 03, 04 | Rates for each hospital, days that the eligibility rules count differently, started trials, and agreement with the flowsheet. The agreement file is written only when your site charts delivery |
+| `outcome_counts/` | 05 | How the first ventilation ended, reintubation, what followed a trial, the limits of the death records, and what came before eligibility |
+| `diagnostics/` | 06 | Table 1, missing data, delivery for each hospital, and a record of each model |
+| `A2_criterion/` to `A6_benchmark_outcomes/` | 06 | The models and tables of each analysis. `A2_criterion/` has no results at a site without flowsheets |
+| `export_metadata_<site>.json`, `<site>_shared_files_manifest.csv` | 01, 07 | The code, settings and version of the run, and the checksum of each shared file |
 
 ## Detailed instructions for running the project
 
@@ -348,13 +327,13 @@ The script runs eight steps. After a step fails, it skips the steps that follow:
 | Step | Script | What it does |
 |---|---|---|
 | 01 | `code/01_cohort.py` | Cohort, ventilation episodes, ventilator days, cleaned tables |
-| 02 | `code/02_wide_dataset.py` | One table with all data, one row per charted time. A second table, `output_phi/wide_dataset_carry_6h.parquet`, is the same with every running dose carried for 6 hours, for the sensitivity S13 |
+| 02 | `code/02_wide_dataset.py` | One table with all data, one row per charted time. A second table, `output/intermediate_phi/wide_dataset_carry_6h.parquet`, is the same with every running dose carried for 6 hours, for the sensitivity S13 |
 | 02b | `code/02b_sofa.py` | Worst SOFA score of each ICU day and of the first 24 hours after intubation |
 | 03 | `code/03_sat.py` | SAT eligibility and delivery |
 | 04 | `code/04_sbt_both.py` | SBT eligibility and delivery |
 | 05 | `code/05_analysis_dataset.py` | File 1 (one row per ventilator day) and File 2 (one row per hospitalization) |
 | 06 | `code/ABTRISE_run_all.R` | Analyses A2 to A6 |
-| 07 | `code/07_share.py` | The folder to share, `output_to_share/`, from the full results. It hides small counts and prints in which files |
+| 07 | `code/07_share.py` | The folder to share, `output/final_no_phi/`, from the full results. It hides small counts and prints in which files |
 
 A complete run ends with `Passed: 8 / 8`. The console output is also saved as `run_log_<date>_<time>.log` in the project folder.
 
@@ -389,33 +368,33 @@ Then make the folder to share, in the terminal: `uv run python code/07_share.py`
 > [!WARNING]
 > **The last step hides counts of 1 to 10 in each table, and a second count where a total would give one back.** CLIF asks for at least 10 patients behind every shared number. Two tables together can still give a small count back. The study accepts this: the folder goes to the coordinating center only, which censors small counts before anything is published (D-98). The step does not know the rules of your site. Look through the folder before it leaves, and remove what your site does not allow.
 
-1. Confirm that all eight steps passed. Without that there is no `output_to_share/`.
-2. In `output_phi/results/`, look at `consort_cohort_<site>.png` and at Table 1 in `diagnostics/`. Do the numbers fit your ICUs?
-3. Open `data_element_audit_<site>.csv`. Is something missing that your site does chart?
+1. Confirm that all eight steps passed. Without that there is no `output/final_no_phi/`.
+2. In `output/intermediate_phi/results/`, look at `flow_diagrams/consort_cohort_<site>.png` and at Table 1 in `diagnostics/`. Do the numbers fit your ICUs?
+3. Open `data_checks/data_element_audit_<site>.csv`. Is something missing that your site does chart?
 4. Look at the files that show how your data meet the rules:
-   - `dose_entry_gaps_<site>.csv`: a large `share_over_12h` means that many running doses end without a charted stop
-   - `diagnosis_code_formats_<site>.csv`: which diagnosis formats your site has
-   - `analysis_files_columns_<site>.csv`: columns that are empty
-   - the flow diagrams of the SAT and SBT days: how many days are "Not known"
-5. In `output_to_share/`, check for data that could identify a patient:
+   - `data_checks/dose_entry_gaps_<site>.csv`: a large `share_over_12h` means that many running doses end without a charted stop
+   - `data_checks/diagnosis_code_formats_<site>.csv`: which diagnosis formats your site has
+   - `data_checks/analysis_files_columns_<site>.csv`: columns that are empty
+   - the flow diagrams of the SAT and SBT days, in `flow_diagrams/`: how many days are "Not known"
+5. In `output/final_no_phi/`, check for data that could identify a patient:
    - a number that your site would not share, or one that two files together give away
-   - names or comments among the charted values in `flowsheet_charting_matrix_<site>.csv`, and local flowsheet names in `sat_sbt_assessment_category_name_counts.csv`
+   - names or comments among the charted values in `data_checks/flowsheet_charting_matrix_<site>.csv`, and local flowsheet names in `data_checks/sat_sbt_assessment_category_name_counts.csv`
    - hospital names in `hospital_id`, if your site does not share them
 6. If your site's rules ask for more, tell the coordinating center before you change a file. A changed file no longer has the checksum of your run, and the coordinating center sets it aside.
-7. Copy `output_to_share/`, name the copy `<site>_<date>`, and send the whole folder to the coordinating center by the route it gives you. Some file names do not hold the site name, so the folder name matters.
+7. Copy `output/final_no_phi/`, name the copy `<site>_<date>`, and send the whole folder to the coordinating center by the route it gives you. Some file names do not hold the site name, so the folder name matters.
 
-Never send `output_phi/`, also not its `results/` folder, `clif_config.json`, or any patient-level file. Keep the run log at your site: it prints counts too.
+Never send `output/intermediate_phi/`, also not its `results/` folder, `clif_config.json`, or any patient-level file. Keep the run log at your site: it prints counts too.
 
 ### 6. Only when the coordinating center asks: the second round
 
-After all sites have run, the coordinating center may send you a small file, `global_coefficients.csv`. With it, all hospitals of the study are compared in the same way. It takes a few minutes and uses the files that your first run left in `output_phi/`. So **keep that folder until the study ends, and do not run step 01 again in between.**
+After all sites have run, the coordinating center may send you a small file, `global_coefficients.csv`. With it, all hospitals of the study are compared in the same way. It takes a few minutes and uses the files that your first run left in `output/intermediate_phi/`. So **keep that folder until the study ends, and do not run step 01 again in between.**
 
 ```
 Rscript --vanilla code/ABTRISE_second_round.R /path/to/global_coefficients.csv
 uv run python code/08_share_second_round.py
 ```
 
-Look through `output_to_share_second_round/` and send it. It holds one small table: for each hospital the eligible days, the trials and the expected rate, with counts of 1 to 10 hidden.
+Look through `output/final_no_phi_second_round/` and send it. It holds one small table: for each hospital the eligible days, the trials and the expected rate, with counts of 1 to 10 hidden.
 
 ## When the version changes
 
@@ -425,12 +404,12 @@ When the coordinating center announces a new version:
 
 1. Make a fresh clone in a new folder ([step 1](#1-get-the-code)). Copy your `clif_config.json` into it, and compare it with the new `clif_config_template.json` for new settings.
 2. Run everything again from step 01, then R. `./run_all.sh` or `.\run_all.ps1` does this.
-3. Share the new `output_to_share/` as a whole.
+3. Share the new `output/final_no_phi/` as a whole.
 
 Never mix files of two versions:
 
-- Do not copy files from an old `output_phi/` or `output_to_share/` into the new folder, and do not add old files to what you share.
-- If you use the old folder again, step 01 empties `output_to_share/` and moves the old results to `output_phi/earlier_results/`.
+- Do not copy files from an old `output/intermediate_phi/` or `output/final_no_phi/` into the new folder, and do not add old files to what you share.
+- If you use the old folder again, step 01 empties `output/final_no_phi/` and moves the old results to `output/intermediate_phi/earlier_results/`.
 - The code refuses working files of another version. A Python step stops with `Not made with definitions version ...` when a file it reads is of another version. R stops with `was not made with definitions version ...` and does not read such a File 1 or File 2.
 - Results of two versions cannot be pooled.
 
@@ -481,9 +460,11 @@ ABT-RISE/
 ├── renv.lock                     R packages
 ├── code/                         steps 01 to 05 (Python) and the R analysis
 │   ├── helper/                   the rules, one file per topic
-│   └── coordinating/             combines the folders of the sites. A draft, and no site runs it
+│   └── coordinating/             combines the folders of the sites and makes the tables and figures
+│                                 of the paper. A draft, and no site runs it
 ├── config/abtrise_params.yaml    study settings, the same at every site
 ├── docs/                         changes, decisions, definitions
+├── output/                       the results of a run. Git keeps only its README.md
 └── tests/                        tests on made-up data
 ```
 

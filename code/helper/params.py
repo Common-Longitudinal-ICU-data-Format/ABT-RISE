@@ -12,10 +12,12 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-# Every step writes its tables and figures to RESULTS. They hold small counts and stay at the site.
-# Step 07 makes SHARE from them, the only folder that leaves the site (helper/disclosure.py, D-93).
-RESULTS = ROOT / "output_phi" / "results"
-SHARE = ROOT / "output_to_share"
+# The two output folders have the names of the CLIF project template (D-99).
+# PHI holds the row-level data. Every step writes its tables and figures to RESULTS in it: they hold small counts and stay
+# at the site. Step 07 makes SHARE from them, the only folder that leaves the site (helper/disclosure.py, D-93).
+PHI = ROOT / "output" / "intermediate_phi"
+RESULTS = PHI / "results"
+SHARE = ROOT / "output" / "final_no_phi"
 
 # Every step loads this file first. A Windows console is not UTF-8, and the tables that the steps print are:
 # without this a step run by hand stops there with a UnicodeEncodeError. run_all.ps1 sets the same for a whole run.

@@ -734,7 +734,7 @@ PI decisions of 2027-01-01 (D-93 to D-96). They had to come before the other sit
 
 | Change | Where | What you see |
 |---|---|---|
-| The R scripts write to `output_phi/results/`, which stays at the site. Step 07 makes `output_to_share/` from it | `out_dir` in `ABTRISE_config.R`; `code/07_share.py`, `code/helper/disclosure.py` | In the shared files an empty cell is hidden, and `NA` was never known. PNG files and the text versions of Table 1 stay at the site. `n.event` is gone from the cumulative incidence files |
+| The R scripts write to `output/intermediate_phi/results/`, which stays at the site. Step 07 makes `output/final_no_phi/` from it | `out_dir` in `ABTRISE_config.R`; `code/07_share.py`, `code/helper/disclosure.py` | In the shared files an empty cell is hidden, and `NA` was never known. PNG files and the text versions of Table 1 stay at the site. `n.event` is gone from the cumulative incidence files |
 | `ABTRISE_run_all.R` writes `run_status.json`. The manifest comes from step 07 | End of `ABTRISE_run_all.R` | A run with a failed script gives no folder to share. The manifest has the new columns `run_status` and `uncommitted_changes` |
 | Counts in ranges | `range_grid()`, `count_in_ranges()` and `counts_by_group()` in `outcomes.R`, in place of `counts_by_value()` | `A4_vfd_counts.csv` and `A5_los_counts.csv` have the columns `group`, `from`, `to`, `n`. `to` is empty for an open range. Sites have different ranges, because small neighbours are merged |
 | Table 1 in ranges, and who the patients are | `table1_ranges()` and `TABLE1_GRIDS` in `site_summaries.R`; `TABLE1_PEOPLE` in script 01 | New file `diagnostics/table1_ranges.csv`. New rows Race, Ethnicity and Preferred language in `table1_pooling.csv`. No model uses them |
@@ -752,13 +752,28 @@ PI decision of 2027-01-01 (D-97), after the method of the CLIF proning study. It
 | Step | Who | Command | Result |
 |---|---|---|---|
 | 1 | Coordinating center, after the first run | `Rscript code/coordinating/second_round.R coefficients <sites> <new folder>` | `global_coefficients.csv`, one set of coefficients for the SAT and one for the SBT. Send it to every site. It is a result of the study: never commit it |
-| 2 | Each site | `Rscript --vanilla code/ABTRISE_second_round.R <file>`, then `uv run python code/08_share_second_round.py` | `output_to_share_second_round/`: for each hospital the eligible days, the trials and the expected rate |
+| 2 | Each site | `Rscript --vanilla code/ABTRISE_second_round.R <file>`, then `uv run python code/08_share_second_round.py` | `output/final_no_phi_second_round/`: for each hospital the eligible days, the trials and the expected rate |
 | 3 | Coordinating center | `Rscript code/coordinating/second_round.R hospitals <sites> <new folder>` | `hospital_variation_adjusted.csv`, `hospitals_adjusted.csv` and a figure |
 
 - **Where the calculations are:** `code/helper/second_round.R` for a site, `code/coordinating/second_round_model.R` for the coordinating center.
 - **What it assumes:** the days of one patient are independent, as in the other hospital models. A covariate that no site could estimate has the coefficient 0.
 - **For you:** (a) the last model is fitted by maximum likelihood. The proning study uses Stan with weakly informative priors. With more than 20 hospitals the two should be close. Which do you want? (b) Should this comparison, or the adjusted rates with one reference patient (D-96), be the one in the paper? (c) The comment of section 6.3 of script 06 says that the hospital summary with mean covariates is for a pooled model. This round does the same with the patients themselves. Is the hospital summary still needed?
 - **Test:** `tests/test_second_round.R`, against one model on all made-up days of 12 sites together.
+
+### 2.16 The output folders, and the tables and figures of the paper (2027-01-01)
+
+PI decision of 2027-01-01 (D-99). No model and no definition changed.
+
+| Change | Where | What you see |
+|---|---|---|
+| The folders of the CLIF project template | `out_dir` in `ABTRISE_config.R` | `output/intermediate_phi/` and `output/final_no_phi/`. [output/README.md](../output/README.md) lists every shared file and its use in the paper |
+| Patients with and without a trial found | `split_by_trial()` in `site_summaries.R`, called in script 01 | Four more groups in `table1_pooling.csv` and `table1_ranges.csv`: `SAT-Found`, `SAT-Not found`, `SBT-Found`, `SBT-Not found`. The two groups of a trial add up to its eligible patients |
+| The flow diagrams are pooled | `pool_flow()` in `pooling.R` | `flow_pooled.csv` |
+| The factors that go with delivery are pooled | `pool_delivery_factors()` in `combine_sites.R` | `delivery_factors_pooled.csv`, from `A6_SAT_glmm_coefs.csv` and `A6_SBT_glmm_coefs.csv` |
+| The tables, figures and Results sentences of the paper | `manuscript.R`, `paper_tables.R` and `results_text.R` in `code/coordinating/` | Word, CSV, PDF and PNG files. [The list](../code/coordinating/README.md#the-tables-and-figures-of-the-paper) |
+
+- **For you:** (a) the table of patients with and without a trial found is a description. It has no test, because a longer ventilation gives more days on which a trial can be found. Should it stay in the supplement? (b) Each coefficient of Analysis 6 is pooled on its own, like the outcome models. The second round pools them together with their covariances. Is the simpler way enough for a figure? (c) The F1 score stands beside positive and negative agreement in Table 2. It ignores the days without a trial in both sources.
+- **Tests:** `tests/test_manuscript.R`, and new parts of `tests/test_site_summaries.R` and `tests/test_coordinating.R`.
 
 ## 3. How the shared functions work
 

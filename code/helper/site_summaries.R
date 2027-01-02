@@ -66,6 +66,13 @@ table1_pooling <- function(groups, variables) {
   bind_rows(lapply(seq_len(nrow(variables)), one_variable))
 }
 
+# The eligible patients of one trial in two groups, which add up to all of them: the signature found the trial on at least
+# one eligible day, or on none. `share` names the column with the share of eligible days that had the trial.
+split_by_trial <- function(eligible, share, trial) {
+  found <- coalesce(eligible[[share]], 0) > 0
+  setNames(list(eligible[found, ], eligible[!found, ]), paste0(trial, c("-Found", "-Not found")))
+}
+
 # ---- Table 1 in ranges -----------------------------------------------------------------
 # The ranges of every number of Table 1, by its name in the table (TABLE1_ROWS in ABTRISE_01_setup_c.R). A share has a range
 # of its own for 0 and for 1, which many patients have, and so do no ventilator-free days.
