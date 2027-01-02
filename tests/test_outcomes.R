@@ -171,20 +171,24 @@ days <- day_events(days, coded)
 stopifnot(identical(days$extub_live, c(0L, 1L, 0L, 0L, 1L, 0L, 0L)), identical(days$ended_today, c(0L, 0L, 1L, 0L, 0L, 0L, 1L)),
           identical(days$died_today, c(0, 0, 0, 0, 0, 0, 1)), nrow(known_days(days)) == 5)
 # Events beyond the exact 28-day elapsed cutoff are censored independently of discharge closure (including unclosed stays with NA A3_ending).
+# Death cutoffs use the same linked death timestamp as died_today, never a discordant raw death timestamp.
 after_28_hosp <- tibble::tibble(
-  hospitalization_id = c(1L, 2L, 3L, 4L),
-  extubation_cancelled = c(FALSE, FALSE, FALSE, TRUE),
-  A3_ending = c("on ventilator at day 28", "extubated", NA_character_, "extubation, then death"),
-  index_imv_hours = c(700, 120, 28 * 24 + 8, 27.5 * 24),
-  time_to_extubation = c(29.17, 5.0, 28.33, 27.5),
-  days_to_death = c(NA_real_, NA_real_, NA_real_, 28.5))
-after_28_days <- data.frame(hospitalization_id = c(1L, 1L, 2L, 3L, 4L), vent_day = c(28L, 28L, 5L, 28L, 27L),
-                            extubation_day = c(1L, 0L, 1L, 1L, 1L), died_today = c(0L, 1L, 0L, 0L, 0L))
+  hospitalization_id = c(1L, 2L, 3L, 4L, 5L),
+  extubation_cancelled = c(FALSE, FALSE, FALSE, TRUE, FALSE),
+  A3_ending = c("on ventilator at day 28", "extubated", NA_character_, "extubation, then death", "died on ventilator"),
+  discharge_category = c("Home", "Home", "Still Admitted", "Expired", "Expired"),
+  index_imv_hours = c(700, 120, 28 * 24 + 8, 27.5 * 24, 27.9 * 24),
+  time_to_extubation = c(29.17, 5.0, 28.33, 27.5, NA_real_),
+  days_to_death_linked = c(NA_real_, NA_real_, NA_real_, 28.5, 27.9),
+  days_to_death = c(NA_real_, NA_real_, NA_real_, 28.5, 28.1))
+after_28_days <- data.frame(hospitalization_id = c(1L, 1L, 2L, 3L, 4L, 5L), vent_day = c(28L, 28L, 5L, 28L, 27L, 28L),
+                            extubation_day = c(1L, 0L, 1L, 1L, 1L, 0L), died_today = c(0L, 1L, 0L, 0L, 0L, 1L))
 after_28_coded <- day_events(after_28_days, after_28_hosp)
 # Hosp 1 (closed >28d): no events. Hosp 2 (closed day 5): extub_live=1. Hosp 3 (unclosed, extubated 28d 8h, A3_ending=NA): extub_live=0.
-# Hosp 4 (extubated 27.5d, died 28.5d within 48h): cancelled extubation occurred <=28d -> extub_live=0, ended_today=1.
-stopifnot(identical(after_28_coded$extub_live, c(0L, 0L, 1L, 0L, 0L)),
-          identical(after_28_coded$ended_today, c(0L, 0L, 0L, 0L, 1L)),
+# Hosp 4 (extubated 27.5d, died 28.5d within 48h): cancelled extubation <=28d -> extub_live=0, ended_today=1.
+# Hosp 5 (died on ventilator at linked day 27.9 with raw death_dttm at 28.1): linked death <=28d -> ended_today=1.
+stopifnot(identical(after_28_coded$extub_live, c(0L, 0L, 1L, 0L, 0L, 0L)),
+          identical(after_28_coded$ended_today, c(0L, 0L, 0L, 0L, 1L, 1L)),
           !"A3_ending" %in% names(after_28_coded))
 # Sensitivity checks (episode_events + day_events) also enforce the exact elapsed 28-day cutoff on unclosed stays.
 unclosed_check_hosp <- tibble::tibble(
@@ -503,6 +507,9 @@ rep_fit <- glm(delivered ~ age, binomial(), rep_pat_df)
 est_pat <- a6_env$hospital_estimates(data.frame(age = 60))(rep_fit, rep_pat_df, function(r) 0)
 est_hosp <- a6_env$hospital_estimates(data.frame(age = 60))(rep_fit, select(rep_pat_df, -patient_id), function(r) 0)
 stopifnot(is.finite(est_pat$var_patient), est_pat$var_patient / est_pat$var_total > 0.8, is.na(est_hosp$var_patient))
+# Missing patient_id falling back to hospitalization_id uses a separate namespace so matching raw strings never collide.
+collide_df <- data.frame(patient_id = c("1001", NA_character_), hospitalization_id = c("2002", "1001"), stringsAsFactors = FALSE)
+stopifnot(identical(patient_cluster_id(collide_df), c("p:1001", "h:1001")))
 # Script 06 passes observed_days to hospital_rates(), and ABTRISE_second_round.R guards empty expected frames.
 a6_code <- paste(readLines(scripts[4], warn = FALSE), collapse = "\n")
 r2_code <- paste(readLines("code/ABTRISE_second_round.R", warn = FALSE), collapse = "\n")

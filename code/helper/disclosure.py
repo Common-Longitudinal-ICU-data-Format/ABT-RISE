@@ -35,7 +35,7 @@ LARGEST_HIDDEN = 10
 COUNT = re.compile(r"^(n|count|rows|hospitalizations|total_vent_days|eligible_event_count|TP|TN|FP|FN)$|^n[_.]|_count$")
 NOT_PATIENTS = {"n_hospitals", "n_hospitals_used", "n_copies", "n_copies_fitted", "n_years", "n_years_used", "n_years_screen_only", "n_agents",
                 "n_boot_valid"}
-MADE_FROM_A_COUNT = re.compile(r"^(pct|rate|raw_rate|mean|median|sd|smd|q1|q3|q25|q75|p95|p99|share|kappa|deff_cluster)($|_)|_(mean|pct|pct_male|rate|ratio)$|^SBT_2min_to")
+MADE_FROM_A_COUNT = re.compile(r"^(pct|rate|raw_rate|mean|median|sd|smd|q1|q3|q25|q75|p95|p99|share|kappa)($|_)|_(mean|pct|pct_male|rate|ratio)$|^SBT_2min_to")
 IDENTIFIER = re.compile(r"(?<!hospital)_id$|_dttm|^mrn$|birth", re.IGNORECASE)
 NOT_AN_IDENTIFIER = {"site_id"}
 
@@ -48,10 +48,10 @@ class Rule:
     over: tuple | None = None       # (keys, columns): the rows with the same keys add up to a total shown elsewhere
     nested: tuple | None = None     # (slice_keys, item_key, gate_col, (inner, outer), columns): outer is a superset of inner
     paired: tuple = ()              # (match_col, inner_re, outer_repl, key_cols, columns): matched inner/outer total rows
-    coarsen_deff: bool = False      # coarsen deff_cluster and suppress where cluster-size counts could be recovered
     shares: tuple = ()              # (percent, total): the percent gives a count back
     ranges: tuple | None = None     # keys of a table of ranges: from, to, n
     drop: tuple = ()                # columns that stay at the site
+    min_patients: str | None = None # dropped patient-count column that still hides the row's counts when 1 to 10
 
 
 # ---- one table ------------------------------------------------------------------------------------------------------
@@ -100,8 +100,28 @@ def nested_pairs(table: list[dict], nested: tuple) -> list[tuple[dict, tuple]]:
             if any(p[0] is not None for p in items.values()) and any(p[1] is not None for p in items.values())]
 
 
-def protect_nested(table: list[dict], values: dict, hidden: set, nested: tuple) -> set:
-    """Hide outer-gate cells when outer minus inner exposes a protected count of 1 to 10."""
+def _hide_nested_diffs(diffs: dict, items: dict, col: str, hidden: set) -> None:
+    """Hide outer cells for `col` when total or per-item nested differences expose a count of 1 to 10."""
+    diff_total = sum(diffs.values())
+    if small(diff_total):
+        for _, i_out in items.values():
+            if i_out is not None:
+                hidden.add((i_out, col))
+    elif diff_total > LARGEST_HIDDEN:
+        hidden_diffs = {item for item, d in diffs.items() if small(d)}
+        while hidden_diffs and (len(hidden_diffs) == 1 or small(sum(diffs[k] for k in hidden_diffs))):
+            candidates = [k for k, d in diffs.items() if k not in hidden_diffs and d > 0]
+            if not candidates:
+                break
+            hidden_diffs.add(min(candidates, key=lambda k: diffs[k]))
+        for item in hidden_diffs:
+            i_out = items[item][1]
+            if i_out is not None:
+                hidden.add((i_out, col))
+
+
+def protect_nested(table: list[dict], values: dict, hidden: set, nested: tuple, parts: tuple = ()) -> set:
+    """Hide outer-gate cells when outer minus inner (for counts or part/total remainders) exposes 1 to 10."""
     hidden = set(hidden)
     for items, columns in nested_pairs(table, nested):
         for col in columns:
@@ -113,24 +133,23 @@ def protect_nested(table: list[dict], values: dict, hidden: set, nested: tuple) 
                     diffs = None
                     break
                 diffs[item] = v_out - v_in
-            if diffs is None:
+            if diffs is not None:
+                _hide_nested_diffs(diffs, items, col, hidden)
+        for part, total in parts:
+            if part not in columns or total not in columns:
                 continue
-            diff_total = sum(diffs.values())
-            if small(diff_total):
-                for _, i_out in items.values():
-                    if i_out is not None:
-                        hidden.add((i_out, col))
-            elif diff_total > LARGEST_HIDDEN:
-                hidden_diffs = {item for item, d in diffs.items() if small(d)}
-                while hidden_diffs and (len(hidden_diffs) == 1 or small(sum(diffs[k] for k in hidden_diffs))):
-                    candidates = [k for k, d in diffs.items() if k not in hidden_diffs and d > 0]
-                    if not candidates:
-                        break
-                    hidden_diffs.add(min(candidates, key=lambda k: diffs[k]))
-                for item in hidden_diffs:
-                    i_out = items[item][1]
-                    if i_out is not None:
-                        hidden.add((i_out, col))
+            diffs = {}
+            for item, (i_in, i_out) in items.items():
+                p_in = 0 if i_in is None else values.get((i_in, part))
+                t_in = 0 if i_in is None else values.get((i_in, total))
+                p_out = 0 if i_out is None else values.get((i_out, part))
+                t_out = 0 if i_out is None else values.get((i_out, total))
+                if None in (p_in, t_in, p_out, t_out) or (t_out - p_out) < (t_in - p_in):
+                    diffs = None
+                    break
+                diffs[item] = (t_out - p_out) - (t_in - p_in)
+            if diffs is not None:
+                _hide_nested_diffs(diffs, items, part, hidden)
     return hidden
 
 
@@ -162,8 +181,8 @@ def paired_rows(table: list[dict], spec: tuple) -> list[tuple[int, int, tuple]]:
     return pairs
 
 
-def protect_paired(table: list[dict], values: dict, hidden: set, paired: tuple) -> set:
-    """Hide outer totals when outer minus inner exposes a protected count of 1 to 10."""
+def protect_paired(table: list[dict], values: dict, hidden: set, paired: tuple, parts: tuple = ()) -> set:
+    """Hide outer totals when outer minus inner (for counts or part/total remainders) exposes 1 to 10."""
     hidden = set(hidden)
     for spec in paired:
         for i_in, i_out, columns in paired_rows(table, spec):
@@ -171,6 +190,13 @@ def protect_paired(table: list[dict], values: dict, hidden: set, paired: tuple) 
                 v_in, v_out = values.get((i_in, col)), values.get((i_out, col))
                 if v_in is not None and v_out is not None and small(v_out - v_in):
                     hidden.add((i_out, col))
+            for part, total in parts:
+                if part not in columns or total not in columns:
+                    continue
+                p_in, t_in = values.get((i_in, part)), values.get((i_in, total))
+                p_out, t_out = values.get((i_out, part)), values.get((i_out, total))
+                if None not in (p_in, t_in, p_out, t_out) and small((t_out - p_out) - (t_in - p_in)):
+                    hidden.add((i_out, part))
     return hidden
 
 
@@ -185,40 +211,9 @@ def mirror_paired(table: list[dict], values: dict, hidden: set, paired: tuple) -
     return hidden
 
 
-def coarsen_deff_cluster(table: list[dict], values: dict) -> None:
-    """Coarsen deff_cluster into 1.0-wide d_min-anchored bins, or blank it where cluster-size counts could leak."""
-    k = LARGEST_HIDDEN + 1
-    for i, row in enumerate(table):
-        text = row.get("deff_cluster") or ""
-        if not text:
-            continue
-        n_days = values.get((i, "n_eligible_days"))
-        n_pat = values.get((i, "n_patients"))
-        try:
-            d = float(text)
-        except ValueError:
-            row["deff_cluster"] = ""
-            continue
-        if n_days is None or n_pat is None or n_pat <= 0 or n_days < n_pat:
-            row["deff_cluster"] = ""
-            continue
-        if n_days == n_pat:
-            row["deff_cluster"] = "1.0"
-            continue
-        q0, r0 = divmod(n_days, n_pat)
-        d_min = ((n_pat - r0) * q0 ** 2 + r0 * (q0 + 1) ** 2) / n_days
-        q_top = (n_days - n_pat) // k
-        d_safe_max = (k * (1 + q_top) ** 2 + (n_pat - k)) / n_days
-        if n_days < 100 or n_pat < 4 * k or d < d_min - 1e-9 or d > d_safe_max:
-            row["deff_cluster"] = ""
-            continue
-        bin_idx = max(0, int(d - d_min))
-        mid = d_min + bin_idx + 0.5
-        row["deff_cluster"] = f"{mid:.1f}" if mid <= d_safe_max else ""
-
-
 def protect(table: list[dict], rule: Rule) -> list[dict]:
     """The rows as they may leave the site. Every value is text, as in the file."""
+    too_few = {i for i, row in enumerate(table) if rule.min_patients and small(number(row.get(rule.min_patients) or ""))}
     table = [{name: text for name, text in row.items() if name not in rule.drop} for row in table]
     if not table:
         return table
@@ -227,16 +222,16 @@ def protect(table: list[dict], rule: Rule) -> list[dict]:
     names = list(table[0])
     counts = [name for name in names if is_count(name)]
     values = {(i, name): number(row[name]) for i, row in enumerate(table) for name in counts}
-    hidden = {cell for cell, n in values.items() if small(n)}
+    hidden = {cell for cell, n in values.items() if small(n)} | {(i, name) for i in too_few for name in counts}
     for part, total in rule.parts:
         for i in range(len(table)):
             n, whole = values.get((i, part)), values.get((i, total))
             if n is not None and whole is not None and small(whole - n):
                 hidden.add((i, part))
     if rule.nested:
-        hidden = protect_nested(table, values, hidden, rule.nested)
+        hidden = protect_nested(table, values, hidden, rule.nested, rule.parts)
     if rule.paired:
-        hidden = protect_paired(table, values, hidden, rule.paired)
+        hidden = protect_paired(table, values, hidden, rule.paired, rule.parts)
 
     sums = [[(i, name) for name in columns] for columns in rule.sums if set(columns) <= set(names) for i in range(len(table))]
     if rule.over:
@@ -264,8 +259,6 @@ def protect(table: list[dict], rule: Rule) -> list[dict]:
         for name in names:
             if MADE_FROM_A_COUNT.search(name):
                 table[i][name] = ""
-    if rule.coarsen_deff:
-        coarsen_deff_cluster(table, values)
     for share, total in rule.shares:
         for i, row in enumerate(table):
             whole = values.get((i, total))
@@ -383,9 +376,10 @@ SHARED = {
         parts=DELIVERED, over=(("trial", "age_group"), ("n_eligible_days", "n_delivered", "n_hospitalizations")),
         shares=tuple((name, "n_eligible_days") for name in ("sex_pct_male", "sedation_prior_pct", "NEE_prior_pct"))),
     "A6_expected_by_hospital.csv": Rule(
-        parts=DELIVERED + (("n_patients", "n_eligible_days"),),
-        over=(("trial",), ("n_eligible_days", "n_delivered", "n_patients")),
-        coarsen_deff=True),     # second round (D-97)
+        parts=DELIVERED,
+        over=(("trial",), ("n_eligible_days", "n_delivered")),
+        drop=("n_patients", "deff_cluster"),
+        min_patients="n_patients"),     # second round (D-97); patient counts and deff_cluster stay local
     "A6_benchmark_outcomes/models/A6_*re_variance_mor.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_*ccc_results.csv": Rule(),
     "A6_benchmark_outcomes/models/A6_icc_patient_diagnostic.csv": Rule(),

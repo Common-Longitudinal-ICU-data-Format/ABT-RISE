@@ -132,8 +132,7 @@ hospital_estimates <- function(reference) function(fit, data, certain_effect) {
   }
   expected <- predict(fit, type = "response")
   residual <- (data$delivered - expected) / sqrt(expected * (1 - expected) + 1e-8)
-  cluster_id <- if ("patient_id" %in% names(data)) coalesce(as.character(data$patient_id), as.character(data$hospitalization_id)) else data$hospitalization_id
-  clust <- anova_icc(residual, cluster_id)
+  clust <- anova_icc(residual, patient_cluster_id(data))
   list(reference = if (reference$certain %in% 0) at_reference else sign(reference$certain) * Inf, hospitals = hospitals,
        var_patient = clust$var_patient, var_total = clust$var_total)
 }

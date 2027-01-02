@@ -103,4 +103,4 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 | `data_checks/analysis_files_columns.csv` | 05 | The columns of File 1 and File 2, and how often each is empty | Check |
 | `export_metadata.json`, `shared_files_manifest.csv` | 01, 07 | The code and settings of the run, and the checksum of each file | Every check of a site's folder |
 
-`final_no_phi_second_round/` holds `A6_expected_by_hospital.csv` with its own manifest: for each hospital the eligible days, trials, unique patients (`n_patients`), Kish clustering factor (`deff_cluster`), expected rate, and any site-wide unrecorded covariates filled with reference defaults. It gives the adjusted Figure 2 and the last lines of eTable 8.
+`final_no_phi_second_round/` holds `A6_expected_by_hospital.csv` with its own manifest: for each hospital the eligible days, trials, expected rate, and any site-wide unrecorded covariates filled with reference defaults (`n_patients` and `deff_cluster` stay local in `intermediate_phi/second_round/`). It gives the adjusted Figure 2 and the last lines of eTable 8.

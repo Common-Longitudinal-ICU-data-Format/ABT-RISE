@@ -58,9 +58,8 @@ expected_by_hospital <- function(copies, observed, coefficients, trial, covariat
     data.frame(hospital_id = as.character(days$hospital_id), probability = plogis(drop(x[, beta$term, drop = FALSE] %*% beta$log_estimate)))
   }))
   obs_elig <- eligible_days(observed, A6_TRIALS[[trial]]) %>%
-    filter(!is.na(hospital_id)) %>%
-    mutate(.cluster_id = if ("patient_id" %in% names(.)) coalesce(as.character(patient_id), as.character(hospitalization_id))
-                         else as.character(hospitalization_id))
+    filter(!is.na(hospital_id))
+  obs_elig$.cluster_id <- patient_cluster_id(obs_elig)
   counts <- obs_elig %>%
     group_by(hospital_id = as.character(hospital_id)) %>%
     summarise(n_eligible_days = n(), n_delivered = sum(delivered),

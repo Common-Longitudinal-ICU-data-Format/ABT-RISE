@@ -83,6 +83,10 @@ adm_out <- expected_by_hospital(list(repeat_adm), repeat_adm, coefficients, "SAT
 m_adm <- as.numeric(table(repeat_adm$patient_id))
 stopifnot(adm_out$n_patients == length(m_adm), adm_out$n_patients < nrow(repeat_adm),
           near(adm_out$deff_cluster, sum(m_adm^2) / sum(m_adm)))
+# A missing patient_id falling back to hospitalization_id never merges with another row's matching patient_id.
+collide_r2 <- transform(first[1:2, ], hospitalization_id = c("2002", "1001"), patient_id = c("1001", NA_character_))
+col_out <- expected_by_hospital(list(collide_r2), collide_r2, coefficients, "SAT", covariates)
+stopifnot(col_out$n_patients == 2L, near(col_out$deff_cluster, 1))
 by_hand <- mean(plogis(pooled[["(Intercept)"]] + pooled[["age"]] * first$age + pooled[["sexMale"]] * (first$sex == "Male") + pooled[["CCI"]] * first$CCI +
                          pooled[["SOFA_prior"]] * first$SOFA_prior + pooled[["FiO2_prior"]] * first$FiO2_prior + pooled[["PEEP_prior"]] * first$PEEP_prior +
                          pooled[["sedation_prior"]] * first$sedation_prior + pooled[["NEE_prior"]] * first$NEE_prior))
