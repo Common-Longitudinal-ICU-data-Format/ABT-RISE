@@ -1286,7 +1286,8 @@ stop_unless_shares <- function(rows, group) {
 #   share_pooled    the binomial mixed model of the hospitals (hospital_model()), with its main interval (conf.),
 #                   the profile likelihood interval as a sensitivity (profile.), and the variance between the
 #                   hospitals, the median odds ratio and the intraclass correlation, each with its limits
-#   hospital_min, hospital_max   the range of the hospitals with at least `min_total_for_range` in the denominator
+#   hospital_min, _q1, _median, _q3, _max   how the hospitals with at least `min_total_for_range` in the denominator
+#                                are spread. They are not weighted
 #   n_hospitals_left_out         hospitals with an empty count. An empty count is not zero, so such a hospital is
 #                                in no sum and in no model, and the row says how many there are
 # A hospital without anything in the denominator has no share. It is not counted as left out.
@@ -1312,8 +1313,8 @@ pool_shares <- function(rows, keys, level = 0.95, interval_method = "Wilson", mi
                share_overall = if (nrow(part)) 100 * sum(part$events) / sum(part$total) else NA_real_,
                if (nrow(part)) pooled_share(part, level, interval_method, min_hospitals) else no_share(),
                n_hospitals_in_range = length(in_range),
-               hospital_min = if (length(in_range)) min(in_range) else NA_real_,
-               hospital_max = if (length(in_range)) max(in_range) else NA_real_, row.names = NULL, stringsAsFactors = FALSE)
+               setNames(as.list(quantile(if (length(in_range)) in_range else NA_real_, na.rm = TRUE, names = FALSE)),
+                        paste0("hospital_", c("min", "q1", "median", "q3", "max"))), row.names = NULL, stringsAsFactors = FALSE)
   }
   hospitals <- rows[rows$has_share, setdiff(names(rows), c("left_out", "has_share"))]
   list(pooled = bind_rows(lapply(unique(group), one_group)), hospitals = hospitals)
@@ -1349,6 +1350,105 @@ agreement_shares <- function(cells) {
                total = rowSums(cells[parts$total]) + 0 * rowSums(cells[CELLS]), stringsAsFactors = FALSE)
   }
   bind_rows(lapply(names(AGREEMENT_SHARES), one))
+}
+
+# The hospitals of a site with a hidden cell, put together in one row. A site hides the cells of 1 to 10 of a hospital.
+# Without those hospitals the results would miss small hospitals and hospitals with few trials, which is not by chance.
+# The row of the site (`site_rows`) still counts their days: it less the hospitals that are shown gives one row for the
+# others, with `n_hospitals_in_row` hospitals in it. A site whose own row has a hidden cell stays as it is, and is then left out.
+hidden_hospitals_together <- function(cells, site_rows) {
+  id_of <- function(rows) do.call(paste, c(rows[c("site", AGREEMENT_KEYS)], sep = "\r"))
+  cells$n_hospitals_in_row <- rep(1, nrow(cells))
+  ids <- id_of(cells)
+  site_ids <- id_of(site_rows)
+  one_group <- function(id) {
+    rows <- cells[ids == id, ]
+    site <- site_rows[site_ids == id, ]
+    shown <- complete.cases(rows[CELLS])
+    if (all(shown) || nrow(site) != 1) return(rows)
+    rest <- unlist(site[CELLS]) - colSums(rows[shown, CELLS])
+    if (anyNA(rest) || any(rest < 0)) return(rows)
+    together <- rows[!shown, ][1, ]
+    together[CELLS] <- as.list(rest)
+    together$hospital_id <- "hospitals with a hidden count"
+    together$n_pairs <- sum(rest)
+    together$n_hospitalizations <- if (is.null(site$n_hospitalizations)) NA else site$n_hospitalizations - sum(rows$n_hospitalizations[shown])
+    together$n_hospitals_in_row <- sum(!shown)
+    rbind(rows[shown, ], together)
+  }
+  bind_rows(lapply(unique(ids), one_group))
+}
+
+# ---- every measure of agreement --------------------------------------------------------------
+# One number does not describe the agreement of two sources. Of data from an electronic record against a chart, report
+# kappa, how often each source is positive, positive and negative agreement, and the four cells (Chen 2009, PMID 19159474),
+# and the difference between the two sources (Byrt 1993, PMID 8501467).
+#   PABAK               2 * overall agreement - 1: kappa if both sources found a trial on half of the days
+#   agreement on no trial, as an F1 score   2 TN / (2 TN + FP + FN). With the F1 score it is the pair of Cicchetti and
+#                       Feinstein (1990, PMID 2189948)
+# `low` and `high` are the limits of what a measure can be.
+AGREEMENT_MEASURES <- data.frame(
+  measure = c("Days with a trial, signature", "Days with a trial, flowsheet", "Difference, signature minus flowsheet",
+              "Positive percent agreement", "Negative percent agreement", "Overall percent agreement", "Mean of positive and negative agreement",
+              "Positive predictive value", "Negative predictive value", "F1 score", "F1 score of the days without a trial",
+              "Kappa", "PABAK", "Matthews correlation coefficient", "Positive likelihood ratio", "Negative likelihood ratio"),
+  low = c(0, 0, -100, rep(0, 8), rep(-1, 3), 0, 0), high = c(rep(100, 9), 1, 1, rep(1, 3), Inf, Inf),
+  stringsAsFactors = FALSE)
+
+# The measures of each row of `cells`, a matrix with the columns TP, TN, FP and FN: one column for each measure, in the
+# order above. A measure that divides by 0 is NA.
+measures_of_cells <- function(cells) {
+  TP <- cells[, "TP"]; TN <- cells[, "TN"]; FP <- cells[, "FP"]; FN <- cells[, "FN"]
+  n <- TP + TN + FP + FN
+  ratio <- function(top, bottom) ifelse(bottom > 0, top / bottom, NA_real_)
+  positive <- ratio(TP, TP + FN)
+  negative <- ratio(TN, TN + FP)
+  overall <- ratio(TP + TN, n)
+  measures <- cbind(100 * ratio(TP + FP, n), 100 * ratio(TP + FN, n), 100 * ratio(FP - FN, n),
+                    100 * positive, 100 * negative, 100 * overall, 100 * (positive + negative) / 2,
+                    100 * ratio(TP, TP + FP), 100 * ratio(TN, TN + FN), ratio(2 * TP, 2 * TP + FP + FN), ratio(2 * TN, 2 * TN + FP + FN),
+                    kappa_of_cells(TP, TN, FP, FN), 2 * overall - 1,
+                    ratio(TP * TN - FP * FN, sqrt(TP + FP) * sqrt(TP + FN) * sqrt(TN + FP) * sqrt(TN + FN)),
+                    ratio(positive, 1 - negative), ratio(1 - positive, negative))
+  dimnames(measures) <- list(NULL, AGREEMENT_MEASURES$measure)
+  measures
+}
+
+# Every measure of every definition, from the cells of all hospitals added up, with a jackknife interval: each hospital is
+# left out in turn, and the interval is the estimate +/- t(hospitals - 1) * standard error, cut at the limits of the measure.
+# The whole hospital is left out, so days of one patient and of one hospital need not be independent. With few hospitals of
+# unequal size this holds up better than a bootstrap or a normal interval (MacKinnon 2023, doi 10.1002/jae.2969). In made-up
+# studies of 5 to 30 very unequal hospitals it covered the true value 91% to 94% of the time, and a normal interval 81% to 92%.
+# There is no interval below `min_hospitals` hospitals.
+pool_agreement_measures <- function(cells, level = 0.95, min_hospitals = 5) {
+  cells <- cells[complete.cases(cells[CELLS]), ]
+  one_definition <- function(rows) {
+    hospitals <- as.matrix(rows[CELLS])
+    k <- nrow(hospitals)
+    total <- colSums(hospitals)
+    estimate <- measures_of_cells(rbind(total))[1, ]
+    half <- rep(NA_real_, length(estimate))
+    if (k >= min_hospitals) {
+      without_one <- measures_of_cells(rep(total, each = k) - hospitals)
+      half <- qt(1 - (1 - level) / 2, k - 1) * sqrt((k - 1) / k * rowSums((t(without_one) - estimate)^2))
+    }
+    data.frame(rows[1, AGREEMENT_KEYS], n_rows = k, t(total), measure = AGREEMENT_MEASURES$measure, estimate = estimate,
+               conf.low = pmax(estimate - half, AGREEMENT_MEASURES$low), conf.high = pmin(estimate + half, AGREEMENT_MEASURES$high),
+               row.names = NULL, stringsAsFactors = FALSE)
+  }
+  definition <- do.call(paste, c(cells[AGREEMENT_KEYS], sep = "\r"))
+  bind_rows(lapply(unique(definition), function(one) one_definition(cells[definition == one, ])))
+}
+
+# The hospital-years that chart the trial, over all sites: the row "all" of every site, added up. A count that a site hid is
+# not known, and neither is its sum. `n_sites_used` counts the sites with at least one such year.
+pool_documented_years <- function(years) {
+  years <- years[years$hospital_id %in% "all", ]
+  counts <- setdiff(grep("^n_", names(years), value = TRUE), "n_hospitalizations_no_hospital")
+  years %>%
+    group_by(trial) %>%
+    summarise(n_sites = n(), n_sites_used = sum(n_hospitals_used > 0), across(all_of(counts), sum), .groups = "drop") %>%
+    as.data.frame()
 }
 
 # The two rows of the bivariate model when it is not fitted, with the reason.
@@ -1401,7 +1501,8 @@ bivariate_rows <- function(cells, definition, level, min_hospitals) {
 #   Each share is also pooled over the hospitals (pool_shares()), which shows how much the hospitals differ.
 #   Kappa comes from the summed cells only.
 #   A hospital with an empty cell is in none of this. The sums shown are those of the hospitals used, and
-#   n_hospitals_left_out says how many are not among them.
+#   n_hospitals_left_out says how many are not among them. n_hospitals_compared counts the hospitals used, and
+#   n_hospitals_together those among them that share one row of their site (hidden_hospitals_together()).
 #   Sensitivity: the columns bivariate_ hold positive and negative percent agreement from one model (bivariate_model()).
 # A definition is named by trial and sensitivity_label. idx_var alone does not name one.
 pool_agreement <- function(cells, level = 0.95, interval_method = "Wilson", min_total_for_range = 1, min_hospitals = 5,
@@ -1410,9 +1511,11 @@ pool_agreement <- function(cells, level = 0.95, interval_method = "Wilson", min_
   definition <- c("trial", "sensitivity_label", "idx_var")
   shares <- pool_shares(agreement_shares(cells), c(definition, "metric"), level, interval_method, min_total_for_range, min_hospitals)
   cells$complete <- complete.cases(cells[CELLS])
+  if (is.null(cells$n_hospitals_in_row)) cells$n_hospitals_in_row <- 1
   sums <- cells %>%
     group_by(across(all_of(definition))) %>%
-    summarise(n_hospitals_left_out = sum(!complete), n_hospitalizations = sum(n_hospitalizations[complete]),
+    summarise(n_hospitals_left_out = sum(!complete), n_hospitals_compared = sum(n_hospitals_in_row[complete]),
+              n_hospitals_together = sum(n_hospitals_in_row[complete & n_hospitals_in_row > 1]), n_hospitalizations = sum(n_hospitalizations[complete]),
               TP = sum(TP[complete]), TN = sum(TN[complete]), FP = sum(FP[complete]), FN = sum(FN[complete]),
               n_pairs = sum(n_pairs[complete]), .groups = "drop") %>%
     as.data.frame()

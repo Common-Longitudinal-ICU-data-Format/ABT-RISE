@@ -45,20 +45,23 @@ delivery_text <- function(delivery) {
     paste0("The signature found an ", trial, " on ", count_text(row$events), " of ", days, " (", percent_text(100 * row$events / row$total, row$total), "%). ",
            if (is_summed(row$method)) "Over all days" else "At a hospital with an average effect", ", delivery was ", average, range, ".")
   }
-  sub("^The", "On ventilator days 1 to 28, the", with_source(vapply(intersect(c("SAT", "SBT"), delivery$trial), of_trial, ""), "Figure 2 and eTable 6"))
+  sub("^The", "On ventilator days 1 to 28, the", with_source(vapply(intersect(c("SAT", "SBT"), delivery$trial), of_trial, ""), "Figure 2 and eTable 8"))
 }
 
 # The agreement of the signature with the flowsheet.
-agreement_text <- function(agreement) {
+agreement_text <- function(agreement, measures, years) {
   of_trial <- function(trial) {
     get <- function(metric) agreement_row(agreement, trial, metric)
-    days <- unlist(get("Kappa")[c("TP", "FP", "FN", "TN")])
-    if (!sum(days)) return(paste0("No hospital charted the ", trial, " in the flowsheet."))
+    days <- days_of(agreement, trial)
+    if (is.null(days)) return(paste0("No hospital charted the ", trial, " in the flowsheet."))
     share <- function(metric) { row <- get(metric); in_sentence(share_cell(row$share_pooled, row$conf.low, row$conf.high), "%") }
-    compared <- if (any(is_small(days))) "" else paste0(" (", count_text(sum(days)), " eligible days)")
-    paste0("The ", trial, " was charted in the flowsheet at ", get("Overall percent agreement")$n_hospitals, " hospitals", compared, ". ",
+    measure <- function(name, unit = "") in_sentence(measure_cell(measures, trial, name), unit)
+    used <- years[years$trial == trial, ]
+    compared <- if (any(is_small(days))) "" else paste0(" and ", count_text(sum(days)), " eligible days")
+    paste0("The ", trial, " was charted in the flowsheet at ", used$n_hospitals_used, " of ", used$n_hospitals, " hospitals (", used$n_years_used, " of ", used$n_years, " hospital-years", compared, "). ",
+           "The signature found an ", trial, " on ", measure("Days with a trial, signature", "%"), " of these days, and the flowsheet on ", measure("Days with a trial, flowsheet", "%"), ". ",
            "The positive percent agreement of the signature was ", share("Positive percent agreement"), ", the negative percent agreement ", share("Negative percent agreement"),
-           ", the positive predictive value ", share("Positive predictive value"), ", and the F1 score ", f1_cell(days), ".")
+           ", the positive predictive value ", share("Positive predictive value"), ", the F1 score ", measure("F1 score"), ", and Cohen \u03ba ", measure("Kappa"), ".")
   }
   with_source(vapply(c("SAT", "SBT"), of_trial, ""), "Table 2")
 }
@@ -83,9 +86,9 @@ outcomes_text <- function(models, role) {
 with_source <- function(sentences, source) sub("[.]$", paste0(" (", source, ")."), paste(sentences, collapse = " "))
 
 # The paragraphs, named with their headings.
-results_text <- function(flow, table1, delivery, agreement, models) c(
+results_text <- function(flow, table1, delivery, agreement, measures, years, models) c(
   "Study Population" = population_text(flow, table1, delivery),
   "Delivery of the Trials" = delivery_text(delivery),
-  "Agreement With the Flowsheet" = agreement_text(agreement),
+  "Agreement With the Flowsheet" = agreement_text(agreement, measures, years),
   "Primary Outcomes" = outcomes_text(models, "primary"),
   "Secondary Outcomes" = outcomes_text(models, "secondary"))

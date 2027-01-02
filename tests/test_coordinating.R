@@ -236,6 +236,47 @@ stopifnot(nrow(agreement) == 6, agreement$TP == sum(cells$TP), agreement$FN == s
           near(metric("Negative predictive value"), 100 * mean(days$ref[days$idx == 0] == 0)),
           near(metric("Kappa"), (observed - chance) / (1 - chance)))
 
+# ---- agreement: the hospitals with a hidden cell stay, as one row of their site -------------------------
+hidden <- cells
+hidden[1, c("TP", "n_pairs")] <- NA                                               # two hospitals of site A hid a cell
+hidden[2, c("FN", "n_pairs")] <- NA
+site_totals <- cells %>% group_by(site, trial, sensitivity_label) %>% summarise(across(all_of(CELLS), sum), n_hospitalizations = 30, .groups = "drop") %>% as.data.frame()
+kept <- hidden_hospitals_together(hidden, site_totals)
+from_kept <- pool_agreement(kept)$pooled
+unknown_site <- hidden_hospitals_together(hidden, transform(site_totals, TP = ifelse(site == "A", NA, TP)))          # the site hid its own row
+stopifnot(nrow(kept) == 3, kept$n_hospitals_in_row == c(1, 2, 1), kept$n_hospitalizations == c(10, 20, 10), colSums(kept[CELLS]) == colSums(cells[CELLS]),
+          kept$n_pairs == c(100, 200, 200), from_kept$n_pairs == 500, from_kept$n_hospitals_compared == 4, from_kept$n_hospitals_together == 2, from_kept$n_hospitals_left_out == 0,
+          near(from_kept$from_summed_cells, agreement$from_summed_cells), identical(hidden_hospitals_together(cells, site_totals)[names(cells)], cells),
+          identical(unknown_site[names(hidden)], hidden), pool_agreement(unknown_site)$pooled$n_hospitals_left_out == 2)
+
+# ---- every measure of agreement: by hand, and the jackknife ---------------------------------------------
+# TP 20, TN 15, FP 5, FN 10: agreement 0.70, by chance 0.50.
+by_hand <- measures_of_cells(cbind(TP = 20, TN = 15, FP = 5, FN = 10))[1, ]
+stopifnot(identical(names(by_hand), AGREEMENT_MEASURES$measure),
+          near(by_hand, c(50, 60, -10, 200 / 3, 75, 70, (200 / 3 + 75) / 2, 80, 60, 40 / 55, 30 / 45, 0.4, 0.4, 250 / sqrt(25 * 30 * 20 * 25), (2 / 3) / 0.25, (1 / 3) / 0.75)),
+          is.na(measures_of_cells(cbind(TP = 0, TN = 5, FP = 1, FN = 0))[1, c("Positive percent agreement", "Positive likelihood ratio")]))
+measures <- pool_agreement_measures(cells, min_hospitals = 4)
+of_measure <- function(name) measures[measures$measure == name, ]
+loo <- vapply(1:4, function(i) { one <- colSums(cells[-i, CELLS]); kappa_of_cells(one[["TP"]], one[["TN"]], one[["FP"]], one[["FN"]]) }, 1)
+half <- qt(0.975, 3) * sqrt(3 / 4 * sum((loo - metric("Kappa"))^2))
+in_shares <- measures$estimate[match(names(AGREEMENT_SHARES), measures$measure)]
+stopifnot(nrow(measures) == 16, measures$n_rows == 4, near(of_measure("Kappa")$estimate, metric("Kappa")), near(in_shares, vapply(names(AGREEMENT_SHARES), metric, 1)),
+          near(c(of_measure("Kappa")$conf.low, of_measure("Kappa")$conf.high), metric("Kappa") + c(-1, 1) * half),
+          all(is.na(pool_agreement_measures(cells)$conf.low)),                                                       # 4 hospitals: no interval
+          near(pool_agreement_measures(transform(cells, TN = 1e6, FP = 0), min_hospitals = 4)$conf.high[5], 100))    # not above 100%
+# The jackknife of a mean is the interval of Student: hospitals of one size, and the share of days with a trial.
+equal <- data.frame(trial = "SAT", sensitivity_label = "primary", TP = c(10, 20, 30, 40, 25), TN = 100 - c(10, 20, 30, 40, 25), FP = 0, FN = 0)
+student <- t.test(equal$TP)
+stopifnot(near(unlist(pool_agreement_measures(equal)[1, c("estimate", "conf.low", "conf.high")]), c(student$estimate, student$conf.int)))
+
+# ---- the hospital-years that chart the trial ------------------------------------------------------------
+charted_years <- function(site, used) data.frame(site, trial = "SAT", hospital_id = c("all", "H1"), n_hospitals = c(3, 1), n_hospitals_used = used, n_years = c(9, 3), n_years_used = 2 * used,
+                                                 n_years_screen_only = 1, n_hospitalizations = 900, n_hospitalizations_used = 200 * used, n_eligible_days = 2000,
+                                                 n_eligible_days_used = 400 * used, n_delivered = 500, n_delivered_used = 100 * used, n_hospitalizations_no_hospital = 0)
+both <- pool_documented_years(rbind(charted_years("A", 1), charted_years("B", 0)))
+stopifnot(nrow(both) == 1, both$n_sites == 2, both$n_sites_used == 1, both$n_hospitals == 6, both$n_hospitals_used == 1, both$n_years == 18, both$n_hospitalizations == 1800,
+          both$n_hospitalizations_used == 200, both$n_delivered == 1000, is.null(both$n_hospitalizations_no_hospital))
+
 # ---- shares of hospitals: the mixed model, and the summed counts when it cannot be fitted ---------------
 # Six hospitals that differ. The model is fitted here once more, directly, and must give the same share.
 delivery <- data.frame(site = rep(c("A", "B"), each = 3), hospital_id = as.character(1:6), trial = "SBT", definition = "Main",
@@ -838,6 +879,7 @@ write_site <- function(root, site, log_sat, version = checkout_version(), site_c
   site_row <- site_cells %>% group_by(trial, sensitivity_label) %>% summarise(across(c(TP, TN, FP, FN), sum), .groups = "drop")
   if (site == "B") site_row$TP <- site_row$TP + 1                               # the hospitals of site B do not add up to its site row
   write_file(site_row, folder, paste0("A2_criterion/models/", site, "_A2_confusion_matrix.csv"))
+  write_file(charted_years(site, 1)[-1], folder, paste0("diagnostics/", site, "_flowsheet_documented_years.csv"))
   write_file(site_delivery, folder, paste0("diagnostics/", site, "_delivery_counts_by_hospital.csv"))
   write_file(by_tens[-1], folder, paste0("diagnostics/", site, "_table1_ranges.csv"))
   write_file(data.frame(group = c("Both", "Neither"), from = c(20, 0), to = c(20, 0), n = c(30, 12)), folder, paste0("A4_VFD_outcomes/models/", site, "_A4_vfd_counts.csv"))
@@ -859,7 +901,8 @@ invisible(capture.output(run <- main(input, output)))
 BAYES_TAU_PRIOR_SCALE <- NA
 
 read_output <- function(file) read.csv(file.path(output, file), stringsAsFactors = FALSE)
-expected <- c("disposition.csv", "flow_pooled.csv", "delivery_factors_pooled.csv", "table1_pooled.csv", "agreement_pooled.csv", "outcome_models_pooled.csv", "outcome_models_by_site.csv",
+expected <- c("disposition.csv", "flow_pooled.csv", "delivery_factors_pooled.csv", "table1_pooled.csv", "agreement_pooled.csv", "agreement_measures.csv", "agreement_by_hospital.csv",
+              "flowsheet_years_pooled.csv", "outcome_models_pooled.csv", "outcome_models_by_site.csv",
               "definitions_pooled.csv", "known_effect_pooled.csv", "landmark_pooled.csv", "delivery_pooled.csv", "delivery_by_hospital.csv",
               "vfd_los_pooled.csv", "methods_as_run.txt")
 figure_files <- list.files(file.path(output, "figures"))
@@ -993,7 +1036,7 @@ stopifnot(recorded("N", "manifest") == "missing", all(record$status[record$site 
           recorded("T1", "content") == "same content", recorded("T2", "content") == "same content", grepl("T2", recorded("T1", "content", "reason")),
           recorded("K", FILES[["agreement"]]) == "cannot be checked", recorded("G1", FILES[["agreement"]]) == "received",
           recorded("S", FILES[["agreement"]]) == "received", grepl("1 of 1 definitions not compared", recorded("S", FILES[["agreement"]], "reason")),
-          all(read_trouble("agreement_pooled.csv")$n_hospitals_left_out == 1),                       # the hospital of S with the hidden cell
+          all(read_trouble("agreement_pooled.csv")$n_hospitals_left_out == 0),                       # the site row of S gives the hidden cell
           recorded("G1", "patients.parquet") == "refused", recorded("S", "A3_primary_discrete_time") == "specification differs",
           recorded("notes", "folder") == "not a shared folder", !"__MACOSX" %in% record$site, !"upload" %in% record$site)
 

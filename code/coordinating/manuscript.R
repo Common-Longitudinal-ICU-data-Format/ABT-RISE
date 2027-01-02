@@ -125,7 +125,7 @@ pooled_file <- function(folder, name) {
 # The tables, by number. Each is a function without arguments, so that one that fails does not stop the others.
 main_tables <- function(read) list(
   "Table 1" = function() characteristics_table(read("table1_pooled.csv"), "Characteristics of Mechanically Ventilated Patients by Eligibility for the Trials"),
-  "Table 2" = function() agreement_table(read("agreement_pooled.csv")),
+  "Table 2" = function() agreement_table(read("agreement_pooled.csv"), read("agreement_measures.csv"), read("flowsheet_years_pooled.csv")),
   "Table 3" = function() outcomes_table(read("outcome_models_pooled.csv")))
 
 supplement_tables <- function(read, adjusted) list(
@@ -136,13 +136,15 @@ supplement_tables <- function(read, adjusted) list(
   },
   "eTable 3" = function() trial_found_table(read("table1_pooled.csv"), "SAT"),
   "eTable 4" = function() trial_found_table(read("table1_pooled.csv"), "SBT"),
-  "eTable 5" = function() agreement_definitions_table(read("agreement_pooled.csv")),
-  "eTable 6" = function() delivery_table(read("delivery_pooled.csv"), adjusted("hospital_variation_adjusted.csv")),
-  "eTable 7" = function() known_effect_table(read("known_effect_pooled.csv"), read("landmark_pooled.csv")),
-  "eTable 8" = function() checks_table(read("outcome_models_pooled.csv")),
-  "eTable 9" = function() heterogeneity_table(read("outcome_models_pooled.csv")),
-  "eTable 10" = function() leave_one_out_table(read("outcome_models_leave_one_out.csv"), read("outcome_models_pooled.csv")),
-  "eTable 11" = function() days_table(read("vfd_los_pooled.csv")))
+  "eTable 5" = function() charted_years_table(read("flowsheet_years_pooled.csv"), read("agreement_pooled.csv")),
+  "eTable 6" = function() all_measures_table(read("agreement_measures.csv"), read("agreement_pooled.csv")),
+  "eTable 7" = function() agreement_definitions_table(read("agreement_pooled.csv")),
+  "eTable 8" = function() delivery_table(read("delivery_pooled.csv"), adjusted("hospital_variation_adjusted.csv")),
+  "eTable 9" = function() known_effect_table(read("known_effect_pooled.csv"), read("landmark_pooled.csv")),
+  "eTable 10" = function() checks_table(read("outcome_models_pooled.csv")),
+  "eTable 11" = function() heterogeneity_table(read("outcome_models_pooled.csv")),
+  "eTable 12" = function() leave_one_out_table(read("outcome_models_leave_one_out.csv"), read("outcome_models_pooled.csv")),
+  "eTable 13" = function() days_table(read("vfd_los_pooled.csv")))
 
 # ---- the figures ----------------------------------------------------------------------------
 
@@ -173,6 +175,23 @@ delivery_figure <- function(read, adjusted) {
   paper_figure(delivery_plot(hospitals, pooled), 3.2, paste0("Delivery of the Trials on Eligible Days by Hospital", if (is_adjusted) ", Adjusted for Case Mix"),
                paste("Ventilator days 1 to 28. Each dot is a hospital, in the order of its share; the vertical lines are 95% CIs. The solid line is the average hospital and the dashed lines are its 95% CI.",
                      if (is_adjusted) "Each hospital is compared with the trials expected for its own patients." else "The shares are not adjusted.", TRIAL_NAMES))
+}
+
+# Positive and negative percent agreement in each hospital that charts the trial.
+agreement_figure <- function(read) {
+  metrics <- c("Positive percent agreement", "Negative percent agreement")
+  of_main <- function(name) {
+    rows <- read(name) |> filter(sensitivity_label == "primary", metric %in% metrics)
+    rows$trial <- factor(paste0(rows$trial, ", ", tolower(rows$metric)), paste0(rep(c("SAT", "SBT"), each = 2), ", ", tolower(metrics)))
+    rows
+  }
+  hospitals <- of_main("agreement_by_hospital.csv") |> filter(in_range)
+  if (!nrow(hospitals)) stop("No hospital charts a trial")
+  pooled <- of_main("agreement_pooled.csv") |> filter(trial %in% hospitals$trial)
+  n_rows <- length(unique(sub(",.*$", "", hospitals$trial)))
+  paper_figure(delivery_plot(hospitals, pooled, y_title = "Agreement, %", n_rows = n_rows), 0.4 + 2.8 * n_rows, "Agreement Between the Electronic Signature and the Flowsheet by Hospital",
+               paste("Ventilator days 1 to 28. Each dot is a hospital that charts the trial, in the order of its share; the vertical lines are 95% CIs. The hospitals of a site with a cell of 1 to 10 days are 1 dot together. The solid line is the average hospital and the dashed lines are its 95% CI.",
+                     TRIAL_NAMES))
 }
 
 # The patient, and the day before, by how they go with delivery of a trial.
@@ -211,13 +230,13 @@ main_figures <- function(read, adjusted) list(
   "Figure 1" = function() cohort_figure(read),
   "Figure 2" = function() delivery_figure(read, adjusted))
 
-# The factors of delivery, one figure for each outcome of the definitions, then one for each primary outcome and trial.
+# The agreement by hospital, the factors of delivery, one figure for each outcome of the definitions, then one for each primary outcome and trial.
 supplement_figures <- function(read) {
   outcomes <- unique(read("definitions_pooled.csv")$outcome)
   by_definition <- lapply(outcomes, function(outcome) function() definitions_figure(read, outcome))
   pooled <- read("outcome_models_pooled.csv") |> filter(role == "primary", n_sites > 0)
   by_site <- lapply(seq_len(nrow(pooled)), function(i) function() sites_figure(read, pooled$model[i], substr(pooled$term[i], 1, 3)))
-  made <- c(function() factors_figure(read), by_definition, by_site)
+  made <- c(function() agreement_figure(read), function() factors_figure(read), by_definition, by_site)
   setNames(made, paste("eFigure", seq_along(made)))
 }
 
@@ -271,10 +290,11 @@ make_manuscript <- function(pooled, second_round = NULL) {
   write_paragraphs(legends(figures), file.path(folders[2], "figure_legends.docx"))
 
   sentences <- make_items(list("Results text" = function() list(title = "the sentences of the Results section", paragraphs = results_text(
-    read("flow_pooled.csv"), read("table1_pooled.csv"), read("delivery_pooled.csv"), read("agreement_pooled.csv"), read("outcome_models_pooled.csv")))))
+    read("flow_pooled.csv"), read("table1_pooled.csv"), read("delivery_pooled.csv"), read("agreement_pooled.csv"), read("agreement_measures.csv"),
+    read("flowsheet_years_pooled.csv"), read("outcome_models_pooled.csv")))))
   if (length(sentences)) write_paragraphs(sentences[[1]]$paragraphs, file.path(folders[1], "results_text.docx"))
   small <- small_differences(read("flow_pooled.csv"), read("delivery_pooled.csv"))
-  if (length(small)) cat("LOOK: Figure 1 and eTable 6 differ by 1 to 10 eligible days for the ", paste(small, collapse = " and the "), ". Leave one of the two numbers out before you publish\n", sep = "")
+  if (length(small)) cat("LOOK: Figure 1 and eTable 8 differ by 1 to 10 eligible days for the ", paste(small, collapse = " and the "), ". Leave one of the two numbers out before you publish\n", sep = "")
   write.csv(site_numbers(read("outcome_models_by_site.csv")$site), file.path(pooled, "site_numbers.csv"), row.names = FALSE)
   sum(lengths(tables)) + length(figures) + length(sentences) == sum(lengths(wanted)) + length(wanted_figures) + 1
 }

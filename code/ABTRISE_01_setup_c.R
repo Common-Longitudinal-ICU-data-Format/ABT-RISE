@@ -144,7 +144,7 @@ for (helper in c("outcomes.R", "plan.R", "models.R", "imputation.R", "flowsheet.
 
 # Every model record carries this version. The coordinating center must not pool across versions.
 # Same as definitions_version in config/abtrise_params.yaml.
-SPEC_VERSION <- "2027-01-01-rules-9"
+SPEC_VERSION <- "2027-01-01-rules-10"
 
 # --- 1.4 Shared color palette ------------------------------------------------
 # Paul Tol high-contrast accessible palette
@@ -1101,7 +1101,8 @@ export_csv(icu_coding, "diagnostics", "icu_type_coding.csv")
 cat("-- 2.8 Flowsheet gate detection\n")
 
 documented_days <- lapply(c(SAT = "SAT", SBT = "SBT"), function(trial) in_documented_years(df_pp, trial))
-export_csv(bind_rows(lapply(names(documented_days), function(trial) documented_years_summary(df_pp, trial))),
+SIGNATURE <- c(SAT = "SAT_delivered_primary", SBT = "SBT_delivered_2min")
+export_csv(bind_rows(lapply(names(SIGNATURE), function(trial) documented_years_summary(df_pp, trial, SIGNATURE[[trial]]))),
            "diagnostics", "flowsheet_documented_years.csv")
 
 site_has_flowsheet <- function(trial) {

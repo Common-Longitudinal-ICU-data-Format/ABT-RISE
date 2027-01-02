@@ -151,6 +151,7 @@ FILES <- c(
   agreement      = "A2_criterion/models/{site}_A2_confusion_by_hospital.csv",
   agreement_main = "A2_criterion/models/{site}_A2_confusion_matrix.csv",
   agreement_more = "A2_criterion/models/{site}_A2_sensitivity_confusion_matrix.csv",
+  charted_years  = "diagnostics/{site}_flowsheet_documented_years.csv",
   delivery       = "diagnostics/{site}_delivery_counts_by_hospital.csv",
   factors_sat    = "A6_benchmark_outcomes/models/{site}_A6_SAT_glmm_coefs.csv",
   factors_sbt    = "A6_benchmark_outcomes/models/{site}_A6_SBT_glmm_coefs.csv",
@@ -179,6 +180,8 @@ REQUIRED_COLUMNS <- list(
   agreement        = c("trial", "sensitivity_label", "idx_var", "hospital_id", "n_hospitalizations", "TP", "TN", "FP", "FN", "n_pairs"),
   agreement_main   = c("trial", "sensitivity_label", "TP", "TN", "FP", "FN"),
   agreement_more   = c("trial", "sensitivity_label", "TP", "TN", "FP", "FN"),
+  charted_years    = c("trial", "hospital_id", "n_hospitals", "n_hospitals_used", "n_years", "n_years_used", "n_years_screen_only", "n_hospitalizations",
+                       "n_hospitalizations_used", "n_eligible_days", "n_eligible_days_used", "n_delivered", "n_delivered_used"),
   delivery         = c("hospital_id", "trial", "definition", "n_vent_days", "n_eligible_days", "n_delivered"),
   factors_sat      = c("trial", setdiff(COEFFICIENT_COLUMNS, "model")),
   factors_sbt      = c("trial", setdiff(COEFFICIENT_COLUMNS, "model")),
@@ -542,8 +545,17 @@ pool_the_table1 <- function(run) {
 pool_the_agreement <- function(run) {
   pattern <- FILES[["agreement"]]
   cells <- without_repeated_hospitals(run, pattern, usable(run, pattern), AGREEMENT_KEYS)
+  cells <- hidden_hospitals_together(cells, agreement_site_rows(run, cells))
   result <- pool_agreement(cells, CONFIDENCE_LEVEL, COUNT_INTERVAL, MIN_DAYS_FOR_RANGE, MIN_HOSPITALS_FOR_MODEL, MIN_HOSPITALS_FOR_BIVARIATE)
   write_output(run, result$pooled, "agreement_pooled.csv")
+  write_output(run, pool_agreement_measures(cells, CONFIDENCE_LEVEL, MIN_HOSPITALS_FOR_MODEL), "agreement_measures.csv")
+  columns <- c("site", "hospital_id", "n_hospitals_in_row", AGREEMENT_KEYS, "metric", "events", "total", "share", "conf.low", "conf.high", "in_range")
+  write_output(run, result$hospitals[columns], "agreement_by_hospital.csv")
+}
+
+# Which hospital-years chart the trial, and so are in the agreement.
+pool_the_charted_years <- function(run) {
+  write_output(run, pool_documented_years(usable(run, FILES[["charted_years"]])), "flowsheet_years_pooled.csv")
 }
 
 pool_the_delivery <- function(run) {
@@ -753,8 +765,13 @@ write_methods <- function(run, disposition, inputs_unchanged) {
     "AGREEMENT OF THE SIGNATURE WITH THE FLOWSHEET, AND DELIVERY OF THE TRIALS",
     "The flowsheet is an imperfect reference standard: positive, negative and overall percent agreement are reported.",
     "The cells of the 2x2 tables of the hospitals are added up, and each metric and kappa is computed from the sums.",
+    "  The hospitals of a site with a hidden cell are one row together: the row of the site less the hospitals that are shown. They",
+    "  count as one hospital in the models and in the spread of the hospitals. The column n_hospitals_together says how many there are.",
+    paste0("  agreement_measures.csv: every measure from the sums, with a ", percent, " jackknife interval from ", MIN_HOSPITALS_FOR_MODEL, " hospitals on:"),
+    "  estimate +/- t(hospitals - 1) * standard error, each hospital left out in turn. In made-up studies of 5 to 30 very unequal",
+    "  hospitals it covered the true value 91% to 94% of the time.",
     "Delivery is the share of eligible days with a trial; the overall share is all days with a trial over all eligible days.",
-    "A hospital with a hidden count is in no sum and in no model: the column n_hospitals_left_out says how many.",
+    "Otherwise a hospital with a hidden count is in no sum and in no model: the column n_hospitals_left_out says how many.",
     "The hospital rows of Analysis 2 are compared with the site row for the definitions without a hidden cell.",
     paste0("Between hospitals: a binomial mixed model on the counts, with a random intercept for each hospital (lme4::glmer), from ",
            MIN_HOSPITALS_FOR_MODEL, " hospitals on."),
@@ -774,7 +791,7 @@ write_methods <- function(run, disposition, inputs_unchanged) {
     paste0("Agreement, sensitivity: positive and negative percent agreement in one model with two hospital effects and their correlation (columns"),
     paste0("  bivariate_), with Wald limits on the logit scale, when at least ", MIN_HOSPITALS_FOR_BIVARIATE, " hospitals have days of both kinds."),
     paste0("Interval of each hospital in the figure: ", COUNT_INTERVAL, ". It takes the days as independent."),
-    paste0("Range between hospitals: hospitals with at least ", MIN_DAYS_FOR_RANGE, " days in the denominator."),
+    paste0("Range, quartiles and median of the hospitals: hospitals with at least ", MIN_DAYS_FOR_RANGE, " days in the denominator."),
     "",
     "FACTORS OF DELIVERY",
     "The covariates of each site's model of Analysis 6 (eligible days, a random intercept for the hospital), pooled like the model",
@@ -841,6 +858,7 @@ main <- function(input, output) {
   product(run, "flow diagrams", function() pool_the_flow(run))
   product(run, "Table 1", function() pool_the_table1(run))
   product(run, "agreement", function() pool_the_agreement(run))
+  product(run, "hospital-years that chart the trial", function() pool_the_charted_years(run))
   product(run, "delivery", function() pool_the_delivery(run))
   product(run, "figure of delivery by hospital", function() draw_delivery(run))
   product(run, "ventilator-free days", function() pool_the_counts(run, FILES[["vfd_counts"]], "VFD_28"))

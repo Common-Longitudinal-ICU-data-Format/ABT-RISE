@@ -7,7 +7,7 @@ Awakening & Breathing Trial Rule-based ICU Signature from EHR. A federated study
 
 Status: the code is tested on made-up and synthetic data. No model has been fitted on the data of a site yet.
 
-Definitions version: `2027-01-01-rules-9`. See [When the version changes](#when-the-version-changes).
+Definitions version: `2027-01-01-rules-10`. See [When the version changes](#when-the-version-changes).
 
 ## What to read first
 
@@ -105,7 +105,7 @@ CLIF 3.0 names are in parentheses where they differ by more than case, spaces or
 
 A site without SAT or SBT flowsheets can still take part. It has no flowsheet to compare with, so Analysis 2 is skipped. That is expected and is not an error. The other analyses run.
 
-The comparison with the flowsheet uses a hospital's year only when at least 10% of its hospitalizations have a SAT (or SBT) flowsheet field charted on a ventilator day. `<site>_flowsheet_documented_years.csv` in `diagnostics/` shows which years that leaves.
+The comparison with the flowsheet uses a hospital's year only when at least 10% of its hospitalizations have a SAT (or SBT) flowsheet field charted on a ventilator day, and a delivery field is among them. `<site>_flowsheet_documented_years.csv` in `diagnostics/` shows which years that leaves.
 
 ## Cohort identification
 
@@ -398,7 +398,7 @@ Look through `output/final_no_phi_second_round/` and send it. It holds one small
 
 ## When the version changes
 
-The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-9`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
+The version of the definitions is `definitions_version` in [`config/abtrise_params.yaml`](config/abtrise_params.yaml). This code has `2027-01-01-rules-10`. The [changelog](CHANGELOG.md) says what each version holds. Your run writes its version to `export_metadata_<site>.json`.
 
 When the coordinating center announces a new version:
 

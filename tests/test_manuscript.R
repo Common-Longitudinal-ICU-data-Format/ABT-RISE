@@ -83,17 +83,58 @@ stopifnot(identical(names(found$rows)[2:4], c("SAT eligible\n(n = 800)", "SAT fo
 agreement <- function(trial, TP, FP, FN, TN) {
   metrics <- c("Positive percent agreement", "Negative percent agreement", "Overall percent agreement", "Positive predictive value", "Negative predictive value", "Kappa")
   made_up(trial, sensitivity_label = "primary", metric = metrics, from_summed_cells = 0.765, TP, TN, FP, FN, n_hospitals = 12, share_pooled = 87.39, conf.low = 82.5, conf.high = 91.03,
-          method = c("summed counts, Wilson interval", rep("mixed model", 5)), hospital_min = c(70, NA, NA, NA, NA, NA), hospital_max = c(95, NA, NA, NA, NA, NA))
+          method = c("summed counts, Wilson interval", rep("mixed model", 5)), n_hospitals_left_out = 0, n_hospitals_in_range = c(12, 4, 12, 12, 12, 0),
+          hospital_q1 = 80, hospital_median = 85.25, hospital_q3 = 90, n_hospitals_together = 0)
 }
-table2 <- agreement_table(rbind(agreement("SAT", 200, 50, 30, 400), agreement("SBT", 200, 50, 4, 400)))
-stopifnot(all(cell(table2, "Eligible days compared, No.", 2:3) == c("680", "NR")), cell(table2, "F1 score", "SAT") == "0.83",                   # 400 / 480
-          cell(table2, "Flowsheet only", "SBT") == "<11", cell(table2, "Neither", "SBT") == "NR", cell(table2, "Neither", "SAT") == "400",
-          cell(table2, "Positive percent agreement", "SAT") == "87.4 (82.5-91.0)[^summed]", cell(table2, "Overall percent agreement", "SAT") == "87.4 (82.5-91.0)",
-          cell(table2, "Positive percent agreement, range between hospitals", "SAT") == "70.0-95.0", cell(table2, "Cohen κ", "SAT") %in% c("0.76", "0.77"),
-          all(agreement_table(agreement("SAT", 0, 0, 0, 0) |> bind_rows(agreement("SBT", 0, 0, 0, 0)))$rows$SAT[c(2, 5, 10)] == "NA"))
+measures <- function(trial, definition = "primary") {
+  made_up(trial, sensitivity_label = definition, measure = AGREEMENT_LABELS$measure, estimate = 0.765, conf.low = -0.1, conf.high = 0.804)
+}
+charted_days <- function(...) transform(agreement(...), sensitivity_label = CHARTED_DAYS[[trial[1]]])
+years <- made_up(trial = c("SAT", "SBT"), n_sites = 8, n_sites_used = 6, n_hospitals = 20, n_hospitals_used = c(12, 0), n_years = 60, n_years_used = c(30, 0), n_years_screen_only = c(5, 0),
+                 n_hospitalizations = 9000, n_hospitalizations_used = c(4500, 0), n_eligible_days = 1000, n_eligible_days_used = c(680, 0), n_delivered = c(300, 200), n_delivered_used = c(250, 0))
+both <- rbind(agreement("SAT", 200, 50, 30, 400), charted_days("SAT", 200, 30, 30, 100), agreement("SBT", 200, 50, 4, 400), charted_days("SBT", 200, 45, 4, 400))
+all_measures <- rbind(measures("SAT"), measures("SAT", CHARTED_DAYS[["SAT"]]), measures("SBT"), measures("SBT", CHARTED_DAYS[["SBT"]]))
+table2 <- agreement_table(both, all_measures, years)
+stopifnot(cell(table2, "Hospitals, No./total No.", "SAT") == "12/20", cell(table2, "Hospital-years, No./total No.", "SAT") == "30/60",
+          cell(table2, "Hospitalizations, No. (% of all)", "SAT") == "4500 (50.0)",
+          all(cell(table2, "Eligible days compared, No. (% of all)", 2:3) == c("680 (68.0)", "NR")),
+          cell(table2, "Flowsheet only", "SBT") == "<11", cell(table2, "Neither", "SBT") == "NR", cell(table2, "Neither", "SAT") == "400 (58.8)",
+          cell(table2, "Positive percent agreement (sensitivity)", "SAT") == "87.4 (82.5-91.0)[^summed]", cell(table2, "Positive percent agreement", "SAT") == "85.2 (80.0-90.0)",
+          cell(table2, "Overall percent agreement (accuracy)", "SAT") == "87.4 (82.5-91.0)", cell(table2, "Overall percent agreement", "SAT") == "85.2 (80.0-90.0)",
+          cell(table2, "Negative percent agreement (specificity)", "SAT") == "87.4 (82.5-91.0)", cell(table2, "Negative percent agreement", "SAT") == "NE",   # fewer than 5 hospitals
+          cell(table2, "Positive predictive value (precision)", "SAT") == "87.4 (82.5-91.0)", cell(table2, "Positive predictive value", "SAT") == "85.2 (80.0-90.0)",
+          all(cell(table2, "Negative predictive value", "SAT") == c("87.4 (82.5-91.0)", "85.2 (80.0-90.0)")),
+          cell(table2, "Difference, percentage points", "SAT") == "0.8 (-0.1 to 0.8)",
+          cell(table2, "Cohen κ", "SAT") == "0.77 (-0.10 to 0.80)", cell(table2, "Cohen κ (95% CI)", "SAT") == "0.77 (-0.10 to 0.80)",
+          cell(table2, "Eligible days, No. (% of those compared)", "SAT") == "360 (52.9)",
+          cell(table2, "Negative percent agreement, % (95% CI)", "SBT") == "NR",                                  # 5 days fewer than in the main analysis
+          !any(c("left_out", "together") %in% names(table2$notes)),
+          "left_out" %in% names(agreement_table(transform(both, n_hospitals_left_out = 1), all_measures, years)$notes),
+          "together" %in% names(agreement_table(transform(both, n_hospitals_together = 2), all_measures, years)$notes))
+no_flowsheet <- agreement_table(bind_rows(agreement("SAT", 0, 0, 0, 0), agreement("SBT", 200, 50, 30, 400)), all_measures, years)
+stopifnot(all(no_flowsheet$rows$SAT %in% c("NA", "")), cell(no_flowsheet, "Cohen κ (95% CI)", "SBT") == "NE",
+          all(agreement_table(both[both$trial == "SAT", ], all_measures, years)$rows$SBT %in% c("NA", "")))
+
+# The hospital-years used and the others: a small count is not given back by the other column.
+used_years <- charted_years_table(years, both)$rows
+stopifnot(identical(unname(unlist(used_years[1, -1])), c("12", "8", "0", "20")), identical(unname(unlist(used_years[3, 2:3])), c("NA", "5")),
+          identical(unname(unlist(used_years[5, 2:3])), c("680", "320")), identical(unname(unlist(used_years[6, 2:3])), c("250 (36.8)", "50 (15.6)")),
+          all(used_years[5:6, 4:5] == "NR"))                                                                      # Table 2 has a small cell for the SBT
+few_found <- charted_years_table(transform(years, n_delivered = c(255, 200)), both)$rows
+stopifnot(identical(unname(unlist(few_found[6, 2:3])), c("NR", "<11")), all(charted_years_table(years[1, ], both)$rows[4:5] == "NA"))
+
+# Every measure, on all days and on the charted days.
+pooling <- new.env()
+sys.source("code/coordinating/pooling.R", pooling)
+every_measure <- all_measures_table(all_measures, both)
+stopifnot(sum(!is_section(every_measure$rows)) == 16, setequal(AGREEMENT_LABELS$measure, pooling$AGREEMENT_MEASURES$measure),
+          cell(every_measure, "PABAK", 2) == "0.77 (-0.10 to 0.80)", cell(every_measure, "PABAK", 5) == "NR",
+          all(cell(all_measures_table(all_measures, both[both$sensitivity_label == "primary", ]), "PABAK", c(3, 5)) == "NE"),     # every site hid a cell of these days
+          cell(all_measures_table(all_measures, both[both$trial == "SAT", ]), "PABAK", 5) == "NA")
+stopifnot(any(grepl("^MIN_DAYS_FOR_RANGE <- 30$", readLines("code/coordinating/combine_sites.R", warn = FALSE))))       # the footnote of Table 2 says 30
 # The lines of Analysis 2 have other numbers than the definitions.
-stopifnot(identical(definition_of(c("primary", "2S17_hours_added_up_SAT", "2S8_30min_SBT", "2S21_nee_01_SBT", "2S5_charted_days_SAT")),
-                    c("Main", "S12_hours_added_up", "S4_30min_SBT", "S14_nee_01_SBT", "charted_days")))
+stopifnot(identical(definition_of(c("primary", "2S17_hours_added_up_SAT", "2S8_30min_SBT", "2S21_nee_01_SBT", "2S5_charted_days_SAT", "2S23_half_charted_SBT")),
+                    c("Main", "S12_hours_added_up", "S4_30min_SBT", "S14_nee_01_SBT", "charted_days", "half_charted")))
 
 # ---- outcomes ----
 estimates <- function(model, role, measure, n_events = NA, pooled = TRUE, n_sites = 12) {
@@ -143,20 +184,20 @@ stopifnot(identical(boxes$place, c("main", "side", "main", "side", "main", "left
 # ---- the sentences of the Results: the numbers of the tables, and no small count ----
 shares <- made_up(trial = c("SAT", "SBT"), definition = "Main", events = c(5000, 7), total = c(20000, 15000), n_hospitals = 23, share_pooled = c(24.04, 0.1), conf.low = c(20, 0), conf.high = c(28.5, 1),
                   method = "mixed model", hospital_min = c(10, NA), hospital_max = c(40.25, NA))
-text <- results_text(flow, transform(pooled, n_sites = 12), shares, rbind(agreement("SAT", 200, 50, 30, 400), agreement("SBT", 0, 0, 0, 0)), models)
+text <- results_text(flow, transform(pooled, n_sites = 12), shares, rbind(agreement("SAT", 200, 50, 30, 400), agreement("SBT", 0, 0, 0, 0)), all_measures, years, models)
 text[] <- gsub(SPACE, " ", text)
 stopifnot(identical(text[["Study Population"]], paste("The study included 9000 hospitalizations of 7500 patients with 50 000 ventilator days at 23 hospitals of 12 sites. Of these days,",
                                                       "20 000 were SAT eligible and 15 000 were SBT eligible (Figure 1). On ventilator days 1 to 28, 800 hospitalizations had an SAT-eligible day and 400 an SBT-eligible day. The median age was 63 (IQR, 49-73) years, and the patient was female in",
                                                       "450 (45.0%) hospitalizations (Table 1).")),
           identical(text[["Delivery of the Trials"]], paste("On ventilator days 1 to 28, the signature found an SAT on 5000 of 20 000 eligible days (25.0%). At a hospital with an average effect, delivery was 24.0% (95% CI, 20.0-28.5);",
-                                                            "it was 10.0% at the lowest and 40.2% at the highest hospital. The signature found an SBT on <11 of 15 000 eligible days (Figure 2 and eTable 6).")),
-          identical(text[["Agreement With the Flowsheet"]], paste("The SAT was charted in the flowsheet at 12 hospitals (680 eligible days). The positive percent agreement of the signature was 87.4% (95% CI, 82.5-91.0),",
-                                                                  "the negative percent agreement 87.4% (95% CI, 82.5-91.0), the positive predictive value 87.4% (95% CI, 82.5-91.0), and the F1 score 0.83.",
+                                                            "it was 10.0% at the lowest and 40.2% at the highest hospital. The signature found an SBT on <11 of 15 000 eligible days (Figure 2 and eTable 8).")),
+          identical(text[["Agreement With the Flowsheet"]], paste("The SAT was charted in the flowsheet at 12 of 20 hospitals (30 of 60 hospital-years and 680 eligible days). The signature found an SAT on 0.8% (95% CI, -0.1 to 0.8) of these days, and the flowsheet on 0.8% (95% CI, -0.1 to 0.8). The positive percent agreement of the signature was 87.4% (95% CI, 82.5-91.0),",
+                                                                  "the negative percent agreement 87.4% (95% CI, 82.5-91.0), the positive predictive value 87.4% (95% CI, 82.5-91.0), the F1 score 0.77 (95% CI, -0.10 to 0.80), and Cohen κ 0.77 (95% CI, -0.10 to 0.80).",
                                                                   "No hospital charted the SBT in the flowsheet (Table 2).")),
           startsWith(text[["Primary Outcomes"]], "For extubation, per ventilator day, the odds ratio was 1.25 (95% CI, 1.10-1.40; P < .001) for the SAT and 1.50 (95% CI, 0.90-2.50; P = .12) for the SBT. For ICU length of stay, the rate ratio was"),
           grepl("P < .001; 1 site) for the SAT", text[["Secondary Outcomes"]], fixed = TRUE))
 
-# Figure 1 and eTable 6 together must not show a small number of eligible days after day 28.
+# Figure 1 and eTable 8 together must not show a small number of eligible days after day 28.
 after_day_28 <- transform(shares, n_hospitals_left_out = 0)
 stopifnot(is.null(small_differences(flow, after_day_28)), identical(small_differences(flow, transform(after_day_28, total = c(19996, 14000))), "SAT"),
           is.null(small_differences(flow, transform(after_day_28, total = c(19996, 14000), n_hospitals_left_out = 1))))

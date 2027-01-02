@@ -30,7 +30,7 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 |---|---|---|
 | `table1_pooling.csv` | Table 1 as counts, means and SDs: all patients, those eligible for each trial, and those with and without a trial found | Table 1, eTables 2 to 4 |
 | `table1_ranges.csv` | The same numbers as patients in fixed ranges, for the pooled medians | Table 1, eTables 3 and 4 |
-| `delivery_counts_by_hospital.csv` | Eligible days and trials of each hospital, under each definition | Figure 2, eTable 6 |
+| `delivery_counts_by_hospital.csv` | Eligible days and trials of each hospital, under each definition | Figure 2, eTable 8 |
 | `sensitivity_definitions_all.csv` | Every outcome model under each definition of the trials | eFigures, one for each outcome |
 | `model_specs_a345.csv`, `model_specs_a6.csv` | What each model was: family, outcome, covariates, rows, events | Decides which sites are pooled |
 | `covariate_checks_a345.csv`, `covariate_checks_a6.csv` | Why a covariate was dropped | Decides which sites are pooled |
@@ -43,7 +43,8 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 | `baseline_covariates_summary.csv`, `covariate_quality_flags.csv`, `impossible_values.csv` | The covariates, and values outside their limits | Check |
 | `sedation_agent_count_distribution.csv`, `sedation_cooccurrence_matrix.csv`, `sedation_distribution_fig.csv` | Which sedatives are given, and together | Check |
 | `zero_sedation_profile.csv`, `zero_vent_day_profile.csv` | Patients without a sedative, and without a ventilator day | Check |
-| `icu_type_coding.csv`, `death_window_28d.csv`, `flowsheet_documented_years.csv` | How the ICU types were grouped, how deaths were found, and which years of a hospital chart the flowsheet | Check |
+| `icu_type_coding.csv`, `death_window_28d.csv` | How the ICU types were grouped and how deaths were found | Check |
+| `flowsheet_documented_years.csv` | Which hospital-years chart the SAT and the SBT, with their eligible days and trials, beside all years | Table 2, eTable 5 |
 | `fig_adj_comparison_data.csv` | The outcome models with and without adjustment | Check |
 | `session_info_a2.txt`, `session_info_a345.txt`, `session_info_a6.txt` | The R packages of the run | Check |
 
@@ -51,7 +52,7 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 
 | File | Content | Used in |
 |---|---|---|
-| `models/A2_confusion_by_hospital.csv` | The four counts for each hospital and definition | Table 2, eTable 5 |
+| `models/A2_confusion_by_hospital.csv` | The four counts for each hospital and definition | Table 2, eTables 6 and 7, eFigure 1 |
 | `models/A2_confusion_matrix.csv`, `models/A2_sensitivity_confusion_matrix.csv` | The same for the site | Must equal the sum of the hospitals |
 | `models/A2_metrics.csv`, `models/A2_sensitivity_metrics.csv` | The agreement of the site, with bootstrap intervals | Check |
 | `models/A2_flowsheet_coverage.csv`, `models/A2_multiplicity_assessment.csv` | How often each hospital charts the flowsheet, and days with several entries | Check |
@@ -64,12 +65,12 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 
 | File in `models/` | Content | Used in |
 |---|---|---|
-| `A3_dt_primary_coefs.csv`, `A3_fg_secondary_coefs.csv`, `A3_cox_secondary_coefs.csv` | Extubation: day by day, with competing events, and cause-specific | Table 3, eTables 9 and 10, eFigures by site |
+| `A3_dt_primary_coefs.csv`, `A3_fg_secondary_coefs.csv`, `A3_cox_secondary_coefs.csv` | Extubation: day by day, with competing events, and cause-specific | Table 3, eTables 11 and 12, eFigures by site |
 | `A4_part1_alive28d_coefs.csv`, `A4_part2_vfd_survivors_coefs.csv` | Alive at 28 days, and ventilator-free days in survivors | The same |
 | `A5_icu_los_coefs.csv`, `A5_mortality_coefs.csv` | ICU stay, and death in hospital or discharge to hospice | The same |
-| `A3_known_effect_tests.csv`, `A345_landmark_coefs.csv` | The known-effect test, and the models from 48 hours | eTable 7 |
-| `A3_outcome_checks_coefs.csv`, `A4_deaths_only_coefs.csv`, `A5_mortality_deaths_only_coefs.csv`, `A5_mortality_anydeath_coefs.csv`, `A345_complete_case_coefs.csv`, `A345_episode_means_sensitivity_coefs.csv` | The checks of the outcome models | eTable 8 |
-| `A4_vfd_counts.csv`, `A5_los_counts.csv` | Patients in ranges of days, by the trials found | eTable 11 |
+| `A3_known_effect_tests.csv`, `A345_landmark_coefs.csv` | The known-effect test, and the models from 48 hours | eTable 9 |
+| `A3_outcome_checks_coefs.csv`, `A4_deaths_only_coefs.csv`, `A5_mortality_deaths_only_coefs.csv`, `A5_mortality_anydeath_coefs.csv`, `A345_complete_case_coefs.csv`, `A345_episode_means_sensitivity_coefs.csv` | The checks of the outcome models | eTable 10 |
+| `A4_vfd_counts.csv`, `A5_los_counts.csv` | Patients in ranges of days, by the trials found | eTable 13 |
 | `A3_sensitivity_coefs.csv`, `A4_sensitivity_coefs.csv`, `A5_sensitivity_coefs.csv` | The definitions one analysis at a time; `sensitivity_definitions_all.csv` has them together | Check |
 | `A3_dt_patient_only_coefs.csv`, `A4_patient_only_coefs.csv`, `A5_patient_only_coefs.csv` | The models without the hospital | Check |
 | `A3_sensitivity_liberation_landmark.csv`, `A3_sensitivity_liberation_landmark_cif.csv`, `A4_sensitivity_mean_difference.csv`, `A4_multistate_probabilities.csv` | The sensitivities beyond the plan | Check |
@@ -82,7 +83,7 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 
 | File in `models/` | Content | Used in |
 |---|---|---|
-| `A6_SAT_glmm_coefs.csv`, `A6_SBT_glmm_coefs.csv` | How the patient and the day before go with delivery | eFigure 1, second round |
+| `A6_SAT_glmm_coefs.csv`, `A6_SBT_glmm_coefs.csv` | How the patient and the day before go with delivery | eFigure 2, second round |
 | `A6_blups_risk_adj_rates.csv`, `A6_re_variance_mor.csv`, `A6_reference_profile.csv` | The adjusted rate of each hospital, the variation, and the reference patient | Check |
 | `A6_ICUtype_glmm_coefs.csv`, `A6_ICUtype_re_variance_mor.csv`, `A6_ICUtype_blups_rates.csv`, `A6_complete_case_coefs.csv` | The same with the ICU type, and on complete rows | Check |
 | `A6_hospital_aggregate_summary.csv`, `SA_age_split_A6_hospital_aggregate_summary.csv` | The mean patient of each hospital | Check |
@@ -101,4 +102,4 @@ Each is a `.json` with the numbers and a `.png` with the drawing.
 | `data_checks/analysis_files_columns.csv` | 05 | The columns of File 1 and File 2, and how often each is empty | Check |
 | `export_metadata.json`, `shared_files_manifest.csv` | 01, 07 | The code and settings of the run, and the checksum of each file | Every check of a site's folder |
 
-`final_no_phi_second_round/` holds `A6_expected_by_hospital.csv` with its own manifest: for each hospital the eligible days, the trials and the expected rate. It gives the adjusted Figure 2 and the last lines of eTable 6.
+`final_no_phi_second_round/` holds `A6_expected_by_hospital.csv` with its own manifest: for each hospital the eligible days, the trials and the expected rate. It gives the adjusted Figure 2 and the last lines of eTable 8.

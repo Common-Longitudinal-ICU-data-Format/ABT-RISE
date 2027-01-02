@@ -12,12 +12,14 @@
 #
 # ANALYSIS 2 DESIGN NOTES:
 #   - Denominator: eligible days only (SAT_eligible==1 / SBT_eligible==1)
-#   - Only hospital-years in which at least 10% of hospitalizations have the trial charted (documented_days, D-61)
+#   - Only hospital-years in which at least 10% of hospitalizations have the trial charted, and a delivery
+#     field is charted (documented_days, D-61 and D-100)
 #   - Bootstrap: BCa, hospitalization-level clustering, B = 10,000
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
 #   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
-#     2S7 to 2S21 the other definitions (docs/outcomes.md), 2G patients ventilated for at least 24 h
+#     2S7 to 2S21 the other definitions (docs/outcomes.md), 2S22/2S23 hospital-years with half of the patients charted,
+#     2G patients ventilated for at least 24 h
 #   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
 #
 # WHY, WITH SOURCES (PMID): code/helper/agreement.R. The flowsheet is the reference because it is what a
@@ -387,10 +389,14 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   # The runs that need the raw flowsheet fields of File 1.
   #   2S3/2S4: the reference also counts a day on which only the screen was charted (internal QC)
   #   2S5/2S6: only days with a delivery field charted. An empty day counts as "not delivered" in the
-  #            main analysis, which can flatter the agreement (Begg & Greenes 1983)
+  #            main analysis, which can flatter the agreement (Begg & Greenes 1983). The positive percent agreement
+  #            is the same as in the main analysis: a day with a charted trial is always a charted day
+  #   2S22/2S23: only hospital-years in which half of the hospitalizations have the trial charted, not 10% (D-100)
   TRIALS <- list(
-    SAT = list(run = site_has_flowsheet_sat, delivered = "SAT_delivered_primary", union = "2S3_screen_union_SAT", charted = "2S5_charted_days_SAT"),
-    SBT = list(run = site_has_flowsheet_sbt, delivered = "SBT_delivered_2min", union = "2S4_screen_union_SBT", charted = "2S6_charted_days_SBT")
+    SAT = list(run = site_has_flowsheet_sat, delivered = "SAT_delivered_primary", union = "2S3_screen_union_SAT", charted = "2S5_charted_days_SAT",
+               half = "2S22_half_charted_SAT"),
+    SBT = list(run = site_has_flowsheet_sbt, delivered = "SBT_delivered_2min", union = "2S4_screen_union_SBT", charted = "2S6_charted_days_SBT",
+               half = "2S23_half_charted_SBT")
   )
   TRIALS <- TRIALS[vapply(TRIALS, `[[`, logical(1), "run")]
   flowsheet_days <- lapply(setNames(nm = names(TRIALS)), function(trial) add_flowsheet_columns(documented_days[[trial]], trial))
@@ -402,6 +408,10 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     sens_list[[run$union]] <- run_a2_analysis(trial, paste0(trial, "_screen_union"), run$delivered, eligible, run$union, df_fs)
     sens_list[[run$charted]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$charted,
                                                 df_fs[df_fs[[paste0(trial, "_delivery_charted")]], ])
+    half_charted <- in_documented_years(df_pp, trial, min_pct = 50)
+    if (any(half_charted[[eligible]] == 1)) {
+      sens_list[[run$half]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$half, half_charted)
+    }
   }
 
   if (length(sens_list) > 0) {

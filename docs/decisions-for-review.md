@@ -1,6 +1,6 @@
 # Decisions for review: what the code does, why, and who decided
 
-For the clinical collaborators, the data scientist and the statistician. This document lists every clinical decision in the code with its evidence, the recorded team meeting in which it was agreed, and its entry in the [decision log](DECISION_LOG.md). It describes the definitions version `2027-01-01-rules-9`.
+For the clinical collaborators, the data scientist and the statistician. This document lists every clinical decision in the code with its evidence, the recorded team meeting in which it was agreed, and its entry in the [decision log](DECISION_LOG.md). It describes the definitions version `2027-01-01-rules-10`.
 
 **What we ask you to decide or confirm**
 
@@ -222,7 +222,7 @@ One decision per row. "Meeting" names the recorded meeting, or "PI" with the dat
 | Analysis 3 counts the first extubation in the study hospital within 28 days, unless death or a discharge to hospice follows within 48 hours | Boles 2007, PMID 17470624; Torrini 2021, PMID 34782003. The 48 hours to hospice: judgment | PI, 2027-01-01. Differs from the rules document: section 1.2 | D-73; YAML: `first_extubation.cancel_hours` |
 | In Analysis 3 an ending that makes the extubation impossible is a competing event, not censoring: death on the ventilator, a discharge to hospice on the ventilator, an extubation that does not count, a tracheostomy, leaving the hospital on the ventilator | Andersen 2012, PMID 22253319; Austin 2016, PMID 26858290; Yehya 2019, PMID 31034248 | PI, 2027-01-01 | D-73 |
 | Step 05 decides once how the first ventilation ended. An extubation that does not count is an event at the time of the extubation | None needed | PI, 2027-01-01 | D-77 |
-| Agreement with the flowsheet uses only hospital-years in which at least 10% of hospitalizations have the trial charted. Sites without a flowsheet stay in the other analyses | Verification bias: Begg 1983, PMID 6871349. 10%: judgment | 2026-11-11 | D-61 |
+| Agreement with the flowsheet uses only hospital-years in which at least 10% of hospitalizations have the trial charted, and a delivery field among them. Sites without a flowsheet stay in the other analyses. A sensitivity asks for 50% | Verification bias: Begg 1983, PMID 6871349. 10%: judgment, no paper gives a limit | 2026-11-11. The delivery field and the 50%: not in a meeting | D-61, D-100 |
 | What happened before a patient was first eligible is counted, and nobody is excluded for it | None needed | 2026-11-11 | D-68 |
 | Mortality is a secondary outcome: the death or hospice model of Analysis 5, and alive at 28 days in Analysis 4. The main known effects are extubation and ventilator-free days | A mortality benefit was seen mainly in one trial, at one year (Girard 2008, PMID 18191684) | PI, 2027-01-01 | D-89 |
 
@@ -321,11 +321,11 @@ There are 14 sensitivity definitions of the trials, S1 to S14. [outcomes.md](out
 
 **Mortality is a secondary outcome (D-89).** The models are unchanged: only labels and text change. [reporting.md](reporting.md) names the reporting guidelines and what is not yet in the code or the plan.
 
-**The coordinating center** must read `2027-01-01-rules-9` as the version, and `competing` in the cumulative incidence files. Two result files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`. Since D-90 every run writes `<site>_shared_files_manifest.csv`, the list of its shared files with the version and a checksum. Since D-91 five files hold what can be added up across sites: `diagnostics/table1_pooling.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A4_vfd_counts.csv` and `A5_los_counts.csv`.
+**The coordinating center** must read `2027-01-01-rules-10` as the version, and `competing` in the cumulative incidence files. Two result files are new: `A3_known_effect_tests.csv` and `A345_landmark_coefs.csv`. Since D-90 every run writes `<site>_shared_files_manifest.csv`, the list of its shared files with the version and a checksum. Since D-91 five files hold what can be added up across sites: `diagnostics/table1_pooling.csv`, `A2_criterion/models/A2_confusion_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv`, `A4_vfd_counts.csv` and `A5_los_counts.csv`.
 
 ## 5. For a site that runs the code
 
-- Use a fresh clone and run from step 01. Files of an earlier version are refused. The version is `2027-01-01-rules-9`.
+- Use a fresh clone and run from step 01. Files of an earlier version are refused. The version is `2027-01-01-rules-10`.
 - The first files to look at are named in the README, and in section 3 above.
 - New count tables of 2027-01-01, all in `output/final_no_phi/`:
   - `dose_conversion_counts_<site>.csv` has two new columns, `n_rows_median_weight` and `n_hospitalizations_median_weight`: the doses converted with the median weight of the site (D-80).

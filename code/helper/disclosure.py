@@ -33,7 +33,8 @@ from helper import consort
 
 LARGEST_HIDDEN = 10
 COUNT = re.compile(r"^(n|count|rows|hospitalizations|total_vent_days|eligible_event_count|TP|TN|FP|FN)$|^n[_.]|_count$")
-NOT_PATIENTS = {"n_hospitals", "n_copies", "n_copies_fitted", "n_years", "n_years_used", "n_agents", "n_boot_valid"}
+NOT_PATIENTS = {"n_hospitals", "n_hospitals_used", "n_copies", "n_copies_fitted", "n_years", "n_years_used", "n_years_screen_only", "n_agents",
+                "n_boot_valid"}
 MADE_FROM_A_COUNT = re.compile(r"^(pct|rate|raw_rate|mean|median|sd|smd|q1|q3|q25|q75|p95|p99|share|kappa)($|_)|_(mean|pct|pct_male|rate|ratio)$|^SBT_2min_to")
 IDENTIFIER = re.compile(r"(?<!hospital)_id$|_dttm|^mrn$|birth", re.IGNORECASE)
 NOT_AN_IDENTIFIER = {"site_id"}
@@ -255,7 +256,10 @@ SHARED = {
         over=(("sat_definition",), ("n_interruptions", "n_awake_4h", "n_extubated_first", "n_not_awake"))),
     "diagnostics/SAT_interruption_times.csv": Rule(parts=(("n_reached", "n_interruptions"),)),
     "diagnostics/icu_type_coding.csv": Rule(over=((), ("n_hospitalizations",))),
-    "diagnostics/flowsheet_documented_years.csv": Rule(),
+    "diagnostics/flowsheet_documented_years.csv": Rule(
+        parts=(("n_hospitalizations_used", "n_hospitalizations"), ("n_eligible_days_used", "n_eligible_days"), ("n_delivered_used", "n_delivered"),
+               ("n_delivered", "n_eligible_days"), ("n_delivered_used", "n_eligible_days_used")),
+        over=(("trial",), ("n_hospitalizations", "n_hospitalizations_used", "n_eligible_days", "n_eligible_days_used", "n_delivered", "n_delivered_used"))),
     "diagnostics/baseline_covariates_summary.csv": Rule(),
     "diagnostics/covariate_quality_flags.csv": Rule(),
     "diagnostics/death_window_28d.csv": Rule(),

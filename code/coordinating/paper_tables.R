@@ -282,43 +282,158 @@ agreement_row <- function(pooled, trial, metric, definition = "primary") {
 agreement_cell <- function(row) mark(share_cell(row$share_pooled, row$conf.low, row$conf.high), "summed", is_summed(row$method))
 kappa_cell <- function(row) decimals(row$from_summed_cells, 2)
 
-# The F1 score: the harmonic mean of the positive percent agreement (recall) and the positive predictive value (precision).
-f1_cell <- function(days) decimals(2 * days[["TP"]] / (2 * days[["TP"]] + days[["FP"]] + days[["FN"]]), 2)
-
-# Table 2 for one trial, as three columns of text: what was compared, the four cells, and the agreement.
-# The percents and any one of these counts give the others back: with a small cell, none of them is printed.
-agreement_of_trial <- function(pooled, trial) {
-  get <- function(metric) agreement_row(pooled, trial, metric)
-  days <- unlist(get("Kappa")[c("TP", "FP", "FN", "TN")])
-  if (!sum(days)) return(list(data = rep(NOT_APPLICABLE, 2), cells = rep(NOT_APPLICABLE, 4), agreement = rep(NOT_APPLICABLE, 9)))
-  hide <- any(is_small(days))
-  range_of <- function(row) if (is.na(row$hospital_min)) NOT_ESTIMATED else span_text(decimals(row$hospital_min, 1), decimals(row$hospital_max, 1))
-  shares <- c("Positive percent agreement", "Negative percent agreement", "Overall percent agreement", "Positive predictive value", "Negative predictive value")
-  list(data = c(count_text(get(shares[3])$n_hospitals), if (hide) NOT_REPORTED else count_text(sum(days))),
-       cells = ifelse(is_small(days), SMALL, if (hide) NOT_REPORTED else count_text(days)),
-       agreement = c(vapply(shares, function(metric) agreement_cell(get(metric)), ""), f1_cell(days), kappa_cell(get("Kappa")), range_of(get(shares[1])), range_of(get(shares[2]))))
+# One measure of agreement_measures.csv with its interval: a percent with 1 decimal, the others with 2.
+measure_cell <- function(measures, trial, measure, definition = "primary") {
+  row <- measures[measures$trial == trial & measures$sensitivity_label == definition & measures$measure == measure, ]
+  if (!nrow(row)) return(NOT_ESTIMATED)
+  if (grepl("^Days|^Difference|percent|^Mean|predictive", measure)) return(share_cell(row$estimate, row$conf.low, row$conf.high))
+  if (grepl("likelihood", measure)) return(ratio_cell(row$estimate, row$conf.low, row$conf.high))
+  with_interval(row$estimate, row$conf.low, row$conf.high, function(x) decimals(x, 2))
 }
 
-# Table 2: the days of the signature and of the flowsheet, and how far they agree, for the SAT and the SBT.
-agreement_table <- function(pooled) {
-  sat <- agreement_of_trial(pooled, "SAT")
-  sbt <- agreement_of_trial(pooled, "SBT")
+# The days of the 2x2 table: found by both, by the signature only, by the flowsheet only, and by neither.
+# NULL when no hospital has any.
+days_of <- function(pooled, trial, definition = "primary") {
+  days <- unlist(agreement_row(pooled, trial, "Kappa", definition)[c("TP", "FP", "FN", "TN")])
+  if (length(days) && sum(days) > 0) days
+}
+# The percents and any one of the counts give the others back: with a small cell, no count of the 2x2 table is printed.
+has_small_cell <- function(pooled, trial) any(is_small(days_of(pooled, trial)))
+
+# The days on which a delivery field was charted, with any answer. With 1 to 10 fewer days than in the main analysis the
+# results of both would give that number back, and nothing of these days is printed.
+CHARTED_DAYS <- c(SAT = "2S5_charted_days_SAT", SBT = "2S6_charted_days_SBT")
+charted_days_hidden <- function(pooled, trial) any(is_small(days_of(pooled, trial) - days_of(pooled, trial, CHARTED_DAYS[[trial]])))
+
+# The median of the hospitals with the quartiles, from 5 hospitals on.
+hospitals_cell <- function(row) {
+  if (is.na(row$hospital_median) || row$n_hospitals_in_range < 5) return(NOT_ESTIMATED)
+  share_cell(row$hospital_median, row$hospital_q1, row$hospital_q3)
+}
+
+# Table 2 for one trial, as columns of text by part of the table.
+agreement_of_trial <- function(pooled, measures, years, trial) {
+  days <- days_of(pooled, trial)
+  if (is.null(days)) return(lapply(c(data = 4, cells = 4, found = 3, agreement = 5, hospitals = 5, overall = 2, charted = 4), rep, x = NOT_APPLICABLE))
+  get <- function(metric, definition = "primary") agreement_row(pooled, trial, metric, definition)
+  measure <- function(name, definition = "primary") measure_cell(measures, trial, name, definition)
+  shares <- c("Positive percent agreement", "Negative percent agreement", "Overall percent agreement", "Positive predictive value", "Negative predictive value")
+  used <- years[years$trial == trial, ]
+  hide <- has_small_cell(pooled, trial)
+
+  compared <- if (hide) NOT_REPORTED else count_percent(sum(days), used$n_eligible_days)
+  charted <- days_of(pooled, trial, CHARTED_DAYS[[trial]])
+  on_charted_days <- if (is.null(charted)) rep(NOT_ESTIMATED, 4) else if (charted_days_hidden(pooled, trial)) rep(NOT_REPORTED, 4) else
+    c(if (hide || any(is_small(charted))) NOT_REPORTED else count_percent(sum(charted), sum(days)),
+      agreement_cell(get(shares[2], CHARTED_DAYS[[trial]])), agreement_cell(get(shares[4], CHARTED_DAYS[[trial]])), measure("Kappa", CHARTED_DAYS[[trial]]))
+
+  list(data = c(mark(paste0(used$n_hospitals_used, "/", used$n_hospitals), "together", get("Kappa")$n_hospitals_together > 0), paste0(used$n_years_used, "/", used$n_years),
+                count_percent(used$n_hospitalizations_used, used$n_hospitalizations),
+                mark(compared, "left_out", get("Kappa")$n_hospitals_left_out > 0)),
+       cells = ifelse(is_small(days), SMALL, if (hide) NOT_REPORTED else count_percent(days, sum(days), rep("", 4))),
+       found = vapply(c("Days with a trial, signature", "Days with a trial, flowsheet", "Difference, signature minus flowsheet"), measure, ""),
+       agreement = vapply(shares, function(metric) agreement_cell(get(metric)), ""),
+       hospitals = vapply(shares, function(metric) hospitals_cell(get(metric)), ""),
+       overall = c(measure("F1 score"), measure("Kappa")),
+       charted = on_charted_days)
+}
+
+JACKKNIFE_NOTE <- c(jackknife = "From the days of all hospitals added up. The 95% CI leaves out each hospital in turn (jackknife), and is given from 5 hospitals on.")
+LEFT_OUT_NOTE <- c(left_out = "Without the hospitals with a cell of 1 to 10 days that their site did not show.")
+TOGETHER_NOTE <- c(together = "The hospitals of a site with a cell of 1 to 10 days are added up, and count as 1 hospital in the rows below.")
+
+# Table 2: which hospitals chart the trial, the days found by the signature and by the flowsheet, and how far they agree.
+#   pooled    agreement_pooled.csv     measures  agreement_measures.csv     years  flowsheet_years_pooled.csv
+agreement_table <- function(pooled, measures, years) {
+  sat <- agreement_of_trial(pooled, measures, years, "SAT")
+  sbt <- agreement_of_trial(pooled, measures, years, "SBT")
   part <- function(heading, labels, name) {
     section(heading, data.frame(Measure = labels, SAT = sat[[name]], SBT = sbt[[name]], row.names = NULL, stringsAsFactors = FALSE))
   }
   rows <- rbind(
-    part("Data", c("Hospitals that chart the trial, No.", "Eligible days compared, No.[^window]"), "data"),
-    part("Trial found by, No. of days", c("Signature and flowsheet", "Signature only", "Flowsheet only", "Neither"), "cells"),
-    part("Agreement, % (95% CI)", c("Positive percent agreement[^positive]", "Negative percent agreement[^negative]", "Overall percent agreement",
-                                    "Positive predictive value[^precision]", "Negative predictive value", "F1 score[^summary]", "Cohen \u03ba[^summary]",
-                                    "Positive percent agreement, range between hospitals", "Negative percent agreement, range between hospitals"), "agreement"))
+    part("Hospitals that chart the trial[^charts]", c("Hospitals, No./total No.", "Hospital-years, No./total No.", "Hospitalizations, No. (% of all)", "Eligible days compared, No. (% of all)[^window]"), "data"),
+    part("Trial found by, No. (%) of days", c("Signature and flowsheet", "Signature only", "Flowsheet only", "Neither"), "cells"),
+    part("Days with a trial, % (95% CI)[^jackknife]", c("By the signature", "By the flowsheet", "Difference, percentage points"), "found"),
+    part("Agreement, % (95% CI)[^model]", c("Positive percent agreement (sensitivity)", "Negative percent agreement (specificity)", "Overall percent agreement (accuracy)",
+                                             "Positive predictive value (precision)", "Negative predictive value"), "agreement"),
+    part("Hospitals, median (IQR), %[^spread]", c("Positive percent agreement", "Negative percent agreement", "Overall percent agreement",
+                                                  "Positive predictive value", "Negative predictive value"), "hospitals"),
+    part("Summary of agreement (95% CI)[^jackknife]", c("F1 score", "Cohen \u03ba[^kappa]"), "overall"),
+    part("Only days with a delivery entry in the flowsheet[^charted]", c("Eligible days, No. (% of those compared)", "Negative percent agreement, % (95% CI)",
+                                                                          "Positive predictive value, % (95% CI)", "Cohen \u03ba (95% CI)"), "charted"))
   paper_table(rows, "Agreement Between the Electronic Signature and the Flowsheet on Eligible Ventilator Days",
-              "NA, not applicable (no flowsheet entries); NE, not estimated; NR, not reported; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial.",
-              c(DAYS_NOTE, SUMMED_NOTE, positive = "Of the days with a trial in the flowsheet, those on which the signature found one: the sensitivity, or recall, against the flowsheet.",
-                negative = "Of the days without a trial in the flowsheet, those on which the signature found none: the specificity against the flowsheet, which is an imperfect reference.",
-                precision = "Of the days on which the signature found a trial, those with a trial in the flowsheet: the precision.",
-                summary = "From the days of all hospitals added up; it is not a percent. The F1 score is the harmonic mean of recall and precision."))
+              "IQR, interquartile range; NA, not applicable (no flowsheet entries); NE, not estimated; NR, not reported; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial.",
+              c(DAYS_NOTE, SUMMED_NOTE, JACKKNIFE_NOTE, LEFT_OUT_NOTE, TOGETHER_NOTE,
+                charts = "A hospital-year is used when at least 10% of its hospitalizations have an entry for the trial in the flowsheet, and a delivery entry is among them. eTable 5 compares these years with the others.",
+                model = "Against the flowsheet, which is an imperfect reference. For a hospital with an average effect, from a mixed logistic model with a random intercept for each hospital; it can differ from the share of the days above.",
+                spread = "Hospitals with at least 30 days in the denominator, each with the same weight. Not estimated with fewer than 5.",
+                kappa = "Agreement beyond chance. It is lower when a trial is rare or very common, and is read with the other rows.",
+                charted = "A day without an entry counts as a day without a trial in the rows above. The positive percent agreement is the same here, because a day with a charted trial always has an entry."))
 }
+
+# The hospital-years that chart the trial beside those that do not: whether the days compared are like the others.
+# `pooled` tells which days Table 2 does not print.
+charted_years_table <- function(years, pooled) {
+  labels <- c("Hospitals, No.[^any_year]", "Hospital-years, No.", "Hospital-years with entries for screens only, No.", "Hospitalizations, No.", "Eligible days, No.[^window]",
+              "Eligible days with a trial found by the signature, No. (%)")
+  one_trial <- function(trial) {
+    row <- years[years$trial == trial, ]
+    if (!nrow(row)) return(as.data.frame(matrix(NOT_APPLICABLE, 2, length(labels))))
+    both <- function(name) { used <- row[[paste0(name, "_used")]]; c(used, row[[name]] - used) }
+    hospitals <- both("n_hospitals")
+    eligible <- both("n_eligible_days")
+    found <- both("n_delivered")
+    hide <- has_small_cell(pooled, trial)
+    days <- if (hide) rep(NOT_REPORTED, 2) else ifelse(censor_of(eligible, sum(eligible)) != "", censor_of(eligible, sum(eligible)), count_text(eligible))
+    not_shown <- censor_of(found, eligible)
+    instead <- ifelse(not_shown == "" & rev(not_shown) != "", NOT_REPORTED, not_shown)                     # the total of both is in eTable 8
+    delivery <- if (hide) rep(NOT_REPORTED, 2) else ifelse(eligible %in% 0, NOT_APPLICABLE, count_percent(found, eligible, instead))
+    stays <- both("n_hospitalizations")
+    data.frame(c(count_text(hospitals[1]), count_text(hospitals[2])), count_text(both("n_years")), c(NOT_APPLICABLE, count_text(row$n_years_screen_only)),
+               ifelse(censor_of(stays, sum(stays)) != "", censor_of(stays, sum(stays)), count_text(stays)), days, delivery, stringsAsFactors = FALSE)
+  }
+  columns <- do.call(cbind, lapply(c("SAT", "SBT"), function(trial) as.data.frame(t(one_trial(trial)), stringsAsFactors = FALSE)))
+  names(columns) <- paste0(rep(c("SAT", "SBT"), each = 2), c(", used", ", not used"))
+  paper_table(data.frame(Characteristic = labels, columns, row.names = NULL, check.names = FALSE, stringsAsFactors = FALSE),
+              "Hospital-Years Used for the Agreement With the Flowsheet and the Other Hospital-Years",
+              "NA, not applicable; NR, not reported; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial.",
+              c(DAYS_NOTE, any_year = "A hospital with at least 1 year used is counted under used."))
+}
+
+# Every measure of agreement, on all days compared and on the days with a delivery entry.
+all_measures_table <- function(measures, pooled) {
+  column <- function(trial, definition) {
+    if (is.null(days_of(pooled, trial))) return(rep(NOT_APPLICABLE, nrow(AGREEMENT_LABELS)))
+    if (is.null(days_of(pooled, trial, definition))) return(rep(NOT_ESTIMATED, nrow(AGREEMENT_LABELS)))             # every site has a hidden cell here
+    if (definition != "primary" && charted_days_hidden(pooled, trial)) return(rep(NOT_REPORTED, nrow(AGREEMENT_LABELS)))
+    vapply(AGREEMENT_LABELS$measure, function(measure) measure_cell(measures, trial, measure, definition), "")
+  }
+  rows <- data.frame(AGREEMENT_LABELS$label, column("SAT", "primary"), column("SAT", CHARTED_DAYS[["SAT"]]), column("SBT", "primary"), column("SBT", CHARTED_DAYS[["SBT"]]),
+                     row.names = NULL, stringsAsFactors = FALSE)
+  names(rows) <- c("Measure (95% CI)[^jackknife]", "SAT, all days compared", "SAT, days with a delivery entry", "SBT, all days compared", "SBT, days with a delivery entry")
+  by_part <- lapply(unique(AGREEMENT_LABELS$part), function(part) section(part, rows[AGREEMENT_LABELS$part == part, ]))
+  paper_table(do.call(rbind, by_part), "All Measures of Agreement Between the Electronic Signature and the Flowsheet",
+              "NA, not applicable (no flowsheet entries); NE, not estimated; NR, not reported; PABAK, prevalence-adjusted and bias-adjusted \u03ba; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial.",
+              c(JACKKNIFE_NOTE, pabak = "The \u03ba that the same overall agreement would give if both sources found a trial on half of the days. It is read beside Cohen \u03ba and does not replace it."))
+}
+agreement_label <- function(part, measure, label = measure) data.frame(part, measure, label, stringsAsFactors = FALSE)
+AGREEMENT_LABELS <- rbind(
+  agreement_label("Days with a trial, %", "Days with a trial, signature", "By the signature"),
+  agreement_label("Days with a trial, %", "Days with a trial, flowsheet", "By the flowsheet"),
+  agreement_label("Days with a trial, %", "Difference, signature minus flowsheet", "Difference, percentage points"),
+  agreement_label("Against the flowsheet, %", "Positive percent agreement", "Positive percent agreement (sensitivity, recall)"),
+  agreement_label("Against the flowsheet, %", "Negative percent agreement", "Negative percent agreement (specificity)"),
+  agreement_label("Against the flowsheet, %", "Overall percent agreement", "Overall percent agreement (accuracy)"),
+  agreement_label("Against the flowsheet, %", "Mean of positive and negative agreement", "Mean of positive and negative agreement (balanced accuracy)"),
+  agreement_label("Against the flowsheet, %", "Positive predictive value", "Positive predictive value (precision)"),
+  agreement_label("Against the flowsheet, %", "Negative predictive value"),
+  agreement_label("Likelihood ratio", "Positive likelihood ratio", "Positive"),
+  agreement_label("Likelihood ratio", "Negative likelihood ratio", "Negative"),
+  agreement_label("Agreement of two sources", "F1 score", "F1 score, days with a trial"),
+  agreement_label("Agreement of two sources", "F1 score of the days without a trial", "F1 score, days without a trial"),
+  agreement_label("Agreement of two sources", "Kappa", "Cohen \u03ba"),
+  agreement_label("Agreement of two sources", "PABAK", "PABAK[^pabak]"),
+  agreement_label("Agreement of two sources", "Matthews correlation coefficient"))
 
 # The definition of a line of Analysis 2 by its name in DEFINITION_LABELS (figures.R): "2S17_hours_added_up_SAT" is
 # "S12_hours_added_up". The lines "charted_days" keep that name.
@@ -328,12 +443,16 @@ definition_of <- function(label) {
   ifelse(label == "primary", "Main", ifelse(is.na(known), without_number(label), known))
 }
 
+# The lines of Analysis 2 that change which days are compared, and not the definition of the trial.
+DAYS_COMPARED_LABELS <- c(charted_days = "Only days with a delivery entry in the flowsheet",
+                          half_charted = "Only hospital-years in which 50% of the hospitalizations have an entry")
+
 # Agreement under every definition. The lines "screen_union", with another reference, check the data and are no result.
 agreement_definitions_table <- function(pooled) {
   one_trial <- function(trial) {
     labels <- unique(pooled$sensitivity_label[pooled$trial == trial & !grepl("screen_union", pooled$sensitivity_label)])
     labels <- labels[definition_order(definition_of(labels))]                                                   # definition_order(): figures.R
-    name <- ifelse(grepl("charted_days", labels), "Days on which the trial field was charted", definition_label(definition_of(labels)))
+    name <- ifelse(definition_of(labels) %in% names(DAYS_COMPARED_LABELS), DAYS_COMPARED_LABELS[definition_of(labels)], definition_label(definition_of(labels)))
     cells <- function(metric, as_cell) vapply(labels, function(label) as_cell(agreement_row(pooled, trial, metric, label)), "")
     section(trial, data.frame(Definition = name,
                               "Positive percent agreement (95% CI)" = cells("Positive percent agreement", agreement_cell),
@@ -580,8 +699,8 @@ stop_when_small <- function(n, step) {
   if (is_small(n)) stop("The step ", step, " of the flow diagram took out 1 to ", LARGEST_CENSORED, ", and the boxes around it give that number back: draw this figure by hand")
 }
 
-# Figure 1 counts every ventilator day and eTable 6 days 1 to 28. A difference of 1 to 10 eligible days would show a small
-# count, and then this names the trial. A hospital with a hidden count is not in eTable 6, so nothing can be worked out.
+# Figure 1 counts every ventilator day and eTable 8 days 1 to 28. A difference of 1 to 10 eligible days would show a small
+# count, and then this names the trial. A hospital with a hidden count is not in eTable 8, so nothing can be worked out.
 small_differences <- function(flow, delivery) {
   one <- function(trial) {
     row <- delivery[delivery$trial == trial & delivery$definition == "Main", ]

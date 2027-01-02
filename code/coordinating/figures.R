@@ -430,7 +430,7 @@ rank_breaks <- function(limits) {
 # One panel for each trial. A dot with its interval for each hospital, ordered from the lowest share to the
 # highest. The solid line is the pooled share and the dashed lines are its 95% CI. The hospitals are numbered
 # by their rank, not named.
-delivery_plot <- function(hospitals, pooled, family = figure_font()) {
+delivery_plot <- function(hospitals, pooled, family = figure_font(), y_title = "Eligible days with a trial, %", n_rows = 1) {
   hospitals <- hospitals %>%
     group_by(trial) %>%
     mutate(rank = rank(share, ties.method = "first")) %>%
@@ -441,11 +441,11 @@ delivery_plot <- function(hospitals, pooled, family = figure_font()) {
     geom_hline(data = pooled, aes(yintercept = conf.high), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
     geom_linerange(aes(ymin = conf.low, ymax = conf.high), linewidth = line_width(0.5), colour = OKABE_ITO[1]) +
     geom_point(size = 1.2, colour = OKABE_ITO[1]) +
-    facet_wrap(~ trial, nrow = 1, scales = "free_x", axes = "all", axis.labels = "margins") +
+    facet_wrap(~ trial, nrow = n_rows, scales = "free_x", axes = "all", axis.labels = "margins") +
     scale_x_continuous(breaks = rank_breaks, expand = expansion(add = 0.6)) +
     scale_y_continuous(breaks = seq(0, 100, 25), expand = c(0, 0)) +
     coord_cartesian(ylim = c(0, 100), clip = "off") +
-    labs(x = "Hospital, rank by share", y = "Eligible days with a trial, %") +
+    labs(x = "Hospital, rank by share", y = y_title) +
     theme_jama(family) +
     theme(panel.spacing = unit(14, "pt"))
 }
