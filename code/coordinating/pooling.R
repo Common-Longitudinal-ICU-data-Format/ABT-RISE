@@ -585,9 +585,28 @@ dropped_covariates <- function(site, model, requested, used, checks) {
   notes <- vapply(seq_along(HARMLESS_DROPS), function(i) {
     if (any(harmless[, i])) paste0("dropped at the site, ", HARMLESS_DROPS[[i]], ": ", paste(dropped[harmless[, i]], collapse = ", ")) else ""
   }, "")
+  harmless_names <- dropped[rowSums(harmless) > 0]
   unexplained <- dropped[rowSums(harmless) == 0]
   list(note = paste(notes[notes != ""], collapse = "; "),
+       harmless = harmless_names,
        problem = if (length(unexplained)) paste("a covariate was dropped for another reason than too few patients:", paste(unexplained, collapse = ", ")) else NA_character_)
+}
+
+# Dropping a sparse ICU indicator merges that type into the site's recorded icu_type reference ("medical+neuro").
+# Strip only ICU types explained by HARMLESS_DROPS so sites with medical ICU still match the majority while sites
+# lacking medical ICU (e.g., "surgical") or with unexplained drops remain distinct.
+comparable_reference_levels <- function(reference, harmless_dropped) {
+  if (is.na(reference) || reference == "") return(reference)
+  dropped_icu <- sub("^icu_", "", harmless_dropped[startsWith(harmless_dropped, "icu_")])
+  if (!length(dropped_icu)) return(reference)
+  parts <- strsplit(reference, "; ", fixed = TRUE)[[1]]
+  normalized <- vapply(parts, function(part) {
+    if (!startsWith(part, "icu_type=")) return(part)
+    types <- strsplit(substring(part, nchar("icu_type=") + 1), "+", fixed = TRUE)[[1]]
+    kept <- setdiff(types, dropped_icu)
+    if (!length(kept)) part else paste0("icu_type=", paste(kept, collapse = "+"))
+  }, character(1), USE.NAMES = FALSE)
+  paste(normalized, collapse = "; ")
 }
 
 # For each model, what more than half of its fitted sites have, and the sites that differ: the model family,
@@ -602,7 +621,10 @@ dropped_covariates <- function(site, model, requested, used, checks) {
 # Without a majority nothing is the reference, and no site of that model is pooled.
 compare_specifications <- function(specs, require_same_covariates = TRUE, checks = NULL) {
   if (!"covariates_requested" %in% names(specs)) specs$covariates_requested <- specs$covariates_used
-  specs$covariate_set <- paste(specs$covariates_requested, specs$reference_levels, sep = " | ")
+  dropped_all <- lapply(seq_len(nrow(specs)), function(i)
+    dropped_covariates(specs$site[i], specs$model[i], specs$covariates_requested[i], specs$covariates_used[i], checks))
+  comparable_refs <- mapply(comparable_reference_levels, specs$reference_levels, lapply(dropped_all, `[[`, "harmless"), USE.NAMES = FALSE)
+  specs$covariate_set <- paste(specs$covariates_requested, comparable_refs, sep = " | ")
   specs$problem <- NA_character_
   specs$note <- ""
   specs$covariates_differ <- FALSE
@@ -625,7 +647,7 @@ compare_specifications <- function(specs, require_same_covariates = TRUE, checks
     covariates <- against_majority(rows, specs$covariate_set, "covariates and reference levels")
     differs(covariates$left, covariates$problem)
     for (row in covariates$keep) {
-      dropped <- dropped_covariates(specs$site[row], model, specs$covariates_requested[row], specs$covariates_used[row], checks)
+      dropped <- dropped_all[[row]]
       specs$note[row] <- dropped$note
       if (!is.na(dropped$problem)) differs(row, dropped$problem)
     }

@@ -105,7 +105,7 @@ CLIF 3.0 names are in parentheses where they differ by more than case, spaces or
 
 A site without SAT or SBT flowsheets can still take part. It has no flowsheet to compare with, so Analysis 2 is skipped. That is expected and is not an error. The other analyses run.
 
-The comparison with the flowsheet uses a hospital's year only when at least 10% of its hospitalizations have a SAT (or SBT) flowsheet field charted on a ventilator day, and a delivery field is charted on an eligible day. `<site>_flowsheet_documented_years.csv` in `diagnostics/` shows which years that leaves.
+The comparison with the flowsheet uses a hospital's year only when at least 50% of its hospitalizations have a SAT (or SBT) flowsheet field charted on a ventilator day, and at least 10% of its eligible hospitalizations have a delivery field charted on an eligible day (a broader 10% overall charting sensitivity also runs). `<site>_flowsheet_documented_years.csv` in `diagnostics/` shows which years that leaves.
 
 ## Cohort identification
 

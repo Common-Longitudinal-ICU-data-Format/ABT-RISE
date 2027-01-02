@@ -19,6 +19,18 @@ short <- list(estimate = c(a = 3), covariance = matrix(0.4, 1, 1, dimnames = lis
 with_short <- pool_coefficients(list(short, one))
 stopifnot(identical(sort(names(with_short)), c("a", "b")), with_short[["a"]] > 1, with_short[["a"]] < 3)
 
+# Intercept differences across sites must not leak into pooled slopes (even when single-hospital sites have tiny intercept variance).
+hetero <- lapply(1:12, function(i) {
+  int_true <- -2 + 0.4 * (i - 6.5)                                                    # strong site baseline heterogeneity
+  slope_true <- -0.5
+  x <- rnorm(500, mean = 0.5 * (i %% 3))
+  y <- rbinom(500, 1, plogis(int_true + slope_true * x))
+  fit <- glm(y ~ x, family = binomial)
+  list(estimate = coef(fit), covariance = vcov(fit))
+})
+pooled_hetero <- pool_coefficients(hetero)
+stopifnot(abs(pooled_hetero[["x"]] - (-0.5)) < 0.08)                                  # without intercept separation, slope shrinks >20%
+
 # The file for the sites has every term of the model. One that no site could estimate is 0. The terms are those of the sites' model.
 everyone <- every_term(c(b = 1, a = 2)[0])
 stopifnot(all(everyone == 0), identical(unname(every_term(c(age = 0.2))[c("age", "CCI")]), c(0.2, 0)), stops(every_term(c(weight = 1))))
@@ -89,8 +101,10 @@ stopifnot(compared$summary$n_hospitals == n_hospitals, compared$summary$n_sites 
           compared$summary$conf.low < compared$summary$share_pooled, compared$summary$share_pooled < compared$summary$conf.high,
           near(compared$summary$share_pooled, 100 * plogis(mean(qlogis(compared$hospitals$share / 100) - two_rounds)), 0.01),
           all(compared$hospitals$share > 0 & compared$hospitals$share < 100), identical(order(compared$hospitals$odds_ratio), order(compared$hospitals$share)))
-# A hospital whose count is hidden is left out and counted. Two hospitals are too few.
+# A hospital whose count is hidden or whose expected_rate hits the 0/1 boundary is left out cleanly. Two hospitals are too few.
 hidden <- round_2; hidden$n_delivered[3] <- NA; hidden$expected_rate[3] <- NA
+boundary <- round_2; boundary$expected_rate[1] <- 0; boundary$expected_rate[2] <- 1
 stopifnot(compare_hospitals(hidden)$summary$n_hospitals == n_hospitals - 1, compare_hospitals(hidden)$summary$n_hospitals_left_out == 1,
+          compare_hospitals(boundary)$summary$n_hospitals == n_hospitals - 2, compare_hospitals(boundary)$summary$n_hospitals_left_out == 2,
           is.na(compare_hospitals(round_2[1:2, ])$summary$median_odds_ratio), nrow(compare_hospitals(round_2[1:2, ])$hospitals) == 0)
 cat("Second round passed\n")

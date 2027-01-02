@@ -26,34 +26,41 @@ add_flowsheet_columns <- function(days, trial) {
 }
 
 # ---- the hospital-years that chart the trial ----------------------------------------
-# A hospital-year is used when both are true:
-#   - at least 10% of its hospitalizations have any field of the trial charted on a ventilator day. In the other years an
-#     empty chart says nothing about the care (team meetings of 2026-11-11 and 2026-12-02, D-61);
-#   - a delivery field was charted on an eligible day, with any answer. A hospital that charts only screens says nothing
-#     about delivery, and would enter as a hospital in which no trial was ever done (D-100).
+# A hospital-year is used when both are true (D-100, settled PI grill 2027-01-01):
+#   - at least 50% of its hospitalizations have any field of the trial charted on a ventilator day (10% is the broader
+#     sensitivity 2S22/2S23);
+#   - at least 10% of its hospitalizations with an eligible day have a delivery field charted on an eligible day, with
+#     any answer. A hospital that charts only screens, or only stray delivery rows, says nothing about delivery and would
+#     enter as a hospital in which trials were almost never done.
 # The year is that of the intubation. SAT and SBT are judged apart.
-MIN_PCT_DOCUMENTED <- 10
+MIN_PCT_DOCUMENTED <- 50
+MIN_PCT_DELIVERY   <- 10
 
 # Days without a hospital cannot be placed in a hospital-year, and are left out. At a site that names no hospital at all,
 # the site is the hospital.
 with_hospital <- function(days) if (all(is.na(days$hospital_id))) days else filter(days, !is.na(hospital_id))
 with_year <- function(days) mutate(days, year = format(as.Date(vent_start_date), "%Y"))
 
-hospital_years <- function(days, trial, min_pct = MIN_PCT_DOCUMENTED) {
+hospital_years <- function(days, trial, min_pct = MIN_PCT_DOCUMENTED, min_delivery_pct = MIN_PCT_DELIVERY) {
   days <- with_year(with_hospital(days))
   days$any_field <- days[[paste0("flowsheet_", trial, "_documented")]] == "yes"
-  days$delivery_field <- is_charted(days, trial, DELIVERY_FIELDS) & days[[paste0(trial, "_eligible")]] %in% 1
+  days$eligible_day <- days[[paste0(trial, "_eligible")]] %in% 1
+  days$delivery_field <- is_charted(days, trial, DELIVERY_FIELDS) & days$eligible_day
   days %>%
     group_by(hospital_id, year, hospitalization_id) %>%
-    summarise(any_field = any(any_field), delivery_field = any(delivery_field), .groups = "drop") %>%
+    summarise(any_field = any(any_field), eligible_stay = any(eligible_day), delivery_field = any(delivery_field), .groups = "drop") %>%
     group_by(hospital_id, year) %>%
-    summarise(n_hospitalizations = n(), documented = 100 * mean(any_field) >= min_pct, delivery_charted = any(delivery_field), .groups = "drop") %>%
+    summarise(n_hospitalizations = n(),
+              n_eligible_hospitalizations = sum(eligible_stay),
+              documented = 100 * mean(any_field) >= min_pct,
+              delivery_charted = n_eligible_hospitalizations > 0 & (100 * sum(delivery_field) / n_eligible_hospitalizations >= min_delivery_pct),
+              .groups = "drop") %>%
     mutate(used = documented & delivery_charted)
 }
 
-in_documented_years <- function(days, trial, min_pct = MIN_PCT_DOCUMENTED) {
+in_documented_years <- function(days, trial, min_pct = MIN_PCT_DOCUMENTED, min_delivery_pct = MIN_PCT_DELIVERY) {
   with_year(days) %>%
-    semi_join(filter(hospital_years(days, trial, min_pct), used), by = c("hospital_id", "year")) %>%
+    semi_join(filter(hospital_years(days, trial, min_pct, min_delivery_pct), used), by = c("hospital_id", "year")) %>%
     select(-year)
 }
 
@@ -69,7 +76,7 @@ documented_years_summary <- function(days, trial, delivered) {
     mutate(across(c(n_eligible_days, n_delivered), ~ coalesce(.x, 0L)))
   count <- function(years, hospital) {
     used <- years[years$used, ]
-    tibble::tibble(trial = trial, min_pct_documented = MIN_PCT_DOCUMENTED, hospital_id = hospital,
+    tibble::tibble(trial = trial, min_pct_documented = MIN_PCT_DOCUMENTED, min_pct_delivery = MIN_PCT_DELIVERY, hospital_id = hospital,
                    n_hospitals = n_distinct(years$hospital_id), n_hospitals_used = n_distinct(used$hospital_id),
                    n_years = nrow(years), n_years_used = nrow(used), n_years_screen_only = sum(years$documented & !years$delivery_charted),
                    n_hospitalizations = sum(years$n_hospitalizations), n_hospitalizations_used = sum(used$n_hospitalizations),

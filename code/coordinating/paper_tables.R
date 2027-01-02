@@ -270,7 +270,9 @@ every_line <- function(pooled) {
 
 # ---- 5. agreement with the flowsheet --------------------------------------------------------
 
-SUMMED_NOTE <- c(summed = "Summed over all days, because the hospitals were too few or did not differ. The 95% CI takes the days as independent and is too narrow.")
+SUMMED_NOTE <- c(
+  summed = "Summed over all days, because the hospitals were too few or did not differ. The 95% CI takes the days as independent and is too narrow.",
+  summed_no_ci = "Summed over all days, because the hospitals were too few or did not differ. The binomial 95% CI is omitted while counts of 1 to 10 days are hidden so counts cannot be reconstructed.")
 is_summed <- function(method) grepl("^summed counts", method)
 
 # The row of agreement_pooled.csv for a trial, a metric and a definition.
@@ -279,7 +281,13 @@ agreement_row <- function(pooled, trial, metric, definition = "primary") {
 }
 
 # One percent agreement with its interval, marked when it comes from summed counts.
-agreement_cell <- function(row) mark(share_cell(row$share_pooled, row$conf.low, row$conf.high), "summed", is_summed(row$method))
+# When cell counts are hidden (hide_summed_ci = TRUE), binomial CIs on summed-counts rows are omitted so integer
+# counts cannot be back-solved from the interval width.
+agreement_cell <- function(row, hide_summed_ci = FALSE) {
+  summed <- is_summed(row$method)
+  if (hide_summed_ci && summed) return(mark(share_cell(row$share_pooled, NA_real_, NA_real_), "summed_no_ci", TRUE))
+  mark(share_cell(row$share_pooled, row$conf.low, row$conf.high), "summed", summed)
+}
 kappa_cell <- function(row) decimals(row$from_summed_cells, 2)
 
 # One measure of agreement_measures.csv with its interval: a percent with 1 decimal, the others with 2.
@@ -316,12 +324,15 @@ counts_hidden <- function(pooled, years, trial) {
 
 # The days on which a delivery field was charted, with any answer.
 CHARTED_DAYS <- c(SAT = "2S5_charted_days_SAT", SBT = "2S6_charted_days_SBT")
-# A definition that leaves out days of the main analysis: with 1 to 10 days fewer in a cell, the results of both would give
-# that number back, and nothing of the definition is printed. Neither with more days in a cell: a hospital with a hidden
-# cell in the main analysis is then in the definition, and its days are not a part of those compared.
+# A definition that changes which days are compared relative to the main analysis (either a subset such as charted_days
+# or a superset such as 10pct_charted): with 1 to 10 days added or removed in any cell, or when cells move in opposite
+# directions because different hospitals were hidden, nothing of that definition is printed.
 fewer_days_hidden <- function(pooled, trial, definition) {
-  fewer <- days_of(pooled, trial) - days_of(pooled, trial, definition)
-  any(fewer < 0 | is_small(fewer))
+  main <- days_of(pooled, trial)
+  other <- days_of(pooled, trial, definition)
+  if (is.null(main) || is.null(other)) return(FALSE)
+  diff <- if (definition_of(definition) == "10pct_charted") other - main else main - other
+  any(diff < 0 | is_small(diff))
 }
 
 # The median of the hospitals with the quartiles, from 5 hospitals on.
@@ -342,16 +353,19 @@ agreement_of_trial <- function(pooled, measures, years, trial) {
 
   compared <- if (hide) NOT_REPORTED else count_percent(sum(days), used$n_eligible_days)
   charted <- days_of(pooled, trial, CHARTED_DAYS[[trial]])
+  charted_hide_ci <- hide || (!is.null(charted) && any(is_small(charted)))
   on_charted_days <- if (is.null(charted)) rep(NOT_ESTIMATED, 4) else if (fewer_days_hidden(pooled, trial, CHARTED_DAYS[[trial]])) rep(NOT_REPORTED, 4) else
-    c(if (hide || any(is_small(charted))) NOT_REPORTED else count_percent(sum(charted), sum(days)),
-      agreement_cell(get(shares[2], CHARTED_DAYS[[trial]])), agreement_cell(get(shares[4], CHARTED_DAYS[[trial]])), measure("Kappa", CHARTED_DAYS[[trial]]))
+    c(if (charted_hide_ci) NOT_REPORTED else count_percent(sum(charted), sum(days)),
+      agreement_cell(get(shares[2], CHARTED_DAYS[[trial]]), hide_summed_ci = charted_hide_ci),
+      agreement_cell(get(shares[4], CHARTED_DAYS[[trial]]), hide_summed_ci = charted_hide_ci),
+      measure("Kappa", CHARTED_DAYS[[trial]]))
 
   list(data = c(mark(paste0(used$n_hospitals_used, "/", used$n_hospitals), "together", get("Kappa")$n_hospitals_together > 0), paste0(used$n_years_used, "/", used$n_years),
                 count_percent(used$n_hospitalizations_used, used$n_hospitalizations),
                 mark(compared, "left_out", get("Kappa")$n_hospitals_left_out > 0)),
        cells = ifelse(is_small(days), SMALL, if (hide) NOT_REPORTED else count_percent(days, sum(days), rep("", 4))),
        found = vapply(c("Days with a trial, signature", "Days with a trial, flowsheet", "Difference, signature minus flowsheet"), measure, ""),
-       agreement = vapply(shares, function(metric) agreement_cell(get(metric)), ""),
+       agreement = vapply(shares, function(metric) agreement_cell(get(metric), hide_summed_ci = hide), ""),
        hospitals = vapply(shares, function(metric) hospitals_cell(get(metric)), ""),
        overall = c(measure("F1 score"), measure("Kappa")),
        charted = on_charted_days)
@@ -383,7 +397,7 @@ agreement_table <- function(pooled, measures, years) {
   paper_table(rows, "Agreement Between the Electronic Signature and the Flowsheet on Eligible Ventilator Days",
               "IQR, interquartile range; NA, not applicable (no flowsheet entries); NE, not estimated; NR, not reported; SAT, spontaneous awakening trial; SBT, spontaneous breathing trial.",
               c(DAYS_NOTE, SUMMED_NOTE, JACKKNIFE_NOTE, LEFT_OUT_NOTE, TOGETHER_NOTE,
-                charts = "A hospital-year is used when at least 10% of its hospitalizations have an entry for the trial in the flowsheet, and there is a delivery entry on an eligible day. eTable 5 compares these years with the others.",
+                charts = "A hospital-year is used when at least 50% of its hospitalizations have an entry for the trial in the flowsheet and at least 10% of its eligible hospitalizations have a delivery entry on an eligible day. eTable 5 compares these years with the others.",
                 model = "Against the flowsheet, which is an imperfect reference. For a hospital with an average effect, from a mixed logistic model with a random intercept for each hospital; it can differ from the share of the days above.",
                 spread = "Hospitals with at least 30 days in the denominator, each with the same weight. Not estimated with fewer than 5.",
                 kappa = "Agreement beyond chance. It is lower when a trial is rare or very common, and is read with the other rows.",
@@ -393,7 +407,7 @@ agreement_table <- function(pooled, measures, years) {
 # The hospital-years that chart the trial beside those that do not: whether the days compared are like the others.
 # `pooled` tells which days Table 2 does not print.
 charted_years_table <- function(years, pooled) {
-  labels <- c("Hospitals, No.[^any_year]", "Hospital-years, No.", "Hospital-years with entries but no delivery entry on an eligible day, No.", "Hospitalizations, No.", "Eligible days, No.[^window]",
+  labels <- c("Hospitals, No.[^any_year]", "Hospital-years, No.", "Hospital-years with >=50% entries but <10% eligible hospitalizations with a delivery entry, No.", "Hospitalizations, No.", "Eligible days, No.[^window]",
               "Eligible days with a trial found by the signature, No. (%)")
   one_trial <- function(trial) {
     row <- years[years$trial == trial, ]
@@ -464,16 +478,25 @@ definition_of <- function(label) {
 
 # The lines of Analysis 2 that change which days are compared, and not the definition of the trial.
 DAYS_COMPARED_LABELS <- c(charted_days = "Only days with a delivery entry in the flowsheet",
+                          `10pct_charted` = "Hospital-years in which at least 10% of hospitalizations have an entry",
                           half_charted = "Only hospital-years in which 50% of the hospitalizations have an entry")
 
 # Agreement under every definition. The lines "screen_union", with another reference, check the data and are no result.
-agreement_definitions_table <- function(pooled) {
+agreement_definitions_table <- function(pooled, years = NULL) {
   one_trial <- function(trial) {
     labels <- unique(pooled$sensitivity_label[pooled$trial == trial & !grepl("screen_union", pooled$sensitivity_label)])
     labels <- labels[definition_order(definition_of(labels))]                                                   # definition_order(): figures.R
     name <- ifelse(definition_of(labels) %in% names(DAYS_COMPARED_LABELS), DAYS_COMPARED_LABELS[definition_of(labels)], definition_label(definition_of(labels)))
     hidden <- vapply(labels, function(label) definition_of(label) %in% names(DAYS_COMPARED_LABELS) && fewer_days_hidden(pooled, trial, label), TRUE)
-    cells <- function(metric, as_cell) ifelse(hidden, NOT_REPORTED, vapply(labels, function(label) as_cell(agreement_row(pooled, trial, metric, label)), ""))
+    main_hidden <- !is.null(years) && !is.null(days_of(pooled, trial)) && counts_hidden(pooled, years, trial)
+    hide_ci <- vapply(labels, function(label) {
+      d <- days_of(pooled, trial, label)
+      (!is.null(d) && any(is_small(d))) || (label == "primary" && main_hidden)
+    }, TRUE)
+    cells <- function(metric, as_cell) ifelse(hidden, NOT_REPORTED, mapply(function(label, no_ci) {
+      row <- agreement_row(pooled, trial, metric, label)
+      if (identical(as_cell, agreement_cell)) agreement_cell(row, hide_summed_ci = no_ci) else as_cell(row)
+    }, labels, hide_ci, USE.NAMES = FALSE))
     section(trial, data.frame(Definition = name,
                               "Positive percent agreement (95% CI)" = cells("Positive percent agreement", agreement_cell),
                               "Negative percent agreement (95% CI)" = cells("Negative percent agreement", agreement_cell),
@@ -566,14 +589,21 @@ events_cell <- function(rows) {
 }
 
 # The pooled ratios of a table, one row for each model, with the SAT and the SBT side by side.
-#   rows    rows of a pooled table, in order. The SAT and the SBT of one model have the same numbers of patients
+#   rows    rows of a pooled table, in order. When SAT and SBT pooled different site sets or counts, both counts are shown as "SAT / SBT"
 #   label   the text of each row of `rows`, the same for the SAT and the SBT
 # A space at the end keeps the names of the two columns of P values apart. It is not printed.
 side_by_side <- function(rows, label) {
   first <- !duplicated(rows$model)
   trial <- substr(rows$term, 1, 3)
   of_trial <- function(name, text) text[trial == name][match(rows$model[first], rows$model[trial == name])]
-  data.frame(Outcome = label[first], "Hospitalizations, No." = hospitalizations_cell(rows)[first], "Events, No." = events_cell(rows)[first],
+  count_pair <- function(text) {
+    sat <- of_trial("SAT", text)
+    sbt <- of_trial("SBT", text)
+    same <- !is.na(sat) & !is.na(sbt) & sat == sbt
+    ifelse(same, sat, ifelse(is.na(sbt), sat, ifelse(is.na(sat), sbt, mark(paste0(sat, " / ", sbt), "split_n", TRUE))))
+  }
+  data.frame(Outcome = label[first], "Hospitalizations, No." = count_pair(hospitalizations_cell(rows)),
+             "Events, No." = count_pair(events_cell(rows)),
              "Measure" = short_measure(rows$measure[first]),
              "SAT, estimate (95% CI)[^ci]" = of_trial("SAT", estimate_cell(rows)), "P value" = of_trial("SAT", p_text(rows$p.value)),
              "SBT, estimate (95% CI)[^ci]" = of_trial("SBT", estimate_cell(rows)), "P value " = of_trial("SBT", p_text(rows$p.value)),
@@ -582,6 +612,8 @@ side_by_side <- function(rows, label) {
 
 in_daily_model <- function(model) grepl("discrete_time|cox|known_effect", model)
 
+SPLIT_N_NOTE <- c(split_n = "Shown as SAT / SBT when the two trials pooled different sets of sites or models.")
+
 # Table 3: the primary and the secondary outcomes, in the order of the settings of combine_sites.R.
 outcomes_table <- function(pooled) {
   block <- function(heading, role) {
@@ -589,7 +621,7 @@ outcomes_table <- function(pooled) {
     section(heading, side_by_side(rows, mark(outcome_label(rows$model), ifelse(in_daily_model(rows$model), "daily", "episode"))))
   }
   paper_table(rbind(block("Primary outcomes", "primary"), block("Secondary outcomes", "secondary")),
-              "Outcomes of Patients With a Trial Found by the Electronic Signature", ratio_abbreviations, c(CI_NOTE, MEASURE_NOTES))
+              "Outcomes of Patients With a Trial Found by the Electronic Signature", ratio_abbreviations, c(CI_NOTE, MEASURE_NOTES, SPLIT_N_NOTE))
 }
 
 # The known-effect test and the models from the landmark: one row for each estimate, because the SAT and the SBT
@@ -625,7 +657,7 @@ checks_table <- function(pooled) {
   blocks <- lapply(intersect(OUTCOME_LABELS, outcome), function(one) {
     section(one, side_by_side(rows[outcome == one, ], capitalized(check_label(rows$model[outcome == one]))))
   })
-  paper_table(do.call(rbind, blocks), "Checks of the Outcome Models", ratio_abbreviations, c(CI_NOTE, single = MEASURE_NOTES[["single"]]))
+  paper_table(do.call(rbind, blocks), "Checks of the Outcome Models", ratio_abbreviations, c(CI_NOTE, single = MEASURE_NOTES[["single"]], SPLIT_N_NOTE))
 }
 
 # How much the sites differ, and the other ways to combine them, for the primary and the secondary outcomes.

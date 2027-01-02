@@ -56,10 +56,15 @@ agreement_text <- function(agreement, measures, years) {
     days <- days_of(agreement, trial)
     if (is.null(days) && without_days(agreement, trial) == NOT_ESTIMATED) return(paste0("The agreement for the ", trial, " could not be estimated, because each hospital had a cell of 1 to 10 days."))
     if (is.null(days)) return(paste0("No hospital charted the ", trial, " in the flowsheet."))
-    share <- function(metric) { row <- get(metric); in_sentence(share_cell(row$share_pooled, row$conf.low, row$conf.high), "%") }
+    hide <- counts_hidden(agreement, years, trial)
+    share <- function(metric) {
+      row <- get(metric)
+      if (hide && is_summed(row$method)) return(in_sentence(share_cell(row$share_pooled, NA_real_, NA_real_), "%"))
+      in_sentence(share_cell(row$share_pooled, row$conf.low, row$conf.high), "%")
+    }
     measure <- function(name, unit = "") in_sentence(measure_cell(measures, trial, name), unit)
     used <- years[years$trial == trial, ]
-    compared <- if (counts_hidden(agreement, years, trial)) "" else paste0(" and ", count_text(sum(days)), " eligible days")
+    compared <- if (hide) "" else paste0(" and ", count_text(sum(days)), " eligible days")
     paste0("The ", trial, " was charted in the flowsheet at ", used$n_hospitals_used, " of ", used$n_hospitals, " hospitals (", used$n_years_used, " of ", used$n_years, " hospital-years", compared, "). ",
            "The signature found an ", trial, " on ", measure("Days with a trial, signature", "%"), " of these days, and the flowsheet on ", measure("Days with a trial, flowsheet", "%"), ". ",
            "The positive percent agreement of the signature was ", share("Positive percent agreement"), ", the negative percent agreement ", share("Negative percent agreement"),

@@ -435,11 +435,13 @@ delivery_plot <- function(hospitals, pooled, family = figure_font(), y_title = "
     group_by(trial) %>%
     mutate(rank = rank(share, ties.method = "first")) %>%
     ungroup()
+  pooled_ci <- filter(pooled, !is.na(conf.low), !is.na(conf.high))
+  hospital_ci <- filter(hospitals, !is.na(conf.low), !is.na(conf.high))
   ggplot(hospitals, aes(x = rank, y = share)) +
     geom_hline(data = pooled, aes(yintercept = share_pooled), linewidth = line_width(0.75), colour = "black") +
-    geom_hline(data = pooled, aes(yintercept = conf.low), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
-    geom_hline(data = pooled, aes(yintercept = conf.high), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
-    geom_linerange(aes(ymin = conf.low, ymax = conf.high), linewidth = line_width(0.5), colour = OKABE_ITO[1]) +
+    geom_hline(data = pooled_ci, aes(yintercept = conf.low), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
+    geom_hline(data = pooled_ci, aes(yintercept = conf.high), linewidth = line_width(0.5), colour = "black", linetype = "dashed") +
+    geom_linerange(data = hospital_ci, aes(ymin = conf.low, ymax = conf.high), linewidth = line_width(0.5), colour = OKABE_ITO[1]) +
     geom_point(size = 1.2, colour = OKABE_ITO[1]) +
     facet_wrap(~ trial, nrow = n_rows, scales = "free_x", axes = "all", axis.labels = "margins") +
     scale_x_continuous(breaks = rank_breaks, expand = expansion(add = 0.6)) +

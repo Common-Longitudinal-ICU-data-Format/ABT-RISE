@@ -18,7 +18,7 @@
 #   - Metrics: sensitivity, specificity, PPV, NPV, accuracy, F1, MCC, kappa
 #   - SAT and SBT tested separately; each gated on flowsheet data availability
 #   - Sensitivities: 2S1 modified SAT, 2S2 5-minute SBT, 2S5/2S6 days with a delivery field charted,
-#     2S7 to 2S21 the other definitions (docs/outcomes.md), 2S22/2S23 hospital-years with half of the patients charted,
+#     2S7 to 2S21 the other definitions (docs/outcomes.md), 2S22/2S23 hospital-years with at least 10% charted (broader sensitivity),
 #     2G patients ventilated for at least 24 h
 #   - Internal QC, not for publication: 2S3/2S4 screen-union reference (code/helper/flowsheet.R)
 #
@@ -391,12 +391,13 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
   #   2S5/2S6: only days with a delivery field charted. An empty day counts as "not delivered" in the
   #            main analysis, which can flatter the agreement (Begg & Greenes 1983). The positive percent agreement
   #            is the same as in the main analysis: a day with a charted trial is always a charted day
-  #   2S22/2S23: only hospital-years in which half of the hospitalizations have the trial charted, not 10% (D-100)
+  #   2S22/2S23: broader sensitivity using hospital-years with >=10% overall charting (and >=10% eligible hospitalizations
+  #              with a delivery entry), in place of the 50% primary gate (D-100, updated 2027-01-01)
   TRIALS <- list(
     SAT = list(run = site_has_flowsheet_sat, delivered = "SAT_delivered_primary", union = "2S3_screen_union_SAT", charted = "2S5_charted_days_SAT",
-               half = "2S22_half_charted_SAT"),
+               broader = "2S22_10pct_charted_SAT"),
     SBT = list(run = site_has_flowsheet_sbt, delivered = "SBT_delivered_2min", union = "2S4_screen_union_SBT", charted = "2S6_charted_days_SBT",
-               half = "2S23_half_charted_SBT")
+               broader = "2S23_10pct_charted_SBT")
   )
   TRIALS <- TRIALS[vapply(TRIALS, `[[`, logical(1), "run")]
   flowsheet_days <- lapply(setNames(nm = names(TRIALS)), function(trial) add_flowsheet_columns(documented_days[[trial]], trial))
@@ -408,9 +409,9 @@ if (!site_has_flowsheet_sat & !site_has_flowsheet_sbt) {
     sens_list[[run$union]] <- run_a2_analysis(trial, paste0(trial, "_screen_union"), run$delivered, eligible, run$union, df_fs)
     sens_list[[run$charted]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$charted,
                                                 df_fs[df_fs[[paste0(trial, "_delivery_charted")]], ])
-    half_charted <- in_documented_years(df_pp, trial, min_pct = 50)
-    if (any(half_charted[[eligible]] == 1)) {
-      sens_list[[run$half]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$half, half_charted)
+    broader_charted <- in_documented_years(df_pp, trial, min_pct = 10)
+    if (any(broader_charted[[eligible]] == 1)) {
+      sens_list[[run$broader]] <- run_a2_analysis(trial, paste0("flowsheet_", trial), run$delivered, eligible, run$broader, broader_charted)
     }
   }
 

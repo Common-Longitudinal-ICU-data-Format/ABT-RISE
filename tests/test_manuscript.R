@@ -122,24 +122,33 @@ stopifnot(identical(unname(unlist(used_years[1, -1])), c("12", "8", "0", "20")),
           all(used_years[5:6, 4:5] == "NR"))                                                                      # Table 2 has a small cell for the SBT
 stopifnot(all(charted_years_table(years[1, ], both)$rows[4:5] == "NA"))
 
-# eTable 8 has all eligible days and all trials found. With 1 to 10 of them outside Table 2, no count of Table 2 is printed.
+# eTable 8 has all eligible days and all trials found. With 1 to 10 of them outside Table 2, no count of Table 2 is printed,
+# and summed-count binomial 95% CIs are omitted (point estimate only) so integer counts cannot be reconstructed.
 only_sat <- both[both$trial == "SAT", ]
 for (outside in list(transform(years, n_eligible_days = 685, n_delivered = 250), transform(years, n_delivered = 255), transform(years, n_eligible_days_used = c(685, 0)))) {
   few <- agreement_table(both, all_measures, outside)
   stopifnot(cell(few, "Signature and flowsheet", "SAT") == "NR", cell(few, "Eligible days compared, No. (% of all)", "SAT") == "NR",
-            cell(few, "Positive percent agreement (sensitivity)", "SAT") == "87.4 (82.5-91.0)[^summed]",
+            cell(few, "Positive percent agreement (sensitivity)", "SAT") == "87.4[^summed_no_ci]",
+            cell(few, "Negative percent agreement (specificity)", "SAT") == "87.4 (82.5-91.0)",                  # mixed model keeps its CI
+            "summed_no_ci" %in% names(few$notes),
             all(charted_years_table(outside, both)$rows[5:6, 2:3] == "NR"),
-            grepl("(30 of 60 hospital-years). The", agreement_text(both, all_measures, outside), fixed = TRUE))
+            grepl("(30 of 60 hospital-years). The", agreement_text(both, all_measures, outside), fixed = TRUE),
+            grepl("positive percent agreement of the signature was 87.4%,", agreement_text(both, all_measures, outside), fixed = TRUE))
 }
 
-# A line on fewer days than the main analysis is not printed when it leaves out 1 to 10 days of a cell.
-half <- function(TN) transform(agreement("SAT", 200, 50, 30, TN), sensitivity_label = "2S22_half_charted_SAT")
-half_row <- function(TN) unname(unlist(agreement_definitions_table(rbind(only_sat, half(TN), agreement("SBT", 200, 50, 30, 400)))$rows[4, ]))
-charted_sbt <- agreement_definitions_table(both)$rows
+# A line on a different day subset/superset than the main analysis is not printed when 1 to 10 days differ in any cell.
+broader <- function(TN) transform(agreement("SAT", 200, 50, 30, TN), sensitivity_label = "2S22_10pct_charted_SAT")
+broader_row <- function(TN) {
+  rows <- agreement_definitions_table(rbind(only_sat, broader(TN), agreement("SBT", 200, 50, 30, 400)), years)$rows
+  unname(unlist(rows[grepl("10%", rows$Definition), ]))
+}
+charted_sbt <- agreement_definitions_table(both, years)$rows
 more_charted <- agreement_table(rbind(only_sat, charted_days("SAT", 200, 55, 30, 100)), all_measures, years)      # other hospitals than in the main analysis
 stopifnot(cell(more_charted, "Negative percent agreement, % (95% CI)", "SAT") == "NR")
-stopifnot(grepl("50%", half_row(200)[1]), startsWith(half_row(200)[2], "87.4"), all(half_row(395)[-1] == "NR"),
-          all(charted_sbt[nrow(charted_sbt), -1] == "NR"))
+stopifnot(grepl("10%", broader_row(500)[1]), startsWith(broader_row(500)[2], "87.4"), all(broader_row(405)[-1] == "NR"),
+          all(broader_row(350)[-1] == "NR"),                                                                     # fewer days in 10pct superset than 50pct primary: non-nested
+          all(charted_sbt[nrow(charted_sbt), -1] == "NR"),
+          grepl("^87\\.4\\[\\^summed_no_ci\\]$", charted_sbt[trimws(charted_sbt$Definition) == "Main definition", 2][2])) # SBT has FN = 4 (small cell): summed CI omitted
 
 # Every hospital hid a cell: the trial was charted, and its agreement is not estimated.
 all_hidden <- rbind(only_sat, transform(agreement("SBT", 0, 0, 0, 0), n_hospitals_left_out = 3))
@@ -157,8 +166,17 @@ stopifnot(sum(!is_section(every_measure$rows)) == 16, setequal(AGREEMENT_LABELS$
           cell(all_measures_table(all_measures, both[both$trial == "SAT", ]), "PABAK", 5) == "NA")
 stopifnot(any(grepl("^MIN_DAYS_FOR_RANGE <- 30$", readLines("code/coordinating/combine_sites.R", warn = FALSE))))       # the footnote of Table 2 says 30
 # The lines of Analysis 2 have other numbers than the definitions.
-stopifnot(identical(definition_of(c("primary", "2S17_hours_added_up_SAT", "2S8_30min_SBT", "2S21_nee_01_SBT", "2S5_charted_days_SAT", "2S23_half_charted_SBT")),
-                    c("Main", "S12_hours_added_up", "S4_30min_SBT", "S14_nee_01_SBT", "charted_days", "half_charted")))
+stopifnot(identical(definition_of(c("primary", "2S17_hours_added_up_SAT", "2S8_30min_SBT", "2S21_nee_01_SBT", "2S5_charted_days_SAT", "2S23_10pct_charted_SBT")),
+                    c("Main", "S12_hours_added_up", "S4_30min_SBT", "S14_nee_01_SBT", "charted_days", "10pct_charted")))
+
+# eFigure 1 omits binomial 95% CIs on remaining hospital dots in any panel where a hospital has a hidden 1-10 count (S3).
+fig_hospitals <- made_up(
+  trial = c("SAT, positive percent agreement", "SAT, positive percent agreement", "SBT, positive percent agreement", "SBT, positive percent agreement"),
+  share = c(80, 90, 75, 85), conf.low = c(72, 84, NA_real_, NA_real_), conf.high = c(86, 94, NA_real_, NA_real_))
+fig_pooled <- made_up(trial = c("SAT, positive percent agreement", "SBT, positive percent agreement"),
+                      share_pooled = c(85, 80), conf.low = c(78, 70), conf.high = c(91, 88))
+p_agree <- delivery_plot(fig_hospitals, fig_pooled, y_title = "Agreement, %", n_rows = 1)
+stopifnot(inherits(p_agree, "ggplot"), nrow(p_agree$layers[[4]]$data) == 2L)                                     # linerange only on SAT panel with non-NA CIs
 
 # ---- outcomes ----
 estimates <- function(model, role, measure, n_events = NA, pooled = TRUE, n_sites = 12) {
@@ -176,6 +194,14 @@ stopifnot(identical(trimws(table3$rows[[1]]), c("Primary outcomes", "Extubation,
           identical(names(table3$notes), c("ci", "daily", "episode", "single")),
           identical(trimws(checks_table(models)$rows[[1]]), c("In-hospital death or discharge to hospice", "Any recorded death")),
           stops(check_label("A5_mortality_a_new_check")))
+
+# When SAT and SBT pooled different site counts for one model, Table 3 prints "SAT / SBT" rather than attaching SAT's denominator to SBT.
+split_models <- models
+split_models$n_hospitalizations[split_models$model == "A3_primary_discrete_time" & split_models$term == "SBT_delivered_2min"] <- 1800
+split_models$n_events[split_models$model == "A3_primary_discrete_time" & split_models$term == "SBT_delivered_2min"] <- 1250
+split_table3 <- outcomes_table(split_models)
+stopifnot(identical(unname(unlist(split_table3$rows[2, 2:3])), c("2000 / 1800[^split_n]", "1400 / 1250[^split_n]")),
+          "split_n" %in% names(split_table3$notes))
 
 # ---- the factors of delivery: an odds ratio per unit becomes that for the step of its label ----
 factors <- made_up(trial = rep(c("SAT", "SBT"), each = 2), term = c("age", "sexMale"), pooled = c(TRUE, FALSE, TRUE, TRUE), estimate = c(0.99, 1.2, 1.01, 1), conf.low = 0.98, conf.high = 1.3)
