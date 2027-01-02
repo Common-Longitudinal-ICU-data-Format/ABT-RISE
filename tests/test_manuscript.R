@@ -120,8 +120,30 @@ used_years <- charted_years_table(years, both)$rows
 stopifnot(identical(unname(unlist(used_years[1, -1])), c("12", "8", "0", "20")), identical(unname(unlist(used_years[3, 2:3])), c("NA", "5")),
           identical(unname(unlist(used_years[5, 2:3])), c("680", "320")), identical(unname(unlist(used_years[6, 2:3])), c("250 (36.8)", "50 (15.6)")),
           all(used_years[5:6, 4:5] == "NR"))                                                                      # Table 2 has a small cell for the SBT
-few_found <- charted_years_table(transform(years, n_delivered = c(255, 200)), both)$rows
-stopifnot(identical(unname(unlist(few_found[6, 2:3])), c("NR", "<11")), all(charted_years_table(years[1, ], both)$rows[4:5] == "NA"))
+stopifnot(all(charted_years_table(years[1, ], both)$rows[4:5] == "NA"))
+
+# eTable 8 has all eligible days and all trials found. With 1 to 10 of them outside Table 2, no count of Table 2 is printed.
+only_sat <- both[both$trial == "SAT", ]
+for (outside in list(transform(years, n_eligible_days = 685, n_delivered = 250), transform(years, n_delivered = 255))) {
+  few <- agreement_table(both, all_measures, outside)
+  stopifnot(cell(few, "Signature and flowsheet", "SAT") == "NR", cell(few, "Eligible days compared, No. (% of all)", "SAT") == "NR",
+            cell(few, "Positive percent agreement (sensitivity)", "SAT") == "87.4 (82.5-91.0)[^summed]",
+            all(charted_years_table(outside, both)$rows[5:6, 2:3] == "NR"),
+            grepl("(30 of 60 hospital-years). The", agreement_text(both, all_measures, outside), fixed = TRUE))
+}
+
+# A line on fewer days than the main analysis is not printed when it leaves out 1 to 10 days of a cell.
+half <- function(TN) transform(agreement("SAT", 200, 50, 30, TN), sensitivity_label = "2S22_half_charted_SAT")
+half_row <- function(TN) unname(unlist(agreement_definitions_table(rbind(only_sat, half(TN), agreement("SBT", 200, 50, 30, 400)))$rows[4, ]))
+charted_sbt <- agreement_definitions_table(both)$rows
+stopifnot(grepl("50%", half_row(200)[1]), startsWith(half_row(200)[2], "87.4"), all(half_row(395)[-1] == "NR"),
+          all(charted_sbt[nrow(charted_sbt), -1] == "NR"))
+
+# Every hospital hid a cell: the trial was charted, and its agreement is not estimated.
+all_hidden <- rbind(only_sat, transform(agreement("SBT", 0, 0, 0, 0), n_hospitals_left_out = 3))
+stopifnot(all(agreement_table(all_hidden, all_measures, years)$rows$SBT %in% c("NE", "")), cell(all_measures_table(all_measures, all_hidden), "PABAK", 4) == "NE",
+          grepl("agreement for the SBT could not be estimated", agreement_text(all_hidden, all_measures, years), fixed = TRUE))
+stopifnot(identical(in_sentence(c("41.2", "41.2 (40.0-43.0)", "NE"), "%"), c("41.2%", "41.2% (95% CI, 40.0-43.0)", "not estimated")))
 
 # Every measure, on all days and on the charted days.
 pooling <- new.env()

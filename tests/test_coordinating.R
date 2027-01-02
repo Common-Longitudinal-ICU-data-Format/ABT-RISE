@@ -1173,6 +1173,24 @@ stopifnot(stops(main(trouble, file.path(trouble, "pooled"))), !dir.exists(file.p
           stops(main(trouble, file.path(trouble, "G1", "pooled"))),
           stops(main(given_twice, never_made)), !dir.exists(never_made))
 
+# The totals of a site are used only from a file that can be used: with another checksum, the hospitals of the site are set aside too.
+changed_total <- new.env()
+changed_total$sites <- troubled$sites[troubled$sites$site %in% c("G1", "S"), ]
+changed_total$checked <- check_sites(changed_total$sites, EXPECTED_FILES, expected_version = version)
+changed_total$checked <- mark_file(changed_total$checked, FILES[["agreement_main"]], "S", "checksum differs", "the file was changed")
+check_agreement_sums(changed_total)
+status_of_hospitals <- with(changed_total$checked, status[item == FILES[["agreement"]]][match(c("G1", "S"), site[item == FILES[["agreement"]]])])
+stopifnot(identical(status_of_hospitals, c("received", "cannot be checked")))
+# Every site hid a cell in its own total too: there is no agreement to pool, and the product says so.
+nothing_shown <- new.env()
+nothing_shown$sites <- troubled$sites[troubled$sites$site == "S", ]
+nothing_shown$checked <- check_sites(nothing_shown$sites, EXPECTED_FILES, expected_version = version)
+change_file(nothing_shown$sites$folder, "S", FILES[["agreement"]], function(table) transform(table, TP = ""))
+change_file(nothing_shown$sites$folder, "S", FILES[["agreement_main"]], function(table) transform(table, TP = ""))
+nothing_shown$skipped <- nothing_shown$errors <- character(0)
+invisible(capture.output(product(nothing_shown, "agreement", function() pool_the_agreement(nothing_shown))))
+stopifnot(length(nothing_shown$errors) == 0, grepl("hid a cell", nothing_shown$skipped))
+
 # A product that stops for an error ends the script with status 2. A product that no site sent does not.
 outcome <- new.env()
 outcome$skipped <- outcome$errors <- character(0)

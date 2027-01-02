@@ -4,9 +4,10 @@
 # Discussion. Each number has the text and the censoring of the tables (paper_tables.R), so the two cannot differ.
 # manuscript.R writes the paragraphs to results_text.docx. They are a start for the authors, not the final text.
 
-# "0.56 (0.42-0.75)" in a sentence is "0.56 (95% CI, 0.42-0.75)", with what follows the interval after it.
+# "0.56 (0.42-0.75)" in a sentence is "0.56 (95% CI, 0.42-0.75)", with what follows the interval after it. Without an interval it is "0.56".
 in_sentence <- function(cell, unit = "", after = "") {
-  ifelse(cell == NOT_ESTIMATED, "not estimated", sub("^(\\S+) \\((.*)\\)$", paste0("\\1", unit, " (95% CI, \\2", after, ")"), cell))
+  ifelse(cell == NOT_ESTIMATED, "not estimated", ifelse(grepl("(", cell, fixed = TRUE),
+         sub("^(\\S+) \\((.*)\\)$", paste0("\\1", unit, " (95% CI, \\2", after, ")"), cell), paste0(cell, unit)))
 }
 
 p_in_sentence <- function(p) {
@@ -53,11 +54,12 @@ agreement_text <- function(agreement, measures, years) {
   of_trial <- function(trial) {
     get <- function(metric) agreement_row(agreement, trial, metric)
     days <- days_of(agreement, trial)
+    if (is.null(days) && without_days(agreement, trial) == NOT_ESTIMATED) return(paste0("The agreement for the ", trial, " could not be estimated, because each hospital had a cell of 1 to 10 days."))
     if (is.null(days)) return(paste0("No hospital charted the ", trial, " in the flowsheet."))
     share <- function(metric) { row <- get(metric); in_sentence(share_cell(row$share_pooled, row$conf.low, row$conf.high), "%") }
     measure <- function(name, unit = "") in_sentence(measure_cell(measures, trial, name), unit)
     used <- years[years$trial == trial, ]
-    compared <- if (any(is_small(days))) "" else paste0(" and ", count_text(sum(days)), " eligible days")
+    compared <- if (counts_hidden(agreement, years, trial)) "" else paste0(" and ", count_text(sum(days)), " eligible days")
     paste0("The ", trial, " was charted in the flowsheet at ", used$n_hospitals_used, " of ", used$n_hospitals, " hospitals (", used$n_years_used, " of ", used$n_years, " hospital-years", compared, "). ",
            "The signature found an ", trial, " on ", measure("Days with a trial, signature", "%"), " of these days, and the flowsheet on ", measure("Days with a trial, flowsheet", "%"), ". ",
            "The positive percent agreement of the signature was ", share("Positive percent agreement"), ", the negative percent agreement ", share("Negative percent agreement"),

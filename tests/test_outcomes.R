@@ -263,6 +263,9 @@ years$flowsheet_SAT_documented[c(1, 11)] <- "yes"
 years$sat_delivery_performed_raw[c(1, 11)] <- "No"
 stopifnot(in_documented_years(years, "SAT")$hospitalization_id == 1:10, hospital_years(years, "SAT")$used == c(TRUE, FALSE, FALSE),
           nrow(in_documented_years(years, "SAT", min_pct = 50)) == 0)
+# A delivery charted only on a day that is not eligible: no day of that year could be compared for its delivery.
+not_eligible <- mutate(years, sat_delivery_performed_raw = if_else(hospitalization_id == 2, "No", NA_character_))
+stopifnot(!any(hospital_years(not_eligible, "SAT")$used), !any(hospital_years(mutate(not_eligible, SAT_eligible = NA), "SAT")$used))
 # The summary: the whole site first, then each hospital. Days 1, 5, 9, 13, 17, 21 and 25 have a trial, and every odd day is eligible.
 kept <- documented_years_summary(years, "SAT", "SAT_delivered_primary")
 stopifnot(identical(kept$hospital_id, c("all", "A", "B")), kept$n_hospitals == c(2, 1, 1), kept$n_hospitals_used == c(1, 1, 0),

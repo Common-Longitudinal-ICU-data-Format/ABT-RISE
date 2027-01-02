@@ -382,9 +382,10 @@ without_repeated_hospitals <- function(run, pattern, table, keys) {
 
 # ---- the checks -----------------------------------------------------------------------------
 
-# The site rows of Analysis 2 of every site. Without any, an empty table with the columns that are compared.
+# The site rows of Analysis 2, from the files that can be used. Without any, an empty table with the columns that are compared.
 agreement_site_rows <- function(run, by_hospital) {
-  site_rows <- bind_rows(read_kind(run, FILES[["agreement_main"]]), read_kind(run, FILES[["agreement_more"]]))
+  rows_of <- function(pattern) read_kind(run, pattern, run$sites[is.na(aside(run, pattern)), ])
+  site_rows <- bind_rows(rows_of(FILES[["agreement_main"]]), rows_of(FILES[["agreement_more"]]))
   if (nrow(site_rows)) site_rows else by_hospital[0, c("site", AGREEMENT_KEYS, CELLS)]
 }
 
@@ -546,6 +547,7 @@ pool_the_agreement <- function(run) {
   pattern <- FILES[["agreement"]]
   cells <- without_repeated_hospitals(run, pattern, usable(run, pattern), AGREEMENT_KEYS)
   cells <- hidden_hospitals_together(cells, agreement_site_rows(run, cells))
+  if (!any(complete.cases(cells[CELLS]))) skip("every site hid a cell of 1 to 10 days in each definition")
   result <- pool_agreement(cells, CONFIDENCE_LEVEL, COUNT_INTERVAL, MIN_DAYS_FOR_RANGE, MIN_HOSPITALS_FOR_MODEL, MIN_HOSPITALS_FOR_BIVARIATE)
   write_output(run, result$pooled, "agreement_pooled.csv")
   write_output(run, pool_agreement_measures(cells, CONFIDENCE_LEVEL, MIN_HOSPITALS_FOR_MODEL), "agreement_measures.csv")

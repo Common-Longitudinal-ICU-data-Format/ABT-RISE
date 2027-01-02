@@ -218,7 +218,7 @@ It makes two folders inside the first one. They need the packages `flextable` an
 | The next eFigures | One outcome each, under every definition of the trials |
 | The last eFigures | One primary outcome and trial each, site by site |
 
-**Only these two folders may leave the coordinating center.** A count of 1 to 10 is printed as "<11", and a number that would give it back as "NR" (D-98). Sites and hospitals are numbered. `site_numbers.csv`, which names the sites, stays with the pooled results. Look through both folders before you send them.
+**Only these two folders may leave the coordinating center.** A count of 1 to 10 is printed as "<11", and a number that would give it back as "NR" (D-98). A hospital with such a count has no dot in the figure of agreement. Sites and hospitals are numbered. `site_numbers.csv`, which names the sites, stays with the pooled results. Look through both folders before you send them.
 
 Figure 1 and eTable 1 count every ventilator day. All analyses, and so every other item, use ventilator days 1 to 28. The items say so. When the two numbers of eligible days differ by 1 to 10, the script prints `LOOK`: leave one of them out.
 

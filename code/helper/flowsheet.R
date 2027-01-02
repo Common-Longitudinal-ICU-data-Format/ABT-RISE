@@ -29,8 +29,8 @@ add_flowsheet_columns <- function(days, trial) {
 # A hospital-year is used when both are true:
 #   - at least 10% of its hospitalizations have any field of the trial charted on a ventilator day. In the other years an
 #     empty chart says nothing about the care (team meetings of 2026-11-11 and 2026-12-02, D-61);
-#   - a delivery field was charted, with any answer. A hospital that charts only screens says nothing about delivery, and
-#     would enter as a hospital in which no trial was ever done (D-100).
+#   - a delivery field was charted on an eligible day, with any answer. A hospital that charts only screens says nothing
+#     about delivery, and would enter as a hospital in which no trial was ever done (D-100).
 # The year is that of the intubation. SAT and SBT are judged apart.
 MIN_PCT_DOCUMENTED <- 10
 
@@ -42,7 +42,7 @@ with_year <- function(days) mutate(days, year = format(as.Date(vent_start_date),
 hospital_years <- function(days, trial, min_pct = MIN_PCT_DOCUMENTED) {
   days <- with_year(with_hospital(days))
   days$any_field <- days[[paste0("flowsheet_", trial, "_documented")]] == "yes"
-  days$delivery_field <- is_charted(days, trial, DELIVERY_FIELDS)
+  days$delivery_field <- is_charted(days, trial, DELIVERY_FIELDS) & days[[paste0(trial, "_eligible")]] %in% 1
   days %>%
     group_by(hospital_id, year, hospitalization_id) %>%
     summarise(any_field = any(any_field), delivery_field = any(delivery_field), .groups = "drop") %>%
