@@ -2,7 +2,7 @@
 
 ## Rebuild and compare
 
-Rebuild from step 01. Script 01 of R stops when File 1 or File 2 was made with another definitions version than its own (`SPEC_VERSION`, now `2027-01-02-rules-11`). Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
+Rebuild from step 01. Script 01 of R stops when File 1 or File 2 was made with another definitions version than its own (`SPEC_VERSION`, now `2027-01-02-rules-12`). Keep any prior analysis directory and reports separately. The original method is available at revision `0882f68`. Use a clean output directory for the new estimates. The analysis requires timezone-aware instants retained by step 01. Step 05 writes File 1, File 2 and the local interval file `imv_states.parquet`. All three contain individual-level data. Run only in an approved environment, and review aggregate outputs for disclosure before sharing.
 
 Compare the same index hospitalization, IMV start, confirmed IMV runs and discharge with Compass v10. Compare File 2 `VFD_28` to Compass `vfd28`, and `VFD_28_deaths_only` to Compass `vfd28_hospice_free`. Compass can link encounters and include multiple episodes. Its native day screens and IMV preprocessing differ. Use its ABT-RISE study mode for SAT/SBT comparison on the step 02 timeline. Compare eligibility times, indeterminate days, both awakening indicators and the 2- and 5-minute breathing indicators. The signature rules are DEV-10 to DEV-28 in the [decision log](DECISION_LOG.md); `code/helper/trial_contract.py` holds the ones both projects share and is identical in Compass. Only eligible days enter each delivery denominator.
 
@@ -75,18 +75,19 @@ Two additions to the outcome analysis are proposed, for the statistician's revie
 
 ### The known-effect test of the daily model (section 3.K of script 345, D-87)
 
-The daily models of the plan compare a day with a trial with every other day, eligible or not: `SAT_delivered_*` and `SBT_delivered_*` are 0 on a day that is not eligible, and eligibility is not in the model. The trial and the extubation can also fall on the same day. A step-down made because the extubation was already planned then looks like a trial that works. An independent review of the models found this. It biases toward the expected result.
+The daily models of the plan now adjust for trial eligibility (`SAT_eligible`, `SBT_eligible`, or each sensitivity's eligibility column via `ELIGIBLE_DAYS`) so delivery coefficients contrast delivered days against eligible non-delivered days rather than pooling ineligible days into the reference. Because a trial and extubation can still fall on the same day, a step-down made for an already-planned extubation can bias same-day associations upward.
 
-The test fits the discrete-time model of the plan for one trial at a time: the same outcome (`extub_live`), the same covariates, the same hospital term and the same spline of the ventilator day. In every view the other trial is adjusted for (`other_trial`, `other_eligible`). The views are `KNOWN_EFFECT_VIEWS`, and `known_effect_days()` makes their rows, both in `code/helper/plan.R`.
+The known-effect test fits the discrete-time model for one trial at a time: the same outcome (`extub_live`), the same covariates, the same hospital term and the same spline of the ventilator day. In every view the other trial is adjusted for (`other_trial`, `other_eligible`). The views are `KNOWN_EFFECT_VIEWS`, and `known_effect_days()` makes their rows, both in `code/helper/plan.R`.
 
 | View | What it compares | Trials |
 |---|---|---|
 | `eligible_days` | Only days eligible for that trial: a day with a trial against an eligible day without one | SBT, SAT |
-| `held_30min` | The same, and the SBT must hold 30 minutes | SBT |
-| `not_cut_short` | The same, and an SBT that the end of the ventilation cut short counts as no trial. It uses the File 1 column `SBT_ended_with_ventilation` (0/1) | SBT |
-| `day_before` | The trial of the day before, on days whose day before was eligible. The prior-day covariates move back one day too, so they are still measured before the trial. This view starts from every ventilator day, not only the days with known eligibility, so that the day before is always there | SBT, SAT |
+| `held_30min` | Eligible days where the SBT held at least 30 minutes vs no SBT; shorter SBTs (`<30` min) are adjusted via a separate `excluded_sbt` indicator rather than folded into the `no SBT` reference | SBT |
+| `not_cut_short` | Eligible days where an SBT was not cut short by ventilation end (`SBT_ended_with_ventilation == 0`) vs no SBT; cut-short SBTs are adjusted via a separate `excluded_sbt` indicator rather than folded into the `no SBT` reference | SBT |
+| `sbt_breakdown` | Four-level non-overlapping breakdown against `no SBT`: `SBT_held_30min` (`>=30` min), `SBT_short_not_cut_short` (`<30` min, not cut short), and `SBT_cut_short` (ended with ventilation before 30 min) | SBT |
+| `day_before` | Exploratory lagged view: the trial of the consecutive prior day (`vent_day - lag(vent_day) == 1`), on days whose prior day was eligible. Prior-day covariates move back one day too so they remain measured before the trial | SBT, SAT |
 
-How to read it. If the signature finds real trials, the association should hold in all views. The views `held_30min` and `not_cut_short` lean toward no association by design. A day on which the patient was extubated within 30 minutes of the start of the trial counts there as a day without a trial, although the patient was extubated on it, and some of these are real trials that succeeded. So `eligible_days` and these two views are two limits: one counts every such trial, the other counts none. An association that holds in both is not explained by the step-down before an extubation. One that is there in `eligible_days` only does not prove the opposite: the two explanations cannot then be told apart, and `day_before` is the view to read, because its trial comes before the day of the extubation. It is still an association of one day's trial, not the effect of a trial.
+How to read it. Read `eligible_days` together with `sbt_breakdown`, `held_30min`, and `not_cut_short`. Because shorter and cut-short SBTs are separated from the `no SBT` reference rather than folded into it, `SBT_held_30min` and `SBT_short_not_cut_short` isolate trials that were not cut short by a rapid planned extubation without contaminating the untreated reference group. An association that persists in `held_30min` and `not_cut_short` is not explained by brief pre-extubation step-downs. Treat `day_before` as **exploratory only**: patients whose same-day trial leads to extubation leave the risk set that day, so lagging selects patients who remained ventilated after a trial (depletion of susceptibles). Under unmeasured readiness, this selection can attenuate or invert the lagged OR even for a genuinely beneficial trial; a null or inverse `day_before` OR does **not** invalidate the signature. It is still an association of one day's trial, not the causal effect of a trial.
 
 ### The episode models from the landmark (section 5.L of script 345, D-88)
 
@@ -106,12 +107,14 @@ The simpler landmark sensitivity of section 4.7 was there before and is unchange
 
 The death or hospice model of A5 and part 1 of A4, alive at 28 days, are reported as secondary. The trials do not support mortality as a reliable known effect. The main known effects are extubation and ventilator-free days. No code changes: labels and text only.
 
-### Output of the two additions
+### Output of the additions
 
 | File | Section | What it holds |
 |---|---|---|
-| `A3_tte_outcomes/models/A3_known_effect_tests.csv` | 3.K | Six rows, four for the SBT and two for the SAT: trial, view, question, odds ratio with its limits, rows, hospitals |
-| `A5_mort_outcomes/models/A345_landmark_coefs.csv` | 5.L | The coefficients of the five episode models from the landmark |
+| `A3_tte_outcomes/models/A3_known_effect_tests.csv` | 3.K | Nine rows: seven for the SBT (`eligible_days`, `held_30min`, `not_cut_short`, three `sbt_breakdown` levels, `day_before`) and two for the SAT (`eligible_days`, `day_before`) |
+| `A3_tte_outcomes/models/A3_discordant_validity_coefs.csv` | 3.M | Four-group signature-vs-flowsheet daily models (`sig_only`, `fs_only`, `both` vs `neither`) and paired single-source models on identical rows across qualifying hospital-years (`primary` 50%+10% and `10pct` 10%+10% gates) |
+| `A3_tte_outcomes/models/A3_discordant_cell_counts.csv` | 3.M | Disclosure-protected day, event, and hospitalization counts across the four discordant groups by trial and gate |
+| `A5_mort_outcomes/models/A345_landmark_coefs.csv` | 5.L | The coefficients of the five episode models from the 48-hour landmark (complete calendar-day trial windows only) |
 
 ### Files that can be added up across sites (D-91)
 

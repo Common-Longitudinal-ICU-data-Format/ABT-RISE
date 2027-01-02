@@ -52,7 +52,7 @@ All files are in `output/intermediate_phi/results/` at the site. `output/final_n
 | Methods and Results: days with an eligibility that is not known | How such days are handled, and how many there are | STARD 15 | `flow_diagrams/consort_sat_days_<site>.*`, `flow_diagrams/consort_sbt_days_<site>.*` |
 | Results: the patients | Table 1, and the patients with and without a trial found (eTables 2 to 4) | STROBE 14(a); STARD 20 for part A | `diagnostics/table1_cohort_characteristics.csv`. For the pooled table: `diagnostics/table1_pooling.csv` (D-91) and `diagnostics/table1_ranges.csv` (D-95) |
 | Results, part A | The hospital-years that chart the flowsheet, the cross tabulation of signature and flowsheet, and the estimates with their intervals | STARD 23 and 24 | Table 2, eTables 5 to 7 and eFigure 1. `diagnostics/flowsheet_documented_years.csv`, `A2_criterion/`. For each hospital: `A2_criterion/models/A2_confusion_by_hospital.csv` (D-91) |
-| Results, part B | The outcomes, the main estimates and the sensitivity analyses | STROBE 15, 16 and 17 | Table 3, eTables 9 to 13 and the eFigures. `A3_tte_outcomes/`, `A4_VFD_outcomes/`, `A5_mort_outcomes/`. The two proposed additions: `A3_tte_outcomes/models/A3_known_effect_tests.csv` (D-87) and `A5_mort_outcomes/models/A345_landmark_coefs.csv` (D-88). For pooled distributions: `A4_vfd_counts.csv` and `A5_los_counts.csv` (D-91) |
+| Results, part B | The outcomes, the main estimates and the sensitivity analyses | STROBE 15, 16 and 17 | Table 3, eTables 9 to 13 and the eFigures. `A3_tte_outcomes/`, `A4_VFD_outcomes/`, `A5_mort_outcomes/`. The additions: `A3_tte_outcomes/models/A3_known_effect_tests.csv` (D-87), `A3_tte_outcomes/models/A3_discordant_validity_coefs.csv` and `A3_discordant_cell_counts.csv` (discordant signature-vs-flowsheet construct validity), and `A5_mort_outcomes/models/A345_landmark_coefs.csv` (D-88). For pooled distributions: `A4_vfd_counts.csv` and `A5_los_counts.csv` (D-91) |
 | Results, part C | Delivery in each hospital, and the differences between hospitals | STROBE 16; the clustered-data items of TRIPOD-Cluster, by analogy | Figure 2, eTable 8 and eFigure 2. `diagnostics/delivery_rates_by_hospital.csv`, `diagnostics/delivery_counts_by_hospital.csv` (D-91), `A6_benchmark_outcomes/`. The hospitals of all sites: the second round (D-97) |
 | Discussion: limitations | The six statements of section 1 | STROBE 19 and 21; RECORD 19.1; STARD 26 for part A | Text of the paper |
 | Other information | Where to find the code | RECORD 22.1 | This repository. `export_metadata_<site>.json` holds the code version of each run |
@@ -79,10 +79,11 @@ Since D-90 the code has three things this list held before. Analysis 2 names its
 
 Since D-91 the sites share what the coordinating center needs to add them up. Table 1 comes in counts, means and standard deviations, which can be pooled (`diagnostics/table1_pooling.csv`). Each hospital has its 2 by 2 table for each definition (`A2_criterion/models/A2_confusion_by_hospital.csv`), and its eligible days and trials for every definition (`diagnostics/delivery_counts_by_hospital.csv`). The ventilator-free days and the ICU stay come as hospitalizations per day (`A4_vfd_counts.csv`, `A5_los_counts.csv`), because percentiles cannot be pooled.
 
+Considered and dropped: a negative control outcome (such as ICU hypoglycemia or routine labs) is confounded by held enteral feeds, insulin changes, illness severity, and ventilation duration, so a non-null result would be uninterpretable; E-values can be computed at the coordinating center if requested at peer review.
+
 Still open:
 
-- **A negative control outcome.**
-- **A chart review of a sample of days.** Of the papers in section 3, those on SAT, SBT and the ventilator bundle compare with a review of the chart. This study compares with flowsheet entries only, so it cannot say which source is right on a day when they differ. Not planned; the PI decides.
+- **A chart review of a sample of days.** Of the papers in section 3, those on SAT, SBT and the ventilator bundle compare with a review of the chart. This study compares with flowsheet entries and discordant outcome construct validity (`A3_discordant_validity_coefs.csv`), and leaves chart review for revision if reviewers require it.
 - **The statistician's yes to how the sites are pooled.** A first draft of the coordinating center's script is in `code/coordinating/` (D-92). Every statistical choice in it is a draft default, and its [README](../code/coordinating/README.md) lists them.
 - **The reference patient of Analysis 6.** The PI agreed to its values, and the statistician reviews them (D-96).
 
@@ -127,3 +128,4 @@ The analysis plan is version 8 of 2026-12-08. "Added" means added after it, with
 | Agreement: >=50% overall charting + >=10% eligible-hospitalization delivery floor primary, 10% broader sensitivity (2S22, 2S23), suppressed summed-day measures and CI-free eFigure 1 dots when counts hidden, and further measures | Added | 2027-01-01 | D-100 |
 | The hospitals of all sites compared in a second round | Added, after the CLIF proning study | 2027-01-01 | D-97 |
 | One reference patient for Analysis 6 at every site | Changed: the plan has the site medians as an interim rule | 2027-01-01 | D-96 |
+| Discordant signature-vs-flowsheet construct validity (4-group daily models, paired single-source models, and within-site contrast pooling) | Added | 2027-01-02 | `2027-01-02-rules-12` |
